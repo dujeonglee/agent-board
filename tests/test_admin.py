@@ -629,6 +629,52 @@ class TestSupportsVisionField:
         assert "entry.supports_vision === true" in js  # 표 열
 
 
+class TestVideoFields:
+    """v1.50.0: agent-cli ≥ 10.180.0 의 `video_input`·`separate_media` — 편집 폼이 두 칸을 싣는다. 종전엔 폼이 아는
+    키만 실려 손으로 적은 두 키가 저장 한 번에 사라졌다."""
+
+    BASE: typing.ClassVar[dict] = {
+        "context_window": 1,
+        "max_output_tokens": 1,
+        "supports_thinking": False,
+        "dialect": "json_fc",
+    }
+
+    def test_entry_round_trips_and_absent(self, tmp_path):
+        mp = tmp_path / "models.json"
+        _save_entry(
+            "m", {**self.BASE, "video_input": "video_url", "separate_media": True}, mp
+        )
+        saved = _saved(mp)["models"]["m"]
+        assert saved["video_input"] == "video_url" and saved["separate_media"] is True
+        _save_entry("m", self.BASE, mp)
+        saved = _saved(mp)["models"]["m"]
+        assert "video_input" not in saved and "separate_media" not in saved
+
+    def test_bad_values_are_refused(self, tmp_path):
+        mp = tmp_path / "models.json"
+        with pytest.raises(admin.AdminError, match="video_input must be one of"):
+            _save_entry("m", {**self.BASE, "video_input": "mp4"}, mp)
+        with pytest.raises(
+            admin.AdminError, match="separate_media must be true or false"
+        ):
+            _save_entry("m", {**self.BASE, "separate_media": "yes"}, mp)
+
+    def test_admin_ui_wiring(self):
+        from pathlib import Path
+
+        static = Path(admin.__file__).parent / "static"
+        html = (static / "admin.html").read_text(encoding="utf-8")
+        js = (static / "admin.js").read_text(encoding="utf-8")
+        assert 'id="ef-video"' in html and 'id="ef-separate"' in html
+        assert "<th>video</th>" in html
+        for value in admin.VIDEO_INPUTS:
+            assert f'<option value="{value}">{value}</option>' in html
+        assert "if (vi) entry.video_input = vi;" in js
+        assert 'if ($("ef-separate").checked) entry.separate_media = true;' in js
+        assert "videoCell(entry)" in js  # 표 열
+
+
 class TestSupportsGrammarField:
     """v1.31.0: models.json 의 `supports_grammar` 는 3값(없음/true/false) — 편집
     폼은 auto 를 '미기록' 으로 저장해 인스턴스의 프로브에 맡긴다."""

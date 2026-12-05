@@ -204,7 +204,7 @@
     <div class="adm-table-wrap">
     <table class="adm-models">
       <thead><tr>
-        <th>model</th><th>status</th><th>ctx</th><th>max out</th><th>thinking</th><th>grammar</th><th>vision</th><th>sampling</th><th>dialect</th><th></th>
+        <th>model</th><th>status</th><th>ctx</th><th>max out</th><th>thinking</th><th>grammar</th><th>vision</th><th>video</th><th>sampling</th><th>dialect</th><th></th>
       </tr></thead>
       <tbody id="models-body"></tbody>
     </table>
@@ -231,6 +231,8 @@
       <label>supports_thinking</label><input id="ef-thinking" type="checkbox">
       <label>supports_grammar</label><select id="ef-grammar" title="Whether the server enforces a decoding grammar (guided_grammar) — unrecorded locks 📐 as unknown in the instance; running detection (probe) fills it in"><option value="">unrecorded (decided on detection)</option><option value="true">true</option><option value="false">false</option></select>
       <label>supports_vision</label><select id="ef-vision" title="Whether the model can view images — unrecorded means the instance probes once on the first image and writes the verdict here (agent-cli ≥ 10.68.0)"><option value="">unrecorded (decided on first image)</option><option value="true">true</option><option value="false">false</option></select>
+      <label>video_input</label><select id="ef-video" title="Whether the model takes video, and the request shape to send it in — not detected, only what you set here. video_url: data URI (verified against oMLX); file: LiteLLM Gemini/Vertex; input_video: llama.cpp (these two are taken from the servers' documentation, not verified against a live server) (agent-cli ≥ 10.180.0)"><option value="">not set (takes no video)</option><option value="video_url">video_url</option><option value="file">file</option><option value="input_video">input_video</option></select>
+      <label>separate_media</label><input id="ef-separate" type="checkbox" title="The server cannot take images and video in one request — each request carries only the kind that came last (agent-cli ≥ 10.180.0)">
       <label>temperature</label><input id="ef-temperature" type="number" min="0" max="2" step="0.05" placeholder="unrecorded — server default" title="Default sampling temperature for this model (0–2), sent with every request unless a room sets its own 🎲 knob. Empty = not recorded, the server decides (agent-cli ≥ 10.69.0)">
       <label>top_p</label><input id="ef-top-p" type="number" min="0" max="1" step="0.01" placeholder="unrecorded — server default" title="Default nucleus-sampling top_p for this model (0–1), sent with every request unless a room sets its own 🎲 knob. Empty = not recorded, the server decides (agent-cli ≥ 10.69.0)">
       <label>dialect</label><select id="ef-wire" title="This model's dialect binding (the tool-call shape of its replies) — required. Without it agent-cli will not run the model"></select>
