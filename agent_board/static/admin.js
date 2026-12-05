@@ -340,6 +340,11 @@
     return parts.length ? esc(parts.join(" · ")) : "—";
   }
 
+  function videoCell(entry) {
+    if (!entry.video_input) return "—";
+    return esc(entry.video_input + (entry.separate_media === true ? " · separate" : ""));
+  }
+
   function entryCells(entry) {
     return (
       "<td>" + (entry.context_window ?? "—") + "</td>" +
@@ -349,6 +354,8 @@
       "<td>" + (entry.supports_grammar === true ? "✓" : entry.supports_grammar === false ? "✗" : "?") + "</td>" +
       // 👁 vision 도 3값 (v1.38.0) — 키 없음은 첫 이미지에서 프로브해 채워진다(agent-cli ≥ 10.68.0)
       "<td>" + (entry.supports_vision === true ? "✓" : entry.supports_vision === false ? "✗" : "?") + "</td>" +
+      // 🎞 video (v1.50.0, agent-cli ≥ 10.180.0) — video_input 값, 한 요청에 한 종류면 "· separate"; 키 없음은 —
+      "<td>" + videoCell(entry) + "</td>" +
       // 🎲 sampling (v1.39.0, agent-cli ≥ 10.69.0) — 모델 기본 temperature/top_p; 키 없음은 — (서버 기본)
       "<td>" + samplingCell(entry) + "</td>" +
       // dialect — 없으면 미설정: agent-cli(≥ 10.3.0)가 이 모델을 실행하지 않는다
@@ -492,6 +499,9 @@
       entry.supports_grammar === true ? "true" : entry.supports_grammar === false ? "false" : "";
     $("ef-vision").value =
       entry.supports_vision === true ? "true" : entry.supports_vision === false ? "false" : "";
+    // 🎞 영상 — 키 없음은 빈 값(영상을 받지 않음), separate_media 는 true 일 때만 체크
+    $("ef-video").value = typeof entry.video_input === "string" ? entry.video_input : "";
+    $("ef-separate").checked = entry.separate_media === true;
     // 🎲 기본 샘플링 — 키 없음은 빈 칸(미기록 → 서버 기본), 숫자만 채운다
     $("ef-temperature").value = typeof entry.temperature === "number" ? entry.temperature : "";
     $("ef-top-p").value = typeof entry.top_p === "number" ? entry.top_p : "";
@@ -569,6 +579,10 @@
     if (sg) entry.supports_grammar = sg === "true";
     const sv = $("ef-vision").value;
     if (sv) entry.supports_vision = sv === "true";
+    // 🎞 (v1.50.0): 빈 값 = 키를 적지 않음(영상을 받지 않음). 체크를 끄면 separate_media 도 적지 않는다.
+    const vi = $("ef-video").value;
+    if (vi) entry.video_input = vi;
+    if ($("ef-separate").checked) entry.separate_media = true;
     // 🎲 (v1.39.0): 빈 칸 = 키를 적지 않음(서버 기본). 범위는 서버가 다시 보지만 여기서 먼저 멈춘다.
     for (const [id, key, lo, hi] of [["ef-temperature", "temperature", 0, 2], ["ef-top-p", "top_p", 0, 1]]) {
       const raw = $(id).value.trim();

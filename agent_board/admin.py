@@ -570,6 +570,23 @@ def _check_sampling(entry: dict) -> None:
         entry[key] = float(value)
 
 
+#: agent-cli(≥ 10.180.0)가 아는 ``video_input`` 값 — 그 밖의 값이면 agent-cli 가 부팅을 멈춘다.
+VIDEO_INPUTS = ("video_url", "file", "input_video")
+
+
+def _check_video(entry: dict) -> None:
+    """엔트리의 선택 키 ``video_input``·``separate_media`` (v1.50.0) — ``video_input`` 은 :data:`VIDEO_INPUTS`
+    중 하나, ``separate_media`` 는 불리언. 편집기는 사용자가 보고 있으니 바로 말한다(agent-cli 는 모르는
+    ``video_input`` 에서 부팅을 멈춘다)."""
+    if "video_input" in entry and entry["video_input"] not in VIDEO_INPUTS:
+        raise AdminError(
+            f"video_input must be one of {', '.join(VIDEO_INPUTS)}, "
+            f"got {entry['video_input']!r}"
+        )
+    if "separate_media" in entry and not isinstance(entry["separate_media"], bool):
+        raise AdminError("separate_media must be true or false")
+
+
 def _models_for_write(models_path: Path) -> dict:
     """쓰기 직전의 새 모양 models.json — 옛 모양이면 거절(섞어 쓰지 않는다)."""
     registry = _read_json(models_path)
@@ -606,6 +623,7 @@ def save_model_entry(
     if names and dialect not in names:
         raise AdminError(f"unknown dialect '{dialect}' (one of: {', '.join(names)})")
     _check_sampling(entry)
+    _check_video(entry)
     _server_values(name, cfg_path)  # 없는 서버는 404
     registry = _models_for_write(models_path)
     sections = registry.setdefault("endpoints", {})

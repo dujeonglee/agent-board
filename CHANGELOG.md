@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.50.0] - 2026-12-05
+
+> agent-cli v10.180.0 의 영상 입력 키. 그 미만의 방은 두 키를 읽지 않는다(무해).
+
+### Added — 모델 편집의 영상 두 칸
+
+- 모델 편집 폼에 **`video_input`**(적지 않음 · `video_url` · `file` · `input_video`)과 **`separate_media`**(체크). 영상은 탐지하지
+  않으므로 여기서 적는 값이 전부다 — `video_url` 은 oMLX·vLLM(실측), `file`·`input_video` 는 문서대로 지은 모양이다.
+- 모델 표에 **video** 칸(값, 한 요청에 한 종류면 `· separate`).
+- 저장은 모르는 `video_input` 값·불리언 아닌 `separate_media` 를 거절한다(agent-cli 는 모르는 `video_input` 에서 부팅을 멈춘다).
+- 종전엔 폼이 아는 키만 저장해, 손으로 적은 두 키가 그 모델을 한 번 저장하면 사라졌다.
+
 ## [1.49.0] - 2026-11-26
 
 > agent-cli v10.165.0 이상의 방에서 보인다(`status.json` 의 `waiting`·`agents.waiting`). 그 미만의 방은 종전과 같다.
