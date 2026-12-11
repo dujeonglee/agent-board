@@ -433,8 +433,8 @@ def _server_values(name: str, cfg_path: Path) -> dict:
 def list_served_models(name: str, cfg_path: Path = DEFAULT_CONFIG_JSON) -> list[str]:
     """서버 ``name`` 에서 실제 서빙 중인 모델 id 목록.
 
-    OpenAI 호환: ``GET {base_url}/models`` — omlx/vLLM/LM Studio 공통.
-    Anthropic: ``GET {base_url}/v1/models``. 헤더(키·추가 헤더)는 agent-cli 의
+    ``GET {base_url}/models`` — provider 와 무관하다(agent-cli 의 부트 조회와 같은 주소; ``base_url`` 이
+    ``/v1`` 을 이미 담는다). provider 가 가르는 것은 헤더뿐이고, 헤더(키·추가 헤더)는 agent-cli 의
     ``Credentials.headers`` 가 만든다 — 런타임이 보내는 것과 같은 모양.
     """
     server = _server_values(name, cfg_path)
@@ -444,10 +444,7 @@ def list_served_models(name: str, cfg_path: Path = DEFAULT_CONFIG_JSON) -> list[
     provider = server.get("provider") or "openai"
     credentials = _credentials(name, server)
     headers = credentials.headers(provider)
-    if provider == "anthropic":
-        url = f"{base_url}/v1/models"
-    else:
-        url = f"{base_url}/models"
+    url = f"{base_url}/models"
     secrets = _secret_summary(credentials)
     if secrets and base_url_is_remote(base_url):
         # Defense-in-depth (AUDIT B-2): make it visible that the stored key /

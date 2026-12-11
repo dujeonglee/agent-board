@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.50.1] - 2026-12-11
+
+### Fixed — Anthropic 서버의 모델 프로브 주소
+
+- ⚙ 관리 페이지의 모델 프로브가 provider `anthropic` 서버에 `{base_url}/v1/models` 를 불렀다. agent-cli 는 `base_url` 에
+  `/v1` 을 담아 쓰므로(`{base_url}/messages`) 방이 도는 설정에서는 주소가 `/v1/v1/models` 가 되어 프로브가 실패했다.
+- 이제 provider 와 무관하게 `{base_url}/models` 하나다 — agent-cli 의 부트 조회와 같은 주소. provider 가 가르는 것은 헤더뿐이다.
+- `base_url` 을 `/v1` 없이 저장한 Anthropic 서버는 프로브가 실패한다(그 설정은 agent-cli 방도 뜨지 않는다) — `base_url` 끝에 `/v1` 을 적는다.
+
 ## [1.50.0] - 2026-12-05
 
 > agent-cli v10.180.0 의 영상 입력 키. 그 미만의 방은 두 키를 읽지 않는다(무해).
