@@ -180,9 +180,10 @@ class TestModelStatus:
         assert {r["status"] for r in view["models"]} == {"unknown"}
         assert view["new"] == []  # 프로브 없인 NEW 판단 불가
 
-    def test_anthropic_uses_v1_models_and_key_header(self, tmp_path, monkeypatch):
+    def test_anthropic_probe_url_and_key_header(self, tmp_path, monkeypatch):
+        # base_url 은 agent-cli 가 쓰는 모양(`/v1` 포함) — 런타임은 `{base_url}/messages` 로 부른다
         cfg = _cfg_file(
-            tmp_path, provider="anthropic", base_url="https://api.anthropic.com"
+            tmp_path, provider="anthropic", base_url="https://api.anthropic.com/v1"
         )
         seen = {}
 
@@ -193,7 +194,7 @@ class TestModelStatus:
 
         monkeypatch.setattr(admin.httpx, "get", fake_get)
         assert admin.list_served_models("home", cfg) == ["c1"]
-        assert seen["url"].endswith("/v1/models")
+        assert seen["url"] == "https://api.anthropic.com/v1/v1/models"
         assert seen["headers"]["x-api-key"] == "sk-secret"
 
 
