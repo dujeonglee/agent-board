@@ -35,7 +35,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-import httpx
+import requests
 
 from agent_board import models_registry
 
@@ -458,10 +458,11 @@ def list_served_models(name: str, cfg_path: Path = DEFAULT_CONFIG_JSON) -> list[
             file=sys.stderr,
         )
     try:
-        r = httpx.get(url, headers=headers, timeout=10.0)
+        # requests — agent-cli 가 모델 서버를 부르는 것과 같은 라이브러리(같은 인증서·프록시 환경 변수).
+        r = requests.get(url, headers=headers, timeout=10.0)
         r.raise_for_status()
         data = r.json()
-    except (httpx.HTTPError, json.JSONDecodeError) as e:
+    except (requests.RequestException, ValueError) as e:
         raise AdminError(f"model list probe failed ({url}): {e}") from e
     items = data.get("data") if isinstance(data, dict) else None
     if not isinstance(items, list):
