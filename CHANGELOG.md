@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.50.2] - 2026-12-11
+
+### Fixed — 모델 프로브가 방과 같은 인증서 설정을 쓴다
+
+- ⚙ 관리 페이지의 모델 프로브는 `httpx` 로, agent-cli(방·부트 조회·자동 탐지)는 `requests` 로 모델 서버를 불렀다. 사내 인증서를
+  `REQUESTS_CA_BUNDLE` 로만 잡은 머신에서는 방은 붙는데 프로브만 `CERTIFICATE_VERIFY_FAILED` 로 실패했다.
+- 프로브도 `requests` 로 부른다 — 인증서(`REQUESTS_CA_BUNDLE`·`CURL_CA_BUNDLE`)와 프록시 변수가 방과 같게 듣는다. `requests` 를 의존성에 적었다.
+- 인증서를 `SSL_CERT_FILE` 로만 잡은 머신은 이제 프로브가 실패한다(그 설정은 agent-cli 방도 붙지 않는다) — `REQUESTS_CA_BUNDLE` 로 잡는다.
+
 ## [1.50.1] - 2026-12-11
 
 ### Fixed — Anthropic 서버의 모델 프로브 주소

@@ -2,7 +2,7 @@
 새 글의 서버·모델, 방의 서버 기록·거울·복제·게이트, 그리고 agent-cli 와의 계약.
 
 키·헤더 값은 어떤 응답에도 평문으로 나가지 않는다(SENTINEL 문자열로 확인). 네트워크 없음 —
-모델 목록 프로브(httpx)는 monkeypatch.
+모델 목록 프로브(requests)는 monkeypatch.
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ import json
 import re
 import sys
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -35,15 +34,24 @@ def _paths(tmp_path):
     return tmp_path / "config.json", tmp_path / "models.json"
 
 
+class _Resp:
+    """`requests.get` 대역의 응답 — 프로브가 쓰는 두 메서드만."""
+
+    def __init__(self, data):
+        self._data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._data
+
+
 def _no_probe(monkeypatch, ids=()):
     def fake_get(url, headers=None, timeout=None):
-        return httpx.Response(
-            200,
-            json={"data": [{"id": i} for i in ids]},
-            request=httpx.Request("GET", url),
-        )
+        return _Resp({"data": [{"id": i} for i in ids]})
 
-    monkeypatch.setattr(admin.httpx, "get", fake_get)
+    monkeypatch.setattr(admin.requests, "get", fake_get)
 
 
 class _Orch:
@@ -296,13 +304,9 @@ class TestServerModels:
 
         def fake_get(url, headers=None, timeout=None):
             seen.append(url)
-            return httpx.Response(
-                200,
-                json={"data": [{"id": "a"}, {"id": "b"}]},
-                request=httpx.Request("GET", url),
-            )
+            return _Resp({"data": [{"id": "a"}, {"id": "b"}]})
 
-        monkeypatch.setattr(admin.httpx, "get", fake_get)
+        monkeypatch.setattr(admin.requests, "get", fake_get)
         view = admin.list_models_with_status("work", models, cfg)
         assert [(r["id"], r["dialect"], r["status"]) for r in view["models"]] == [
             ("a", "xml_fc", "served")

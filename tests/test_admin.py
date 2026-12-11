@@ -1,6 +1,6 @@
 """Admin 페이지 — agent-cli config.json / models.json 편집 (도메인 + HTTP).
 
-프로브(httpx)·capability 탐지(agent_cli)는 전부 monkeypatch — 네트워크/
+프로브(requests)·capability 탐지(agent_cli)는 전부 monkeypatch — 네트워크/
 LLM 없이 분류·마스킹·보존 계약을 고정한다.
 """
 
@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import typing
 
-import httpx
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from agent_board import admin
@@ -92,14 +92,26 @@ def _save_entry(model_id, entry, models_path):
     )
 
 
+class _Resp:
+    """`requests.get` 대역의 응답 — 프로브가 쓰는 두 메서드만."""
+
+    def __init__(self, data):
+        self._data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._data
+
+
 def _fake_served(monkeypatch, ids):
-    """httpx.get 을 OpenAI /models 응답으로 대체."""
+    """requests.get 을 OpenAI /models 응답으로 대체."""
 
     def fake_get(url, headers=None, timeout=None):
-        req = httpx.Request("GET", url)
-        return httpx.Response(200, json={"data": [{"id": i} for i in ids]}, request=req)
+        return _Resp({"data": [{"id": i} for i in ids]})
 
-    monkeypatch.setattr(admin.httpx, "get", fake_get)
+    monkeypatch.setattr(admin.requests, "get", fake_get)
 
 
 # ── config.json 도메인 ────────────────────────────────────────────
@@ -172,9 +184,9 @@ class TestModelStatus:
         models = _models_file(tmp_path)
 
         def boom(url, headers=None, timeout=None):
-            raise httpx.ConnectError("refused")
+            raise requests.ConnectionError("refused")
 
-        monkeypatch.setattr(admin.httpx, "get", boom)
+        monkeypatch.setattr(admin.requests, "get", boom)
         view = admin.list_models_with_status("home", models, cfg)
         assert view["probe_error"]
         assert {r["status"] for r in view["models"]} == {"unknown"}
@@ -189,10 +201,9 @@ class TestModelStatus:
 
         def fake_get(url, headers=None, timeout=None):
             seen["url"], seen["headers"] = url, headers
-            req = httpx.Request("GET", url)
-            return httpx.Response(200, json={"data": [{"id": "c1"}]}, request=req)
+            return _Resp({"data": [{"id": "c1"}]})
 
-        monkeypatch.setattr(admin.httpx, "get", fake_get)
+        monkeypatch.setattr(admin.requests, "get", fake_get)
         assert admin.list_served_models("home", cfg) == ["c1"]
         assert seen["url"] == "https://api.anthropic.com/v1/models"
         assert seen["headers"]["x-api-key"] == "sk-secret"
@@ -575,28 +586,16 @@ class TestBaseUrlIsRemote:
             tmp_path, base_url="http://evil.example.com", api_key="sk-secret"
         )
 
-        class _Resp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return {"data": [{"id": "m1"}]}
-
-        monkeypatch.setattr(admin.httpx, "get", lambda *a, **k: _Resp())
+        served = _Resp({"data": [{"id": "m1"}]})
+        monkeypatch.setattr(admin.requests, "get", lambda *a, **k: served)
         admin.list_served_models("home", cfg)
         assert "remote host" in capsys.readouterr().err
 
     def test_probe_no_warn_on_local(self, tmp_path, monkeypatch, capsys):
         cfg = _cfg_file(tmp_path, base_url="http://127.0.0.1:8000", api_key="sk-secret")
 
-        class _Resp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return {"data": [{"id": "m1"}]}
-
-        monkeypatch.setattr(admin.httpx, "get", lambda *a, **k: _Resp())
+        served = _Resp({"data": [{"id": "m1"}]})
+        monkeypatch.setattr(admin.requests, "get", lambda *a, **k: served)
         admin.list_served_models("home", cfg)
         assert "원격 호스트" not in capsys.readouterr().err
 
@@ -933,10 +932,9 @@ class TestExtraHeadersProbe:
 
         def fake_get(url, headers=None, timeout=None):
             seen["url"], seen["headers"] = url, dict(headers or {})
-            req = httpx.Request("GET", url)
-            return httpx.Response(200, json={"data": [{"id": "m1"}]}, request=req)
+            return _Resp({"data": [{"id": "m1"}]})
 
-        monkeypatch.setattr(admin.httpx, "get", fake_get)
+        monkeypatch.setattr(admin.requests, "get", fake_get)
         return seen
 
     def test_probe_sends_enabled_headers_only(self, tmp_path, monkeypatch):
