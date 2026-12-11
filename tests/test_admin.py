@@ -194,7 +194,7 @@ class TestModelStatus:
 
         monkeypatch.setattr(admin.httpx, "get", fake_get)
         assert admin.list_served_models("home", cfg) == ["c1"]
-        assert seen["url"] == "https://api.anthropic.com/v1/v1/models"
+        assert seen["url"] == "https://api.anthropic.com/v1/models"
         assert seen["headers"]["x-api-key"] == "sk-secret"
 
 
