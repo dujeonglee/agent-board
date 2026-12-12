@@ -6,14 +6,12 @@
 폼의 컨트롤을 그리고 ② 저장된 ``Post.knobs`` 를 spawn 인자로 바꾼다. 노브가
 agent-cli 에 늘면 보드의 폼과 인자도 같이 는다.
 
-표는 프로세스당 한 번 읽는다(``cli_version`` 과 같은 lru_cache) — 바이너리는
-프로세스 중 안 바뀐다. 10.45.0 미만 agent-cli 는 ``knobs`` 서브커맨드가 없어
+읽힌 표는 프로세스 동안 기억한다(``cli_version`` 과 같은 규칙 — 실패는 기억하지 않고 다시 읽는다). 10.45.0 미만 agent-cli 는 ``knobs`` 서브커맨드가 없어
 빈 표가 되고, 그때는 모델만(``--model``) 넘긴다(종전 동작).
 """
 
 from __future__ import annotations
 
-import functools
 import json
 import re
 import subprocess
@@ -39,10 +37,17 @@ _MODEL_ONLY = [
 ]
 
 
-@functools.lru_cache(maxsize=8)
+#: 읽은 표 — bin 경로 → 표. **읽힌 것만** 적는다: 실패는 다음 호출이 다시 읽는다.
+_tables: dict[str, tuple[dict, ...]] = {}
+
+
 def load(agent_cli_bin: str) -> tuple[dict, ...]:
     """``<agent_cli_bin> knobs --json`` 의 표 — 실패(바이너리 부재·구버전·JSON
-    아님)면 모델만 든 최소 표. 튜플(불변)이라 캐시가 안전하다."""
+    아님)면 모델만 든 최소 표. 읽힌 표는 (bin 경로당) 프로세스 생애 동안 기억한다(튜플이라
+    안전하다). 실패는 기억하지 않는다 — ``instances.cli_version`` 과 같은 규칙."""
+    hit = _tables.get(agent_cli_bin)
+    if hit is not None:
+        return hit
     try:
         out = subprocess.run(
             [agent_cli_bin, "knobs", "--json"],
@@ -58,7 +63,8 @@ def load(agent_cli_bin: str) -> tuple[dict, ...]:
         isinstance(k, dict) and k.get("name") and k.get("flag") for k in spec
     ):
         return tuple(_MODEL_ONLY)
-    return tuple(spec)
+    _tables[agent_cli_bin] = tuple(spec)
+    return _tables[agent_cli_bin]
 
 
 def is_full(spec) -> bool:

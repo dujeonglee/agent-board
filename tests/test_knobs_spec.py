@@ -15,8 +15,7 @@ import pytest
 from agent_board import knobs_spec
 
 # autouse 픽스처가 `knobs_spec.load` 를 가짜로 바꾸기 전(수집 시점)에 원함수를 잡아 둔다
-_REAL_LOAD = knobs_spec.load.__wrapped__  # lru_cache 를 벗긴 원함수
-knobs_spec_load = knobs_spec.load  # 기억까지 포함한 원함수
+_REAL_LOAD = knobs_spec.load
 from conftest import FAKE_SPEC  # tests/ 가 sys.path 에 오른다 (prepend import mode)
 
 
@@ -137,16 +136,16 @@ class TestLoad:
         assert not knobs_spec.is_full(self._real()(str(fake)))
 
     def test_failed_read_then_fixed_binary(self, tmp_path):
-        # 보드가 떠 있는 동안 agent-cli 를 고친 경우 — 실패한 읽기(모델만)가 기억된다
+        # 보드가 떠 있는 동안 agent-cli 를 고친 경우 — 실패는 기억하지 않아 재시작 없이 읽힌다
         import json
 
         fake = tmp_path / "late-cli"
-        assert not knobs_spec.is_full(knobs_spec_load(str(fake)))
+        assert not knobs_spec.is_full(_REAL_LOAD(str(fake)))
         fake.write_text(
             "#!/bin/sh\ncat <<'EOF'\n" + json.dumps(list(FAKE_SPEC)) + "\nEOF\n"
         )
         fake.chmod(0o755)
-        assert not knobs_spec.is_full(knobs_spec_load(str(fake)))
+        assert knobs_spec.is_full(_REAL_LOAD(str(fake)))
 
 
 @pytest.mark.skipif(shutil.which("agent-cli") is None, reason="agent-cli not installed")

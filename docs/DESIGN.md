@@ -414,8 +414,8 @@ agent-cli 의 sticky `knob:<name>` 한 길(마지막 쓴 사람이 이긴다)이
 
 ## 17. 노브 표 (`agent_board/knobs_spec.py`)
 
-`load(agent_cli_bin)` 이 `agent-cli knobs --json` 을 프로세스당 한 번 읽는다(`cli_version`
-과 같은 lru_cache). 실패·구버전(< 10.45.0)·JSON 아님이면 모델만 든 최소 표
+`load(agent_cli_bin)` 이 `agent-cli knobs --json` 을 읽고, 읽힌 표를 프로세스 동안 기억한다(`cli_version`
+과 같은 규칙 — 실패는 기억하지 않고 다음 호출이 다시 읽는다, v1.50.3). 실패·구버전(< 10.45.0)·JSON 아님이면 모델만 든 최소 표
 (`is_full() == False`) — 그때 폼은 숨고 spawn 은 `--model` 만 넘긴다. 표 한 행:
 `{name, label, help, flag, short, env, kind(text|choice|bool|number|duration), choices,
 default, ui{icon, group, placement, control, scale, unit, choice_labels}}`. 프런트

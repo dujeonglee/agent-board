@@ -126,7 +126,7 @@ class TestBuildSpawnCmd:
 
 class TestCliVersion:
     """board 가 spawn 하는 agent-cli 바이너리 버전 파싱 (헤더 표시용).
-    lru_cache 는 bin 경로 키라 테스트마다 유니크 경로로 캐시 충돌 회피."""
+    기억은 bin 경로 키라 테스트마다 유니크 경로로 충돌 회피."""
 
     def test_parses_version(self, tmp_path):
         fake = tmp_path / "fake-cli"
@@ -144,12 +144,15 @@ class TestCliVersion:
         assert instances.cli_version(str(fake)) is None
 
     def test_failed_read_then_fixed_binary(self, tmp_path):
-        # 보드가 떠 있는 동안 agent-cli 를 고친 경우 — 실패한 읽기가 기억된다
+        # 보드가 떠 있는 동안 agent-cli 를 고친 경우 — 실패는 기억하지 않아 재시작 없이 읽힌다
         fake = tmp_path / "late-cli"
         assert instances.cli_version(str(fake)) is None
         fake.write_text("#!/bin/sh\necho 'agent-cli 9.9.9'\n")
         fake.chmod(0o755)
-        assert instances.cli_version(str(fake)) is None
+        assert instances.cli_version(str(fake)) == "9.9.9"
+        # 읽힌 버전은 기억한다 — 바이너리가 사라져도 그대로
+        fake.unlink()
+        assert instances.cli_version(str(fake)) == "9.9.9"
 
 
 class TestPickFreePort:
