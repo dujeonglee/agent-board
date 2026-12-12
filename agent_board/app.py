@@ -728,12 +728,12 @@ def create_app(
     async def version_info():
         """헤더에 표시할 버전 — board 자신 + board 가 방을 spawn 하는
         agent-cli 바이너리(config.agent_cli_bin). cli 는 부재/미인식이면
-        None(프런트가 board 만 표시). cli_version 은 lru_cache 라 반복
-        호출해도 프로세스당 1회만 실행."""
-        return {
-            "board": __version__,
-            "cli": instances.cli_version(config.agent_cli_bin),
-        }
+        None(프런트가 board 만 표시). 읽힌 버전은 기억돼 반복 호출이 싸다. 읽히지
+        않는 동안에는 호출마다 다시 읽으므로(최대 5초) 이벤트 루프 밖에서 부른다."""
+        cli = await asyncio.get_event_loop().run_in_executor(
+            None, instances.cli_version, config.agent_cli_bin
+        )
+        return {"board": __version__, "cli": cli}
 
     @app.get("/api/events")
     async def events():

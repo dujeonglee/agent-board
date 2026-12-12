@@ -7,7 +7,6 @@ spawned process's pid. Liveness = pid alive + /api/health 200.
 
 from __future__ import annotations
 
-import functools
 import json
 import os
 import re
@@ -23,13 +22,19 @@ from agent_board import knobs_spec
 from agent_board.config import Config
 from agent_board.models import Post
 
+#: 읽은 버전 — bin 경로 → x.y.z. **읽힌 것만** 적는다: 실패는 다음 호출이 다시 읽는다.
+_versions: dict[str, str] = {}
 
-@functools.lru_cache(maxsize=8)
+
 def cli_version(agent_cli_bin: str) -> str | None:
     """``<agent_cli_bin> --version`` 의 x.y.z — board 가 방을 spawn 하는
-    agent-cli 바이너리 버전. 바이너리 부재/실패/미인식이면 None. lru_cache
-    로 (bin 경로당) 프로세스 생애 1회만 실행 — 버전은 프로세스 중 안 바뀐다.
+    agent-cli 바이너리 버전. 바이너리 부재/실패/미인식이면 None. 읽힌 버전은
+    (bin 경로당) 프로세스 생애 동안 기억한다. 실패는 기억하지 않는다 — 보드가 떠 있는
+    동안 agent-cli 를 설치·고치면 재시작 없이 다음 호출에서 읽힌다.
     ``--version`` 은 stdout/stderr 어디로든 나올 수 있어 둘 다 스캔."""
+    hit = _versions.get(agent_cli_bin)
+    if hit:
+        return hit
     try:
         out = subprocess.run(
             [agent_cli_bin, "--version"],
@@ -41,7 +46,10 @@ def cli_version(agent_cli_bin: str) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.search(r"(\d+\.\d+\.\d+)", (out.stdout or "") + (out.stderr or ""))
-    return m.group(1) if m else None
+    if not m:
+        return None
+    _versions[agent_cli_bin] = m.group(1)
+    return m.group(1)
 
 
 #: 서버별 설정(config.json ``endpoints``·``--endpoint``)을 아는 agent-cli (v1.48.0 짝).
