@@ -143,6 +143,14 @@ class TestCliVersion:
         fake.chmod(0o755)
         assert instances.cli_version(str(fake)) is None
 
+    def test_failed_read_then_fixed_binary(self, tmp_path):
+        # 보드가 떠 있는 동안 agent-cli 를 고친 경우 — 실패한 읽기가 기억된다
+        fake = tmp_path / "late-cli"
+        assert instances.cli_version(str(fake)) is None
+        fake.write_text("#!/bin/sh\necho 'agent-cli 9.9.9'\n")
+        fake.chmod(0o755)
+        assert instances.cli_version(str(fake)) is None
+
 
 class TestPickFreePort:
     def test_returns_bindable_port_in_range(self):
