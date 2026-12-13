@@ -429,6 +429,14 @@ def _check_table() -> None:
             for x in s.get(key, []):
                 if x not in names:
                     bad(s, f"{key} names {x!r}, which the engine does not have")
+        # 판정의 버튼 글자(흐름을 정의하는 사람이 쓴다) — 그 판정의 명령에만
+        if s["kind"] == "judge":
+            commands = ["accept", "return"] + (["drop"] if s["by"] == HUMAN else [])
+            for name, label in s.get("labels", {}).items():
+                if name not in commands or not isinstance(label, str):
+                    bad(
+                        s, f"labels names {name!r}, which is not a command of this step"
+                    )
     last = STEPS[-1]
     if last["kind"] != "judge" or last["by"] != HUMAN:
         bad(last, "the last step must be a human judge step")
@@ -868,12 +876,15 @@ def cmd_view_case(_args) -> None:
     n, state, events = case["n"], case["state"], LEDGER.events(case["n"])
     human = whose(state) == HUMAN
     branch = branch_of(n)
+    labels = (
+        STEP[state].get("labels", {}) if state in STEP else {}
+    )  # 버튼 글자 — 표의 것, 없으면 명령 이름
     view = {
         **case,
         "area": area_text(case["area"]),
         "branch": branch,
         "commands": [
-            {"name": c, "file": takes_file(state, c)}
+            {"name": c, "file": takes_file(state, c), "label": labels.get(c, c.title())}
             for c in (commands_now(state, events) if human else [])
         ],
         "events": [{**e, "kind": event_kind(e["role"])} for e in events],

@@ -400,7 +400,8 @@ def test_one_form_carries_the_reason_for_all_commands(lab: Lab, serve: Serve) ->
     for cmd in ("accept", "return", "drop"):
         assert f"formaction='/f/t/case/1/{cmd}'" in form
     assert (
-        "<button formaction='/f/t/case/1/accept' class=primary>Accept</button>" in form
+        "<button formaction='/f/t/case/1/accept' class=primary>Accept and merge</button>"
+        in form
     )
     # 왼쪽 열: Checked by script·Changes, 오른쪽 열: Written by models, 그 아래 History
     order = [
@@ -621,3 +622,24 @@ def test_a_refused_decision_keeps_the_reason_and_says_why(
     lab.to_approve(1)
     code, html = serve.call("POST", "/case/1/return", {"note": "   "})
     assert code == 409 and "<span class='err'>usage: forge return FILE</span>" in html
+
+
+def test_decision_buttons_carry_the_tables_labels(lab: Lab, serve: Serve) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    html = serve.get("/case/1")
+    assert "class=primary>Accept and merge</button>" in html  # 표의 글자
+    assert ">Return to patcher</button>" in html
+    assert ">Drop</button>" in html  # 글자가 없는 명령은 이름 그대로
+    assert (
+        "placeholder='Reason (needed for Return and Drop)'" in html
+    )  # 사유 칸은 명령 이름
+
+
+def test_an_edited_flow_folders_label_wins(lab: Lab, serve: Serve) -> None:
+    lab.edit_table('return = "Return to patcher"', 'return = "Send back <b>"')
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    assert ">Send back &lt;b&gt;</button>" in serve.get("/case/1")

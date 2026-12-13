@@ -424,7 +424,7 @@ def case_page(c: dict, base: str, lab: str, error: str = "", reason: str = "") -
         buttons = "".join(
             f"<button formaction='{base}/case/{n}/{escape(cmd['name'])}'"
             f"{' class=primary' if cmd['name'] == 'accept' else ''}>"
-            f"{escape(cmd['name'].title())}</button>"
+            f"{escape(cmd['label'])}</button>"
             for cmd in c["commands"]
         )
         decision = (

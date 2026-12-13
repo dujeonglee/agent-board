@@ -939,3 +939,12 @@ def test_port_and_board_in_lab_toml_are_refused(lab: Lab) -> None:
     toml = lab.dir / "lab.toml"
     toml.write_text('port = 8791\nboard = "http://127.0.0.1:8790"\n' + toml.read_text())
     assert "`port` and `board` are given by the board now" in lab.refused("status")
+
+
+def test_a_label_for_a_command_the_step_does_not_have_is_refused(lab: Lab) -> None:
+    lab.edit_table('return = "Return to patcher"', 'submit = "Submit"')
+    why = lab.refused("status")
+    assert (
+        "step 'approve': labels names 'submit', which is not a command of this step"
+        in why
+    )
