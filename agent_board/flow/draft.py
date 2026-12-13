@@ -18,13 +18,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import tomllib
 
 TEMPLATES = Path(__file__).resolve().parent / "flows"
 NEEDS_HUMAN = "needs-human"
+SEED_TIMEOUT_S = 60  # 원본에 기준 브랜치가 있는지 볼 때의 시간 상한
 HOUSE_RULES = "## House rules\n"  # 흐름의 집안 규칙 — 초안은 머리줄만(엔진의 role-text 가 이 파일을 읽는다)
 
 
@@ -185,3 +189,90 @@ def tables(data: dict, prefix: str = "") -> str:
             name = f"{prefix}.{key(k)}" if prefix else key(k)
             out += ("\n" if out else "") + tables(v, name)
     return out
+
+
+# ── 검사 — 따로 된 검증기는 없다: 엔진이 만들어 낸 폴더를 흐름으로 읽는가 + 원본에 기준 브랜치가 있는가 ──
+
+
+def check(folder: Path) -> dict:
+    """초안이 흐름이 될 수 있는가 → `{ok, said}` 를 `check.json` 에도 남긴다(초안 줄과 화면이 읽는다).
+
+    차례: 모든 단계가 쓰였는가 → 엔진이 읽는가(엔진이 말한 문장 그대로) → 원본에 기준 브랜치가 있는가."""
+    draft = read_steps(folder)
+    missing = [s["name"] for s in draft["steps"] if not written(folder, s)]
+    if missing:
+        n = len(missing)
+        said = f"{n} step{'s have' if n > 1 else ' has'} no prompt or script yet: {', '.join(missing)}"
+    else:
+        said = engine_says(folder) or seed_says(draft["seed"], draft["base"])
+    result = {"ok": said is None, "said": said or "Ready to create"}
+    (folder / "check.json").write_text(json.dumps(result) + "\n")
+    return result
+
+
+def engine_says(folder: Path) -> str | None:
+    """엔진이 그 폴더를 흐름으로 읽게 한다(`forge status`) — 못 읽으면 엔진의 문장."""
+    env = {
+        **os.environ,
+        "AGENT_BOARD_FLOWS": str(folder.parent),
+        "FORGE_FLOW": folder.name,
+        "FORGE_ROLE": "",
+        "FORGE_CASE": "",
+    }
+    out = subprocess.run(
+        [sys.executable, "-m", "agent_board.flow", "status"],
+        cwd=folder,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if out.returncode == 0:
+        return None
+    lines = [x for x in out.stderr.splitlines() if x.strip()]
+    return (
+        lines[-1].removeprefix("forge: ")
+        if lines
+        else "the engine could not read the draft"
+    )
+
+
+def seed_says(seed: str, base: str) -> str | None:
+    """원본에 기준 브랜치가 있는가(`git ls-remote`) — 입력을 기다리지 않는다(사용자의 ssh 명령은 그대로 쓴다)."""
+    ssh = os.environ.get("GIT_SSH_COMMAND", "ssh")
+    env = {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_SSH_COMMAND": f"{ssh} -o BatchMode=yes",
+    }
+    try:
+        out = subprocess.run(
+            ["git", "ls-remote", seed, f"refs/heads/{base}"],
+            env=env,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=SEED_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return f"the seed {seed} did not answer within {SEED_TIMEOUT_S} s"
+    if out.returncode != 0:
+        lines = [x.strip() for x in out.stderr.splitlines() if x.strip()]
+        return f"could not reach the seed {seed}: {lines[0] if lines else 'no message'}"
+    if not out.stdout.strip():
+        return f"the seed {seed} has no branch {base}"
+    return None
+
+
+def main(args: list[str]) -> None:
+    """`python -m agent_board.flow draft <초안 폴더> <동사>` — 보드가 부른다(보드는 엔진 패키지를 import 하지 않는다)."""
+    if len(args) != 2 or args[1] not in VERBS:
+        sys.exit(
+            f"usage: python -m agent_board.flow draft FOLDER {{{'|'.join(VERBS)}}}"
+        )
+    folder = Path(args[0])
+    print(json.dumps(VERBS[args[1]](folder)))
+
+
+VERBS = {"check": check}

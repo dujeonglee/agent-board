@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -103,3 +106,87 @@ def test_steps_json_is_the_only_source_of_the_text(tmp_path):
         json.loads((folder / "steps.json").read_text())["steps"][0]["about"]
         == "new text"
     )
+
+
+# ── 검사 ────────────────────────────────────────────────────────────────
+
+SRC = Path(__file__).resolve().parent.parent
+GIT_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "HOME": os.devnull,
+}
+
+
+@pytest.fixture
+def seed(tmp_path, monkeypatch) -> Path:
+    """기준 브랜치 dev 가 있는 원본, 엔진은 이 트리의 것(PYTHONPATH)."""
+    monkeypatch.setenv("PYTHONPATH", str(SRC))
+    for k, v in GIT_ENV.items():
+        monkeypatch.setenv(k, v)
+    repo = tmp_path / "seed"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q", "-b", "dev"], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "seed"], check=True)
+    return repo
+
+
+def checked(tmp_path: Path, seed: Path, base: str = "dev") -> tuple[Path, dict]:
+    folder = tmp_path / "ws" / "p1" / "draft"
+    folder.mkdir(parents=True)
+    draft.from_template(folder, "code-improve", given(seed=str(seed), base=base))
+    return folder, draft.check(folder)
+
+
+def test_a_template_draft_is_ready_to_create(tmp_path, seed):
+    folder, got = checked(tmp_path, seed)
+    assert got == {"ok": True, "said": "Ready to create"}
+    assert json.loads((folder / "check.json").read_text()) == got
+
+
+def test_a_seed_without_the_base_branch_is_said(tmp_path, seed):
+    _folder, got = checked(tmp_path, seed, base="main")
+    assert got == {"ok": False, "said": f"the seed {seed} has no branch main"}
+
+
+def test_an_unreachable_seed_is_said(tmp_path, seed):
+    _folder, got = checked(tmp_path, tmp_path / "gone")
+    assert not got["ok"] and got["said"].startswith(
+        f"could not reach the seed {tmp_path / 'gone'}: "
+    )
+
+
+def test_what_the_engine_refuses_is_said_in_its_words(tmp_path, seed):
+    folder, _ = checked(tmp_path, seed)
+    (
+        folder / "flow" / "scripts" / "pull-merge"
+    ).unlink()  # 표 머리의 start — 단계가 아니라 "쓰였다" 와 무관
+    got = draft.check(folder)
+    assert not got["ok"]
+    assert (
+        "start names 'scripts/pull-merge', which is not an executable file"
+        in got["said"]
+    )
+
+
+def test_an_unwritten_step_is_said_first(tmp_path, seed):
+    folder, _ = checked(tmp_path, seed)
+    d = draft.read_steps(folder)
+    d["steps"][3]["about"] = "a new text"
+    draft.write_steps(folder, d)
+    assert draft.check(folder) == {
+        "ok": False,
+        "said": "1 step has no prompt or script yet: review",
+    }
+
+
+def test_the_board_calls_check_through_the_flow_entry(tmp_path, seed):
+    folder, _ = checked(tmp_path, seed)
+    out = subprocess.run(
+        [sys.executable, "-m", "agent_board.flow", "draft", str(folder), "check"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(out.stdout) == {"ok": True, "said": "Ready to create"}
