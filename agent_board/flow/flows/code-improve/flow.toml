@@ -33,52 +33,52 @@ evidence = "the two code paths and the interleaving, plus a test or script that 
 # ── 단계 ──
 [[step]]
 name = "report"
-about = "Read this cycle's area through this cycle's lens and report one problem with evidence, or say there is nothing."   # 이 단계가 하는 일 — 엔진은 읽지 않는다(흐름 만들기 화면의 서술)
 kind = "make"
 role = "finder"
 assign = ["scripts/assign-lens-area"]   # 건을 만들 때 도는 스크립트 — 그 출력(관점×구역 배정)이 건에 남고 next 가 말한다
 nothing = ["scripts/files-in-area"]     # "만들 것이 없다" 로 건을 닫을 수 있다 — 그때 도는 검사 스크립트
 over = "close"                # 되돌림 상한에 닿으면 닫는다(없으면 needs-human)
+about = "Read this cycle's area through this cycle's lens and report one problem with evidence, or say there is nothing."   # 이 단계가 하는 일 — 엔진은 읽지 않는다(흐름 만들기 화면의 서술)
 
 [[step]]
 name = "verify"
-about = "Reproduce the report. Return it when it cannot be reproduced or the evidence does not hold."
 kind = "judge"
 by = "model"
 role = "patcher"
+about = "Reproduce the report. Return it when it cannot be reproduced or the evidence does not hold."
 
 [[step]]
 name = "patch"
-about = "Make the change the report asks for on the case branch, with a test for a bug, and push it."
 kind = "make"
 role = "patcher"
 check = ["scripts/branch-pushed"]
+about = "Make the change the report asks for on the case branch, with a test for a bug, and push it."
 
 [[step]]
 name = "review"
-about = "Read the patch line by line and check it does what the report asks and nothing else."
 kind = "judge"
 by = "model"
 role = "reviewer"
+about = "Read the patch line by line and check it does what the report asks and nothing else."
 
 [[step]]
 name = "ci"
-about = "Run the project's checks on the branch merged with the base branch, and for a bug the new test without the fix."
 kind = "judge"
 by = "script"
 run = ["scripts/ci-steps", "scripts/fails-without-fix"]
+about = "Run the project's checks on the branch merged with the base branch, and for a bug the new test without the fix."
 
 [[step]]
 name = "summary"
-about = "Write the summary the person reads before deciding."
 kind = "make"
 role = "approver"
+about = "Write the summary the person reads before deciding."
 
 [[step]]
 name = "approve"
-about = "Decide whether to send the change to the seed for review."
 kind = "judge"
 by = "human"
 back = "patch"   # 되돌림의 목적지. 없으면 가장 가까운 앞의 만들기
 do = ["scripts/gerrit-push"]   # 받아들일 때 도는 스크립트 — 원본에 리뷰로 올린다(refs/for/<base>). 흐름의 저장소에 병합하려면 "scripts/merge-local" 과 accept = "Accept and merge"
 labels = { accept = "Accept and push to Gerrit", return = "Return to patcher" }   # 결정 버튼의 글자(없는 명령은 이름 그대로)
+about = "Decide whether to send the change to the seed for review."
