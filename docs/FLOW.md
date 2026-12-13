@@ -29,6 +29,21 @@ FORGE_FLOW=<이름> FORGE_ROLE=human FORGE_CASE=<건> python -m agent_board.flow
 흐름 이름·역할·건 번호는 **환경 값에서만** 읽는다(`FORGE_FLOW`·`FORGE_ROLE`·`FORGE_CASE`). 방 폴더의 표식
 파일은 없다. 전역 명령 `forge` 는 설치하지 않는다 — 흐름의 방 안에서만 `forge` 가 잡힌다(아래).
 
+## 기준 브랜치: `lab.toml` 의 `base`
+
+```toml
+seed = "ssh://gerrit.example.com:29418/project"   # 원본 — `git clone` 의 주소
+base = "scsc-mx-dev"                               # 원본의 기준 브랜치(필수)
+```
+
+- 흐름이 당겨 오고 변경을 보내는 원본의 브랜치다. **필수** — 없으면 엔진이 한 문장으로 거절한다(`main` 으로 짐작하지
+  않는다).
+- 엔진의 모든 자리가 이 값으로 돈다: `forge init` 의 clone, 검사(브랜치가 기준 브랜치에 얹히는가, 바꾼 파일), CI 의 병합·
+  "수정 없이는 실패"·"망가뜨리면 실패", `forge show` 의 diff 안내, 건 화면의 Changes(`<건 브랜치> against <base>`), 스크립트에
+  주는 `base_branch`.
+- 역할 글(`roles/*.md`)은 `{base}` 로 쓴다 — `forge role-text` 가 `{source}`·`{ext}` 와 같은 길로 채운다
+  (`git diff origin/{base}...HEAD`).
+
 ## 흐름의 정의는 흐름마다
 
 단계가 실제로 무엇을 하는지는 흐름을 만들 때 그 흐름의 요구에 맞춰 정한다. 그래서 흐름이 도는 정의는 패키지 안이
@@ -54,8 +69,12 @@ start = ["scripts/pull-merge"]   # 건을 시작하기 전에 차례로 돈다(�
 ### 스크립트 계약
 
 - **입력**: 표준 입력으로 JSON 한 덩어리 — 사실만. `flow`(흐름 이름), `template`(템플릿 이름), `flow_dir`(흐름 폴더),
-  `repo`(bare 저장소), `seed`(`lab.toml` 의 원본 주소), `base_branch`(`"main"`).
+  `repo`(bare 저장소), `seed`(`lab.toml` 의 원본 주소), `base_branch`(`lab.toml` 의 `base`). 판정의 `do` 스크립트는
+  여기에 `case`(번호), `title`, `case_branch`, `description`(그 판정이 되돌리는 만들기 단계에 마지막으로 낸 글 — 변경의
+  설명)을 더 받는다.
 - **결과**: 종료 코드 0 이면 성공. 0 이 아니면 실패이고, **표준 오류의 마지막 줄이 이유**다(한 줄, 영어).
+- **인터프리터**: 엔진은 스크립트에 주는 `PATH` 맨 앞에 자기 파이썬(`sys.executable`)의 폴더를 둔다 — `#!/usr/bin/env
+  python3` 는 엔진이 도는 그 인터프리터(3.11 이상)로 잡힌다. 환경의 나머지는 그대로이고, 다른 언어의 스크립트와는 상관없다.
 - **시간 상한**: 300초(엔진의 `SCRIPT_TIMEOUT_S`). 넘으면 실패이고 이유는 `<script> timed out after 300 s`.
 - 스크립트는 건의 상태를 바꾸지 않는다 — 엔진이 성공·실패를 보고 자기 규칙대로 한다. 엔진은 스크립트가 무엇을
   하는지 모른다.
@@ -66,11 +85,71 @@ start = ["scripts/pull-merge"]   # 건을 시작하기 전에 차례로 돈다(�
 
 | 스크립트 | 하는 일 |
 |---|---|
-| `scripts/pull-merge` | 원본의 최신 `main` 을 실험실 `main` 에 **병합**한다. 실험실에만 있는 커밋은 남는다. 깨끗하게 병합되지 않으면 실패하고 이유에 충돌 파일을 적는다. 이미 최신이면 아무것도 안 한다 |
-| `scripts/pull-reset` | 실험실 `main` 을 원본의 최신과 **똑같이** 만든다. 실험실 `main` 에만 있던 커밋은 빠진다 |
+| `scripts/pull-merge` | 원본의 최신 기준 브랜치를 실험실의 기준 브랜치에 **병합**한다. 실험실에만 있는 커밋은 남는다. 깨끗하게 병합되지 않으면 실패하고 이유에 충돌 파일을 적는다. 이미 최신이면 아무것도 안 한다 |
+| `scripts/pull-reset` | 실험실의 기준 브랜치를 원본의 최신과 **똑같이** 만든다. 실험실에만 있던 커밋은 빠진다 |
 
 덮어쓰려면 그 흐름의 `flow/flow.toml` 에서 `start = ["scripts/pull-reset"]`, 당기지 않으려면 `start` 줄을 지운다.
 둘 다 표준 라이브러리만 쓰는 파이썬 실행 파일이고, bare 저장소에서 작업 트리 없이 한다.
+
+## 받아들일 때: 판정의 `do`
+
+판정 단계의 선택 키 `do = ["scripts/…"]` — 그 판정이 받아들일 때 차례로 도는 이 흐름의 스크립트다. `start` 와 같은 표
+검사·같은 실행·같은 시간 상한이고, 사실에 건이 더해진다(위 "스크립트 계약"). 하나라도 실패하면 받아들이지 않고 그
+까닭(표준 오류의 마지막 줄)을 글로 단 되돌림(`approve return`)이 적힌다 — 건은 되돌림의 목적지로 가고 닫히지 않는다.
+엔진 안에는 받아들일 때 하는 일이 없다.
+
+성공한 스크립트가 **표준 출력**에 남긴 말(앞뒤 공백을 떼고 4000자까지 — 엔진의 `SCRIPT_SAID_MAX`, 넘으면 자르고
+`… (cut at 4000 characters)` 를 붙인다)은 받아들임 사건(`approve accept`)의 글에 붙어 건 화면의 History 에 보인다 —
+변경이 어디로 갔는지. 아무것도 안 찍으면 아무것도 붙지 않는다. `start` 스크립트의 표준 출력은 쓰지 않는다.
+
+두 템플릿에 둘이 들어 있고, 사람 판정은 `gerrit-push` 를 가리킨다(버튼 `Accept and push to Gerrit`).
+
+| 스크립트 | 하는 일 |
+|---|---|
+| `scripts/gerrit-push` | 원본에 리뷰로 올린다 — `git push <seed> <커밋>:refs/for/<base>`. 아래 |
+| `scripts/merge-local` | 건의 브랜치를 흐름의 저장소 기준 브랜치에 병합 커밋으로 얹는다(원본에는 아무것도 보내지 않는다). 깨끗하게 병합되지 않으면 실패하고 이유에 충돌 파일 |
+
+병합으로 바꾸려면 그 흐름의 `flow/flow.toml` 에서 `do = ["scripts/merge-local"]`, 버튼은 `accept = "Accept and merge"`.
+
+### 스크립트가 필요한 git
+
+스크립트는 일을 시작하기 전에 `git --version` 을 보고, 모자라면 한 문장으로 실패한다(예 `gerrit-push needs git 2.40 or
+newer; this is git 2.34.1`). 최소는 그 스크립트가 쓰는 가장 새 옵션에서 정했다.
+
+| 스크립트 | 최소 git | 까닭 |
+|---|---|---|
+| `scripts/gerrit-push` | 2.40 | `git merge-tree --merge-base` |
+| `scripts/pull-merge` | 2.38 | `git merge-tree --write-tree --name-only` |
+| `scripts/merge-local` | 2.38 | `git merge-tree --write-tree --name-only` |
+| `scripts/pull-reset` | (보지 않는다) | 새 옵션을 쓰지 않는다(`fetch`·`rev-parse`·`update-ref`) |
+
+엔진 자신도 검사에서 `git merge-tree --write-tree` 를 쓴다(브랜치가 기준 브랜치에 얹히는가) — 2.38 이상.
+
+### `gerrit-push`
+
+1. 원본의 기준 브랜치를 받아 둔다(`refs/seed/<base>` — `pull-merge` 와 같은 자리, 브랜치가 아니다).
+2. **커밋 하나**를 새로 만든다: 부모는 원본 기준 브랜치의 끝 하나, 트리는 "원본 + 이 건의 변경". 이 건의 변경은 건의
+   브랜치가 흐름의 기준 브랜치에서 갈라진 뒤 바꾼 것이다 — 건의 브랜치에 커밋이 여럿이어도 하나로, 흐름의 저장소에만 있는
+   커밋(앞선 건 등)은 딸려 가지 않는다. 작업 트리 없이(`git merge-tree --merge-base`, git 2.40 이상) 하고, 깨끗하게
+   얹히지 않으면 실패한다 — 이유에 충돌 파일.
+3. 메시지: 첫 줄은 건의 제목, 본문은 `description`, 끝에 `Change-Id: I<40 hex>`. Change-Id 는 **건마다 고정**이다(흐름
+   이름·원본 주소·건 번호에서) — 되돌린 뒤 다시 받아들이면 같은 change 의 새 patchset 이 된다.
+4. 작성자·커미터는 **그 컴퓨터의 git 설정**(`user.name`·`user.email`, 사용자의 `core.sshCommand` 도 그대로). 없으면 지어내지
+   않고 실패한다.
+5. 입력을 기다리지 않는다(`GIT_TERMINAL_PROMPT=0`, ssh `-o BatchMode=yes`) — 키가 없으면 묻지 않고 실패한다. 거절되면
+   git 이 전한 서버의 거절 줄(`! [remote rejected] … (까닭)`)이, 닿지 못하면 처음 나온 오류 줄이 이유다. 그 줄이 건의
+   되돌림 글로 화면에 그대로 보인다.
+6. 성공하면 `pushed <Change-Id> to refs/for/<base>` 한 줄, 그 뒤에 서버가 `remote:` 줄로 말한 http(s) 주소(Gerrit 은
+   새 change 의 주소를 거기 적는다)를 한 줄씩 찍는다 — 받아들임 사건의 글이 된다. 서버가 주소를 말하지 않으면 그 한 줄만
+   (주소를 짐작해 만들지 않는다).
+7. 원본에 브랜치를 만들지 않고, 흐름의 저장소 기준 브랜치는 건드리지 않는다. 원본에서 병합된 것은 다음 건의 `start`
+   (`pull-merge`)로 들어온다.
+
+**받아들임 ≠ 병합.** `gerrit-push` 로 받아들인 건은 흐름의 저장소에 들어가지 않는다:
+
+- 닫힌 건의 Changes 는 그 브랜치가 갈라진 뒤의 변경을 계속 보인다(병합했다면 비었을 것).
+- 다음 건은 앞선 건이 원본에서 병합되기 전이면 그것 없이 시작한다 — 같은 곳을 고치면 올릴 때 충돌로 되돌아온다.
+- 건의 브랜치는 흐름의 저장소에 남는다(지금도 지우는 곳은 없다).
 
 ## 흐름의 방
 
@@ -143,6 +222,6 @@ Stop 은 배차를 끄고(`state/started` 를 지운다), 그 흐름에서 **일
 사람 차례인 건의 화면에는 사유 칸 하나와 엔진이 지금 허용하는 명령의 버튼들이 한 줄로 있다(`accept` 가 주 버튼).
 사유는 글을 받는 명령(`return`·`drop`)에만 넘어간다 — 비었으면 엔진이 거절한다(409).
 
-버튼의 글자는 흐름을 정의하는 사람이 판정 단계의 표에 쓴다: `labels = { accept = "Accept and merge", return = "Return to
-patcher" }`. 글자가 없는 명령은 이름 그대로(`Drop`) 보인다. 그 판정의 명령이 아닌 키는 표를 읽을 때 거절된다. 흐름 폴더의
+버튼의 글자는 흐름을 정의하는 사람이 판정 단계의 표에 쓴다: `labels = { accept = "Accept and push to Gerrit", return =
+"Return to patcher" }`. 글자가 없는 명령은 이름 그대로(`Drop`) 보인다. 그 판정의 명령이 아닌 키는 표를 읽을 때 거절된다. 흐름 폴더의
 정의(`flow/flow.toml`)에서 고친 글자가 쓰인다.

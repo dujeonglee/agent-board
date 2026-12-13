@@ -10,6 +10,7 @@ bare 저장소에서 작업 트리 없이 한다(merge-tree → commit-tree → 
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -36,6 +37,15 @@ def fail(why: str) -> None:
     sys.exit(1)
 
 
+# 이 스크립트가 쓰는 가장 새 git 기능: merge-tree --write-tree --name-only (git 2.38) — 그보다 옛 git 이면 무엇이 필요한지 한 문장으로 실패한다
+NEED_GIT = (2, 38)
+found = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False).stdout.strip()
+version = re.search(r"(\d+)\.(\d+)", found)
+if not version or (int(version[1]), int(version[2])) < NEED_GIT:
+    this = found.replace("git version ", "git ") or "no git"
+    fail(f"pull-merge needs git {NEED_GIT[0]}.{NEED_GIT[1]} or newer; this is {this}")
+
+
 def last_line(text: str) -> str:
     lines = [x for x in text.splitlines() if x.strip()]
     return lines[-1].strip() if lines else ""
@@ -44,14 +54,14 @@ def last_line(text: str) -> str:
 fetched = git("fetch", "-q", "--no-tags", seed, f"+refs/heads/{base}:{upstream}")
 if fetched.returncode != 0:
     fail(f"could not fetch {base} from the seed: {last_line(fetched.stderr)}")
-main = git("rev-parse", f"refs/heads/{base}").stdout.strip()
+ours = git("rev-parse", f"refs/heads/{base}").stdout.strip()
 up = git("rev-parse", upstream).stdout.strip()
-if git("merge-base", "--is-ancestor", up, main).returncode == 0:
+if git("merge-base", "--is-ancestor", up, ours).returncode == 0:
     sys.exit(0)  # 이미 원본을 품고 있다
-if git("merge-base", "--is-ancestor", main, up).returncode == 0:
+if git("merge-base", "--is-ancestor", ours, up).returncode == 0:
     new = up  # 실험실에만 있는 커밋이 없다 — 앞으로 감기
 else:
-    tree = git("merge-tree", "--write-tree", "--name-only", main, up)
+    tree = git("merge-tree", "--write-tree", "--name-only", ours, up)
     if tree.returncode != 0:
         files = []  # 첫 줄(트리) 뒤, 빈 줄 전까지가 충돌한 파일 이름이다
         for line in tree.stdout.splitlines()[1:]:
@@ -61,11 +71,11 @@ else:
         conflicts = ", ".join(files)
         fail(f"the seed's {base} does not merge cleanly into the lab's {base}: {conflicts}")
     commit = git(
-        "commit-tree", tree.stdout.split()[0], "-p", main, "-p", up, "-m", f"Merge the seed's {base}"
+        "commit-tree", tree.stdout.split()[0], "-p", ours, "-p", up, "-m", f"Merge the seed's {base}"
     )
     if commit.returncode != 0:
         fail(f"could not write the merge commit: {last_line(commit.stderr)}")
     new = commit.stdout.strip()
-moved = git("update-ref", f"refs/heads/{base}", new, main)
+moved = git("update-ref", f"refs/heads/{base}", new, ours)
 if moved.returncode != 0:
     fail(f"could not move the lab's {base}: {last_line(moved.stderr)}")

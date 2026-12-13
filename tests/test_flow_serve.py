@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from test_flow_engine import FIX, TEST_FAILS_ON_MAIN, Lab
+from test_flow_engine import FIX, TEST_FAILS_ON_MAIN, Lab, answering_seed
 
 BASE = "/f/t"  # 보드가 흐름 t 를 넘기는 길 — 화면의 링크·폼 주소가 단다
 
@@ -242,15 +242,24 @@ def test_case_buttons_follow_the_state(lab: Lab, serve: Serve) -> None:
     assert "+1" in html and "pkg/a.py" in html  # Changes
 
 
-def test_accept_merges_and_closes_like_forge(lab: Lab, serve: Serve) -> None:
+def test_accept_pushes_and_closes_like_forge(lab: Lab, serve: Serve) -> None:
     lab.start()
     lab.to_review(1, FIX)
     lab.to_approve(1)
     code, _ = serve.call("POST", "/case/1/accept")
     assert code == 303
-    assert lab.state(1) == "closed"
-    assert lab.main_log().splitlines()[0] == "Merge case #1: problem 1"
+    assert lab.state(1) == "closed" and lab.pushed()
     assert (lab.last(1)["name"], lab.last(1)["role"]) == ("approve accept", "human")
+
+
+def test_the_case_screen_shows_where_the_change_went(lab: Lab, serve: Serve) -> None:
+    answering_seed(lab)
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    assert serve.call("POST", "/case/1/accept")[0] == 303
+    html = serve.get("/case/1")
+    assert "http://gerrit.example.invalid/c/project/+/101" in html
 
 
 def test_return_needs_a_reason(lab: Lab, serve: Serve) -> None:
@@ -400,7 +409,7 @@ def test_one_form_carries_the_reason_for_all_commands(lab: Lab, serve: Serve) ->
     for cmd in ("accept", "return", "drop"):
         assert f"formaction='/f/t/case/1/{cmd}'" in form
     assert (
-        "<button formaction='/f/t/case/1/accept' class=primary>Accept and merge</button>"
+        "<button formaction='/f/t/case/1/accept' class=primary>Accept and push to Gerrit</button>"
         in form
     )
     # 왼쪽 열: Checked by script·Changes, 오른쪽 열: Written by models, 그 아래 History
@@ -629,7 +638,7 @@ def test_decision_buttons_carry_the_tables_labels(lab: Lab, serve: Serve) -> Non
     lab.to_review(1, FIX)
     lab.to_approve(1)
     html = serve.get("/case/1")
-    assert "class=primary>Accept and merge</button>" in html  # 표의 글자
+    assert "class=primary>Accept and push to Gerrit</button>" in html  # 표의 글자
     assert ">Return to patcher</button>" in html
     assert ">Drop</button>" in html  # 글자가 없는 명령은 이름 그대로
     assert (

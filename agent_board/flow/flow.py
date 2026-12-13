@@ -60,6 +60,12 @@ if (
         f"{LAB_DIR / 'lab.toml'}: `port` and `board` are given by the board now; "
         "remove them from lab.toml"
     )
+if "base" not in LAB:  # 원본의 기준 브랜치 — 조용히 "main" 으로 가지 않는다
+    die(
+        f"{LAB_DIR / 'lab.toml'}: set `base` to the seed's branch this flow starts from "
+        'and sends its changes to, e.g. base = "main"'
+    )
+BASE = LAB["base"]
 # 이 흐름이 도는 정의(flow.toml, roles/, scripts/) — 흐름마다 고쳐 쓸 수 있게 흐름의 폴더에 있다.
 # `forge init` 이 패키지의 템플릿(lab.toml 의 `flow`)에서 한 번만 복사한다. 엔진은 여기서만 읽는다.
 FLOW_DIR = LAB_DIR / "flow"
@@ -77,8 +83,10 @@ STEPS = FLOW["step"]
 STEP = {s["name"]: s for s in STEPS}
 LIMITS = FLOW["limits"]
 REPO = LAB_DIR / "repo.git"  # 실험실의 코드 저장소(bare). 방은 이것을 복제한다
-BASE = "main"  # 그 저장소의 기준 브랜치
 SCRIPT_TIMEOUT_S = 300  # 흐름의 스크립트 하나의 시간 상한 — 넘으면 실패
+SCRIPT_SAID_MAX = (
+    4000  # `do` 스크립트의 표준 출력 중 받아들임 사건의 글에 붙이는 최대 글자 수
+)
 WORK = LAB_DIR / "work"  # 엔진 소유의 작업 복제본 — 스크립트 판정이 쓴다
 
 
@@ -93,25 +101,23 @@ def body_of(path: str) -> str:
     return text
 
 
-def git_repo(*args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+def git_repo(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", "-C", str(REPO), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
+        ["git", "-C", str(REPO), *args], capture_output=True, text=True, check=False
     )
 
 
 def changed_in_repo(branch: str) -> list[str]:
-    """main 에서 갈라진 뒤 ``branch`` 가 바꾼 파일들(실험실 저장소에서)."""
-    return git_repo("diff", "--name-only", f"main...refs/heads/{branch}").stdout.split()
+    """기준 브랜치에서 갈라진 뒤 ``branch`` 가 바꾼 파일들(실험실 저장소에서)."""
+    return git_repo(
+        "diff", "--name-only", f"{BASE}...refs/heads/{branch}"
+    ).stdout.split()
 
 
 def merges_cleanly(branch: str) -> subprocess.CompletedProcess:
-    """``branch`` 를 main 에 합친 트리 — 충돌이면 종료 코드가 0 이 아니다."""
+    """``branch`` 를 기준 브랜치에 합친 트리 — 충돌이면 종료 코드가 0 이 아니다."""
     return git_repo(
-        "merge-tree", "--write-tree", "--name-only", "main", f"refs/heads/{branch}"
+        "merge-tree", "--write-tree", "--name-only", BASE, f"refs/heads/{branch}"
     )
 
 
@@ -177,7 +183,7 @@ def _check_tests_only(ctx: dict) -> str | None:
 
 
 def _check_broken_pushed(ctx: dict) -> str | None:
-    """망가뜨리기 브랜치(표의 `broken`): 있고, 소스만 바꾸고, main 에 얹힌다."""
+    """망가뜨리기 브랜치(표의 `broken`): 있고, 소스만 바꾸고, 기준 브랜치에 얹힌다."""
     broken, src = FLOW["broken"].format(n=ctx["n"]), LAB["source"]
     if git_repo("rev-parse", "--verify", "-q", f"refs/heads/{broken}").returncode != 0:
         return (
@@ -194,7 +200,7 @@ def _check_broken_pushed(ctx: dict) -> str | None:
             f"it also changes: {', '.join(others[:10])}"
         )
     if merges_cleanly(broken).returncode != 0:
-        return f"{broken} does not apply cleanly on main — rebase it onto main and push again"
+        return f"{broken} does not apply cleanly on {BASE} — rebase it onto {BASE} and push again"
     return None
 
 
@@ -204,45 +210,6 @@ CHECKS = {
     "tests_only": _check_tests_only,
     "broken_pushed": _check_broken_pushed,
 }
-
-
-# ── 하는 일 — 판정의 `do` 가 받아들일 때 이름으로 부른다. 못 했으면 까닭(없으면 None) ──
-
-
-def _do_merge(ctx: dict) -> str | None:
-    """건의 브랜치를 실험실 저장소의 main 에 병합 커밋으로 얹는다(작업 트리 없이)."""
-    branch = branch_of(ctx["n"])
-    main = git_repo("rev-parse", "refs/heads/main").stdout.strip()
-    tree = merges_cleanly(branch)
-    if tree.returncode != 0:
-        detail = "\n".join(tree.stdout.strip().splitlines()[1:]) or tree.stderr.strip()
-        return f"accept did not merge {branch} into main — it does not apply cleanly:\n\n{detail}"
-    who = {"GIT_AUTHOR_NAME": ROLE, "GIT_AUTHOR_EMAIL": f"{ROLE}@localhost.invalid"}
-    env = {
-        **os.environ,
-        **who,
-        "GIT_COMMITTER_NAME": who["GIT_AUTHOR_NAME"],
-        "GIT_COMMITTER_EMAIL": who["GIT_AUTHOR_EMAIL"],
-    }
-    message = f"Merge case #{ctx['n']}: {ctx['case']['title']}"
-    commit = git_repo(
-        "commit-tree",
-        tree.stdout.split()[0],
-        "-p",
-        main,
-        "-p",
-        f"refs/heads/{branch}",
-        "-m",
-        message,
-        env=env,
-    )
-    moved = git_repo("update-ref", "refs/heads/main", commit.stdout.strip(), main)
-    if commit.returncode != 0 or moved.returncode != 0:
-        return f"accept did not merge {branch} into main: {commit.stderr}{moved.stderr}".strip()
-    return None
-
-
-DOERS = {"merge": _do_merge}
 
 
 # ── 스크립트 판정의 검사 — `run` 이 이름으로 부른다. 결과 줄 (이름, 통과, 마지막 줄) 들 ──
@@ -282,7 +249,7 @@ def _changed_tests(run: dict) -> list[str]:
         "diff",
         "--name-only",
         "--diff-filter=AM",
-        "origin/main...HEAD",
+        f"origin/{BASE}...HEAD",
         "--",
         ci["test_dir"],
     ).stdout.split()
@@ -295,12 +262,12 @@ def _changed_tests(run: dict) -> list[str]:
     ]
 
 
-def _tests_on_main(run: dict, tests: list[str], label: str, patch: str = "") -> tuple:
-    """``tests`` 를 main 의 소스(``patch`` 가 있으면 그것을 얹은)에서 돌린다 → (통과, 마지막 줄).
+def _tests_on_base(run: dict, tests: list[str], label: str, patch: str = "") -> tuple:
+    """``tests`` 를 기준 브랜치의 소스(``patch`` 가 있으면 그것을 얹은)에서 돌린다 → (통과, 마지막 줄).
 
     패치가 얹히지 않으면 통과 자리에 None."""
     git, src = run["git"], LAB["source"]
-    git("checkout", "-q", "origin/main", "--", src)
+    git("checkout", "-q", f"origin/{BASE}", "--", src)
     try:
         if patch:
             applied = subprocess.run(
@@ -322,7 +289,7 @@ def _tests_on_main(run: dict, tests: list[str], label: str, patch: str = "") -> 
 
 def _run_ci_steps(run: dict) -> list[tuple[str, bool, str]]:
     """실험실의 CI 단계(`lab.toml` [ci]) — 첫 실패에서 멈추고, 뒤 단계는 돌리지 않았다고 남긴다."""
-    changed = run["git"]("diff", "--name-only", "origin/main...HEAD").stdout.split()
+    changed = run["git"]("diff", "--name-only", f"origin/{BASE}...HEAD").stdout.split()
     steps = [
         s
         for s in LAB["ci"]["step"]
@@ -339,7 +306,7 @@ def _run_ci_steps(run: dict) -> list[tuple[str, bool, str]]:
 
 
 def _run_fails_without_fix(run: dict) -> list[tuple[str, bool, str]]:
-    """버그 수정의 테스트는 수정 없이는 실패해야 한다 — 패치의 테스트를 main 의 코드에 올려 돌린다.
+    """버그 수정의 테스트는 수정 없이는 실패해야 한다 — 패치의 테스트를 기준 브랜치의 코드에 올려 돌린다.
 
     동작을 바꾸지 않는 관점(`keeps_behaviour`)은 뺀다. 모델에게 맡기면 형식만 지킨다."""
     if FLOW["assign"]["lens"][run["case"]["lens"]].get("keeps_behaviour"):
@@ -347,37 +314,37 @@ def _run_fails_without_fix(run: dict) -> list[tuple[str, bool, str]]:
     name, src = "tests fail without the fix", LAB["source"]
     tests = _changed_tests(run)
     if not tests:
-        why = (
-            "the patch adds or changes no test — a bug fix needs one that fails on main"
-        )
+        why = f"the patch adds or changes no test — a bug fix needs one that fails on {BASE}"
         return [(name, False, why)]
-    passed, last = _tests_on_main(run, tests, f"{name} (patch tests on main's {src})")
+    passed, last = _tests_on_base(run, tests, f"{name} (patch tests on {BASE}'s {src})")
     if passed:
-        why = f"every test in {' '.join(tests)} passes on main — none shows the bug"
+        why = f"every test in {' '.join(tests)} passes on {BASE} — none shows the bug"
         return [(name, False, why)]
-    return [(name, True, f"on main: {last}")]
+    return [(name, True, f"on {BASE}: {last}")]
 
 
 def _run_fails_when_broken(run: dict) -> list[tuple[str, bool, str]]:
-    """새 테스트는 main 의 코드에서 통과하고, 망가뜨리기 브랜치(표의 `broken`)를 얹으면 실패해야 한다."""
-    name, src = "tests pass on main and fail when broken", LAB["source"]
+    """새 테스트는 기준 브랜치의 코드에서 통과하고, 망가뜨리기 브랜치(표의 `broken`)를 얹으면 실패해야 한다."""
+    name, src = f"tests pass on {BASE} and fail when broken", LAB["source"]
     tests = _changed_tests(run)
     if not tests:
         return [(name, False, "the branch adds or changes no test")]
-    passed, last = _tests_on_main(run, tests, f"{name} (new tests on main's {src})")
+    passed, last = _tests_on_base(run, tests, f"{name} (new tests on {BASE}'s {src})")
     if not passed:
-        return [(name, False, f"the new tests fail on main's code: {last}")]
+        return [(name, False, f"the new tests fail on {BASE}'s code: {last}")]
     broken = FLOW["broken"].format(n=run["case"]["n"])
-    diff = run["git"]("diff", f"origin/main...origin/{broken}", "--", src, check=False)
+    diff = run["git"](
+        "diff", f"origin/{BASE}...origin/{broken}", "--", src, check=False
+    )
     if diff.returncode != 0 or not diff.stdout:
         return [(name, False, f"the breaking change {broken} is missing")]
-    passed, last = _tests_on_main(run, tests, f"{name} (with {broken})", diff.stdout)
+    passed, last = _tests_on_base(run, tests, f"{name} (with {broken})", diff.stdout)
     if passed is None:
         return [
             (
                 name,
                 False,
-                f"the breaking change {broken} no longer applies on main: {last}",
+                f"the breaking change {broken} no longer applies on {BASE}: {last}",
             )
         ]
     if passed:
@@ -394,6 +361,12 @@ SCRIPT_CHECKS = {
 
 
 # ── 표를 읽을 때 한 번 보는 것 ───────────────────────────────────────────
+
+
+def is_script(script: str) -> bool:
+    """흐름 폴더 기준의 경로가 실행할 수 있는 파일인가 — `start`·`do` 의 항목."""
+    path = FLOW_DIR / script
+    return path.is_file() and os.access(path, os.X_OK)
 
 
 def _check_table() -> None:
@@ -423,12 +396,14 @@ def _check_table() -> None:
         for key, names in (
             ("check", CHECKS),
             ("nothing", CHECKS),
-            ("do", DOERS),
             ("run", SCRIPT_CHECKS),
         ):
             for x in s.get(key, []):
                 if x not in names:
                     bad(s, f"{key} names {x!r}, which the engine does not have")
+        for x in s.get("do", []):  # 받아들일 때 도는 이 흐름의 스크립트
+            if not is_script(x):
+                bad(s, f"do names {x!r}, which is not an executable file in {FLOW_DIR}")
         # 판정의 버튼 글자(흐름을 정의하는 사람이 쓴다) — 그 판정의 명령에만
         if s["kind"] == "judge":
             commands = ["accept", "return"] + (["drop"] if s["by"] == HUMAN else [])
@@ -441,10 +416,7 @@ def _check_table() -> None:
     if last["kind"] != "judge" or last["by"] != HUMAN:
         bad(last, "the last step must be a human judge step")
     for script in FLOW.get("start", []):
-        if (
-            not os.access(FLOW_DIR / script, os.X_OK)
-            or not (FLOW_DIR / script).is_file()
-        ):
+        if not is_script(script):
             die(
                 f"{FLOW_DIR / 'flow.toml'}: start names {script!r}, "
                 f"which is not an executable file in {FLOW_DIR}"
@@ -640,11 +612,14 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
     elif cmd == "escalate":
         to = NEEDS_HUMAN
     elif cmd == "accept":
-        for name in step.get("do", []):
-            why = DOERS[name](ctx)
+        said = []  # 성공한 스크립트가 표준 출력에 남긴 말 — 받아들임 사건의 글에 붙는다(어디로 갔나)
+        for script in step.get("do", []):
+            why, out = run_script(script, case_facts(case, step, events))
             if why:  # 하지 못했다 — 받아들이지 않고 그 까닭으로 되돌린다
                 act(case, events, "return", why, role)
                 return
+            said.append(out)
+        note = "\n\n".join(x for x in (note, *said) if x)
         to = after(step)
     elif cmd == "return":
         to = sent_to_human_by(events) if step is None else back_of(step)
@@ -727,7 +702,7 @@ def cmd_start(_args) -> None:
     for script in FLOW.get(
         "start", []
     ):  # 건을 만들기 전에 — 하나라도 실패하면 만들지 않는다
-        why = run_script(script, facts())
+        why, _out = run_script(script, facts())
         if why:
             die(why)
     k, lenses, areas = LEDGER.case_count(), list(FLOW["assign"]["lens"]), LAB["areas"]
@@ -770,11 +745,11 @@ def cmd_show(_args) -> None:
             f"({e['from_state']} → {e['to_state']})\n{note}".rstrip()
         )
     print(
-        f"\nSee the change: git fetch origin && git diff origin/main...origin/{branch_of(n)}"
+        f"\nSee the change: git fetch origin && git diff origin/{BASE}...origin/{branch_of(n)}"
     )
     if "broken" in FLOW:
         broken = FLOW["broken"].format(n=n)
-        print(f"See the breaking change: git diff origin/main...origin/{broken}")
+        print(f"See the breaking change: git diff origin/{BASE}...origin/{broken}")
 
 
 def facts() -> dict:
@@ -789,30 +764,56 @@ def facts() -> dict:
     }
 
 
-def run_script(script: str, given: dict) -> str | None:
-    """흐름 폴더의 스크립트 하나를 돌린다. 실패면 그 이유 한 줄(표준 오류의 마지막 줄), 성공이면 None.
+def case_facts(case: dict, step: dict, events: list[dict]) -> dict:
+    """판정의 `do` 스크립트가 받는 사실 — `start` 의 것 + 건.
 
-    엔진은 스크립트가 무엇을 하는지 모른다 — 사실을 넘기고 성공·실패만 본다."""
+    ``description`` 은 그 판정이 되돌리는 만들기(`back`)에 마지막으로 낸 글 — 변경을 만든 쪽의 설명이다."""
+    made = f"{back_of(step)} submit"
+    notes = [e["note"] for e in events if e["name"] == made]
+    return {
+        **facts(),
+        "case": case["n"],
+        "title": case["title"],
+        "case_branch": branch_of(case["n"]),
+        "description": notes[-1] if notes else "",
+    }
+
+
+def run_script(script: str, given: dict) -> tuple[str | None, str]:
+    """흐름 폴더의 스크립트 하나를 돌린다 → (실패의 이유, 표준 출력).
+
+    실패면 이유는 표준 오류의 마지막 줄, 성공이면 None. 표준 출력은 앞뒤 공백을 떼고
+    ``SCRIPT_SAID_MAX`` 자까지(넘으면 자르고 그렇게 적는다). 엔진은 스크립트가 무엇을 하는지 모른다 —
+    사실을 넘기고 성공·실패와 남긴 말만 본다.
+
+    `PATH` 맨 앞에 엔진의 파이썬이 있는 폴더를 둔다 — `#!/usr/bin/env python3` 가 엔진이 도는 그 인터프리터로
+    잡힌다(PATH 의 다른 python3, 예 macOS 의 /usr/bin/python3 3.9 가 아니라). 환경의 나머지는 그대로다."""
+    path = f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"
     try:
         out = subprocess.run(
             [str(FLOW_DIR / script)],
             input=json.dumps(given),
             cwd=LAB_DIR,
+            env={**os.environ, "PATH": path},
             capture_output=True,
             text=True,
             timeout=SCRIPT_TIMEOUT_S,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return f"{script} timed out after {SCRIPT_TIMEOUT_S} s"
+        return f"{script} timed out after {SCRIPT_TIMEOUT_S} s", ""
     if out.returncode == 0:
-        return None
+        said = out.stdout.strip()
+        if len(said) > SCRIPT_SAID_MAX:
+            said = f"{said[:SCRIPT_SAID_MAX]}\n… (cut at {SCRIPT_SAID_MAX} characters)"
+        return None, said
     lines = [x for x in out.stderr.splitlines() if x.strip()]
-    return (
+    why = (
         lines[-1].strip()
         if lines
         else f"{script} failed with exit code {out.returncode}"
     )
+    return why, ""
 
 
 def cmd_init(_args) -> None:
@@ -821,7 +822,7 @@ def cmd_init(_args) -> None:
     Does nothing for what exists — an edited definition is never overwritten."""
     if not REPO.exists():
         subprocess.run(
-            ["git", "clone", "-q", "--bare", "--single-branch", "--branch", "main"]
+            ["git", "clone", "-q", "--bare", "--single-branch", "--branch", BASE]
             + [LAB["seed"], str(REPO)],
             check=True,
         )
@@ -883,13 +884,16 @@ def cmd_view_case(_args) -> None:
         **case,
         "area": area_text(case["area"]),
         "branch": branch,
+        "base": BASE,
         "commands": [
             {"name": c, "file": takes_file(state, c), "label": labels.get(c, c.title())}
             for c in (commands_now(state, events) if human else [])
         ],
         "events": [{**e, "kind": event_kind(e["role"])} for e in events],
-        "numstat": git_repo("diff", "--numstat", f"main...refs/heads/{branch}").stdout,
-        "diff": git_repo("diff", f"main...refs/heads/{branch}").stdout,
+        "numstat": git_repo(
+            "diff", "--numstat", f"{BASE}...refs/heads/{branch}"
+        ).stdout,
+        "diff": git_repo("diff", f"{BASE}...refs/heads/{branch}").stdout,
     }
     print(json.dumps(view))
 
@@ -922,7 +926,7 @@ def cmd_setup(_args) -> None:
 def cmd_role_text(_args) -> None:
     """이 방의 ROLE.md — 판단 기준(사람이 쓴 글) + 명령 표(단계에서 찍는다) + 집안 규칙."""
     need_role()
-    fill = {"{source}": LAB["source"], "{ext}": LAB["ext"]}
+    fill = {"{source}": LAB["source"], "{ext}": LAB["ext"], "{base}": BASE}
     parts = [(FLOW_DIR / "roles" / f"{ROLE}.md").read_text().rstrip()]
     rows = []
     for s in STEPS:
@@ -958,7 +962,7 @@ def cmd_role_text(_args) -> None:
 
 
 def cmd_ci_run(_args) -> None:
-    """Run the oldest case waiting for a script step: its checks, on the branch merged with main."""
+    """Run the oldest case waiting for a script step: its checks, on the branch merged with the base branch."""
     scripted = [s["name"] for s in STEPS if s["kind"] == "judge" and s["by"] == SCRIPT]
     pend = [c for c in LEDGER.cases() if c["state"] in scripted]
     if not pend:
@@ -988,11 +992,11 @@ def cmd_ci_run(_args) -> None:
     git("clean", "-qfdx")
     head = git("rev-parse", "--short", "HEAD").stdout.strip()
     results: list[tuple[str, bool, str]] = []
-    merged = git("merge", "-q", "--no-edit", "origin/main", check=False)
+    merged = git("merge", "-q", "--no-edit", f"origin/{BASE}", check=False)
     if merged.returncode != 0:
         git("merge", "--abort", check=False)
         results.append(
-            ("merge with main", False, "conflicts — rebase the branch onto main")
+            (f"merge with {BASE}", False, f"conflicts — rebase the branch onto {BASE}")
         )
     else:
         env = {**os.environ, "HOME": str(home), "PYTHONPATH": str(repo)}
@@ -1008,7 +1012,7 @@ def cmd_ci_run(_args) -> None:
     )
     text = (
         f"**{step['name']} result (script): {'PASS' if ok else 'FAIL'}** — "
-        f"`{branch}` at `{head}`, merged with `main`\n\n"
+        f"`{branch}` at `{head}`, merged with `{BASE}`\n\n"
         f"| check | result | last line |\n|---|---|---|\n{table}\n"
     )
     if not ok:

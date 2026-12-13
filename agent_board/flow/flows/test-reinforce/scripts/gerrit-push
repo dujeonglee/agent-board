@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""gerrit-push — 받아들인 건을 원본(Gerrit)에 리뷰로 올린다: `git push <seed> <커밋>:refs/for/<base>`.
+
+흐름의 `do` 스크립트(사람이 받아들일 때 돈다). 실패하면 표준 오류의 마지막 줄이 까닭이다(엔진은 그 까닭으로
+건을 되돌린다). 표준 라이브러리만 쓴다.
+
+1. 원본의 기준 브랜치를 받아 둔다(`refs/seed/<base>` — pull-merge 와 같은 자리, 브랜치가 아니다).
+2. 커밋 하나를 새로 만든다 — 부모는 원본 기준 브랜치의 끝 하나, 트리는 "원본 + 이 건의 변경"
+   (건의 브랜치가 흐름의 기준 브랜치에서 갈라진 뒤 바꾼 것만 — 앞선 건이 딸려 가지 않는다). 작업 트리 없이
+   merge-tree 로 하고, 깨끗하게 얹히지 않으면 충돌 파일을 까닭으로 실패한다.
+3. 메시지는 건의 제목, 패치 설명, `Change-Id` — Change-Id 는 건마다 고정이다(흐름 이름·원본 주소·건 번호에서
+   만든다). 되돌린 뒤 다시 받아들이면 같은 change 의 새 patchset 이 된다.
+4. 작성자·커미터는 이 컴퓨터의 git 설정(`user.name`·`user.email`). 없으면 지어내지 않고 실패한다.
+5. 입력을 기다리지 않는다(GIT_TERMINAL_PROMPT=0, ssh BatchMode). 원본에 브랜치를 만들지 않고, 흐름의
+   저장소 기준 브랜치도 건드리지 않는다.
+
+입력(표준 입력, JSON): flow, repo(bare 저장소 경로), seed(원본 주소), base_branch, case, title,
+case_branch, description.
+"""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+facts = json.load(sys.stdin)
+repo, seed, base = facts["repo"], facts["seed"], facts["base_branch"]
+branch = facts["case_branch"]
+upstream = f"refs/seed/{base}"
+
+
+def git(*args: str, env=None) -> subprocess.CompletedProcess:  # 3.10 앞의 python3 로도 돈다
+    return subprocess.run(
+        ["git", "-C", repo, *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        check=False,
+    )
+
+
+def fail(why: str) -> None:
+    print(why, file=sys.stderr)
+    sys.exit(1)
+
+
+# 이 스크립트가 쓰는 가장 새 git 기능: merge-tree --merge-base (git 2.40) — 그보다 옛 git 이면 무엇이 필요한지 한 문장으로 실패한다
+NEED_GIT = (2, 40)
+found = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False).stdout.strip()
+version = re.search(r"(\d+)\.(\d+)", found)
+if not version or (int(version[1]), int(version[2])) < NEED_GIT:
+    this = found.replace("git version ", "git ") or "no git"
+    fail(f"gerrit-push needs git {NEED_GIT[0]}.{NEED_GIT[1]} or newer; this is {this}")
+
+
+def git_said(text: str) -> str:
+    """git 이 전한 말 한 줄(원본에 닿은 명령이면 원본의 말) — 거절 줄("! [remote rejected] … (까닭)"), 없으면 처음 나온 오류
+    (닿지 못함: "ssh: connect to host …", "fatal: '…' does not appear to be a git repository")."""
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    rejected = [x for x in lines if "rejected]" in x]
+    return rejected[-1] if rejected else lines[0] if lines else "no message"
+
+
+def config(key: str) -> str:
+    return git("config", "--get", key).stdout.strip()
+
+
+# 입력을 기다리지 않는다 — 비밀번호를 묻는 대신 실패한다. 사용자의 ssh 명령(core.sshCommand)은 그대로 쓴다
+ssh = os.environ.get("GIT_SSH_COMMAND") or config("core.sshCommand") or "ssh"
+quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": f"{ssh} -o BatchMode=yes"}
+
+name, email = config("user.name"), config("user.email")
+if not name or not email:
+    fail("git has no user.name or user.email on this computer; set them (git config --global) and accept again")
+
+fetched = git("fetch", "-q", "--no-tags", seed, f"+refs/heads/{base}:{upstream}", env=quiet)
+if fetched.returncode != 0:
+    fail(f"could not fetch {base} from the seed: {git_said(fetched.stderr)}")
+fork = git("merge-base", f"refs/heads/{base}", f"refs/heads/{branch}").stdout.strip()
+tree = git("merge-tree", "--write-tree", "--name-only", "--merge-base", fork, upstream, f"refs/heads/{branch}")
+if tree.returncode != 0:
+    files = []  # 첫 줄(트리) 뒤, 빈 줄 전까지가 충돌한 파일 이름이다
+    for line in tree.stdout.splitlines()[1:]:
+        if not line.strip():
+            break
+        files.append(line.strip())
+    detail = ", ".join(files) or git_said(tree.stderr)
+    fail(f"{branch} does not apply cleanly on the seed's {base}: {detail}")
+
+key = f"{facts['flow']}\n{seed}\n{facts['case']}"
+change_id = "I" + hashlib.sha1(key.encode()).hexdigest()
+parts = [facts["title"], facts["description"].strip(), f"Change-Id: {change_id}"]
+message = "\n\n".join(x for x in parts if x) + "\n"
+who = {
+    "GIT_AUTHOR_NAME": name,
+    "GIT_AUTHOR_EMAIL": email,
+    "GIT_COMMITTER_NAME": name,
+    "GIT_COMMITTER_EMAIL": email,
+}
+commit = git("commit-tree", tree.stdout.split()[0], "-p", upstream, "-m", message, env={**os.environ, **who})
+if commit.returncode != 0:
+    fail(f"could not write the commit: {git_said(commit.stderr)}")
+
+pushed = git("push", seed, f"{commit.stdout.strip()}:refs/for/{base}", env=quiet)
+if pushed.returncode != 0:
+    fail(f"the seed did not take the change: {git_said(pushed.stderr)}")
+# 표준 출력은 받아들임 사건의 글이 된다 — 무엇을 어디로 올렸나. 주소는 서버가 `remote:` 줄로 말한 것만
+# (Gerrit 은 새 change 의 주소를 거기 적는다). 짐작해 만들지 않는다.
+print(f"pushed {change_id} to refs/for/{base}")
+for line in pushed.stderr.splitlines():
+    if line.startswith("remote:"):
+        for address in re.findall(r"https?://\S+", line):
+            print(address)
