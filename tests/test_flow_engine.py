@@ -1469,7 +1469,8 @@ def test_a_single_destination_return_names_no_step(lab: Lab) -> None:
     assert out.returncode == 2 and "usage: forge return FILE" in out.stderr
 
 
-# 갈 곳이 여럿인 작은 표 — 템플릿의 역할 글을 빌려 쓴다. 스크립트는 흐름 폴더의 표식 파일로 실패한다
+# 갈 곳이 여럿인 작은 표 — 템플릿의 역할 글을 빌려 쓴다. 스크립트는 흐름 폴더의 표식 파일로 실패한다.
+# 스크립트·병합 실패가 가는 곳은 첫 곳(report)이 아닌 patch — 적힌 곳을 무시하고 첫 곳으로 가는 잘못을 잡게
 SMALL = """
 name = "small"
 branch = "fix/case-{n}"
@@ -1500,14 +1501,14 @@ kind = "judge"
 by = "script"
 back = ["report", "patch"]
 merge_back = "patch"
-run = [{ script = "scripts/judge", back = "report" }]
+run = [{ script = "scripts/judge", back = "patch" }]
 
 [[step]]
 name = "approve"
 kind = "judge"
 by = "human"
 back = ["report", "patch"]
-do = [{ script = "scripts/deliver", back = "report" }]
+do = [{ script = "scripts/deliver", back = "patch" }]
 """
 MARKED = """#!/bin/sh
 cat > /dev/null
@@ -1589,7 +1590,7 @@ def test_a_script_judge_returns_where_the_failing_entry_says(lab: Lab) -> None:
     small_to_review(lab, 1)
     lab.act("reviewer", 1, "accept", note="ok")
     (lab.dir / "flow" / "judge-fails").touch()
-    assert "ci return (return 1 of 2 to report) — now report" in lab.ci()
+    assert "ci return (return 1 of 2 to patch) — now patch" in lab.ci()
     assert "| judge | **FAIL** | `no` |" in lab.last(1)["note"]
 
 
@@ -1607,7 +1608,7 @@ def test_a_branch_that_does_not_merge_goes_to_merge_back(lab: Lab) -> None:
     ("old", "new", "said"),
     [
         (
-            'run = [{ script = "scripts/judge", back = "report" }]',
+            'run = [{ script = "scripts/judge", back = "patch" }]',
             'run = ["scripts/judge"]',
             "step 'ci': run entry 'scripts/judge' needs back = one of report, patch",
         ),
@@ -1617,12 +1618,12 @@ def test_a_branch_that_does_not_merge_goes_to_merge_back(lab: Lab) -> None:
             "step 'ci': merge_back = one of report, patch is needed",
         ),
         (
-            'do = [{ script = "scripts/deliver", back = "report" }]',
+            'do = [{ script = "scripts/deliver", back = "patch" }]',
             'do = [{ script = "scripts/deliver", back = "summary" }]',
             "step 'approve': do entry 'scripts/deliver': back = 'summary' is not one of",
         ),
         (
-            'do = [{ script = "scripts/deliver", back = "report" }]',
+            'do = [{ script = "scripts/deliver", back = "patch" }]',
             'do = []\nlabels = { return = "Back" }',
             "step 'approve': labels.return is for one destination",
         ),
@@ -1662,7 +1663,7 @@ def test_a_failing_do_returns_where_its_entry_says(lab: Lab) -> None:
     lab.act("reviewer", 1, "accept", note="ok")
     lab.ci()
     (lab.dir / "flow" / "deliver-fails").touch()
-    assert "approve return — now report" in lab.human(1, "accept")
+    assert "approve return — now patch" in lab.human(1, "accept")
     assert lab.last(1)["note"] == "deliver said no"
 
 
