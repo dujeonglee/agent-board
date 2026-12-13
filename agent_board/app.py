@@ -41,6 +41,7 @@ from agent_board.keepalive import (
 )
 from agent_board.live_events import LiveEvents
 from agent_board.orchestrator import Orchestrator, RealBackend
+from agent_board.request_origin import allowed_hosts, refusal
 from agent_board.router import BoardProxyRouter, CaddyRouter, Router
 from agent_board.store import Store
 
@@ -455,6 +456,32 @@ class ScheduleReviver:
             log.exception("could not revive %s for its schedules", post_id)
 
 
+class _OriginGate:
+    """요청 출처 규칙(:mod:`agent_board.request_origin`) — 앱의 맨 앞에서 다른 무엇보다 먼저 본다.
+
+    보드의 API·화면·방 프록시(`/s/…`) 모두. 어긋나면 403 과 영어 한 문장이고, 앱은 돌지 않는다."""
+
+    def __init__(self, app, allowed: frozenset[str]):
+        self.app = app
+        self.allowed = allowed
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            headers = dict(scope.get("headers", []))
+            why = refusal(
+                scope["method"],
+                headers.get(b"host", b"").decode("latin-1"),
+                headers[b"origin"].decode("latin-1") if b"origin" in headers else None,
+                self.allowed,
+            )
+            if why is not None:
+                await JSONResponse({"detail": why}, status_code=403)(
+                    scope, receive, send
+                )
+                return
+        await self.app(scope, receive, send)
+
+
 def create_app(
     config: Config,
     *,
@@ -534,6 +561,7 @@ def create_app(
                 await router.aclose()  # release the router's httpx client
 
     app = FastAPI(title="agent-board", lifespan=lifespan)
+    app.add_middleware(_OriginGate, allowed=allowed_hosts(config.allowed_hosts))
     # 테스트 표면 (v1.18.1): death-edge→라우트 제거 배선(on_death=
     # router.remove_route)을 합동 검증할 수 있게 노출 — 배선 누락은
     # 양쪽 반쪽 유닛만으로는 안 잡힌다.

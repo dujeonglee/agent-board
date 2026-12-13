@@ -432,26 +432,34 @@ def _flow_call(
     return status
 
 
-def test_the_flow_screen_answers_a_spoofed_host_today(tmp_path):
+def test_the_flow_screen_refuses_a_spoofed_host(tmp_path):
     lab = Lab(tmp_path)
     serve = Serve(lab)
     try:
         assert (
-            _flow_call(serve, "GET", "/api/state", {"Host": "evil.example:8791"}) == 200
+            _flow_call(serve, "GET", "/api/state", {"Host": "evil.example:8791"}) == 403
+        )
+        assert (
+            _flow_call(serve, "GET", "/api/state", {"Host": f"localhost:{serve.port}"})
+            == 200
         )
     finally:
         serve.close()
 
 
-def test_the_flow_screen_takes_a_form_from_another_site_today(tmp_path):
+def test_the_flow_screen_refuses_a_form_from_another_site(tmp_path):
     lab = Lab(tmp_path)
     serve = Serve(lab)
+    started = lab.dir / "state" / "started"
     try:
         headers = {
             "Host": f"127.0.0.1:{serve.port}",
-            "Origin": EVIL,
             "Content-Type": "application/x-www-form-urlencoded",
         }
-        assert _flow_call(serve, "POST", "/start", headers) == 303
+        assert _flow_call(serve, "POST", "/start", {**headers, "Origin": EVIL}) == 403
+        assert not started.exists()
+        same = {**headers, "Origin": f"http://127.0.0.1:{serve.port}"}
+        assert _flow_call(serve, "POST", "/start", same) == 303
+        assert started.exists()
     finally:
         serve.close()

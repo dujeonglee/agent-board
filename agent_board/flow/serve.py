@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -42,6 +43,12 @@ from agent_board.flow.dispatch import (
     new_room,
     rooms,
 )
+from agent_board.request_origin import (
+    ALLOWED_HOSTS_ENV,
+    allowed_hosts,
+    names_from_env,
+    refusal,
+)
 
 LAP_SECONDS = 60
 REFRESH_SECONDS = 5
@@ -60,6 +67,10 @@ class Instance:
         self.script: subprocess.Popen | None = None
         self.script_what = ""
         self.wake = threading.Event()
+        # 요청 출처 규칙 — 보드와 같은 판정, 같은 설정(`AGENT_BOARD_ALLOWED_HOSTS`)
+        self.allowed = allowed_hosts(
+            names_from_env(os.environ.get(ALLOWED_HOSTS_ENV, ""))
+        )
 
     # ── 엔진 ──
     def engine(self, *args: str, case: int | None = None) -> dict:
@@ -395,7 +406,21 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Length", "0")
             self.end_headers()
 
+        def refused(self) -> bool:
+            """요청 출처 규칙(:mod:`agent_board.request_origin`) — 어긋나면 403 을 보내고 True."""
+            why = refusal(
+                self.command,
+                self.headers.get("Host"),
+                self.headers.get("Origin"),
+                inst.allowed,
+            )
+            if why is not None:
+                self.send(403, message_page("Refused", why, "/"))
+            return why is not None
+
         def do_GET(self) -> None:
+            if self.refused():
+                return
             path = urllib.parse.urlsplit(self.path).path
             m = re.fullmatch(r"/case/(\d+)", path)
             try:
@@ -413,6 +438,8 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 self.send(404 if m else 500, message_page("Engine", str(e), "/"))
 
         def do_POST(self) -> None:
+            if self.refused():
+                return
             path = urllib.parse.urlsplit(self.path).path
             size = int(self.headers.get("Content-Length") or 0)
             form = urllib.parse.parse_qs(self.rfile.read(size).decode())

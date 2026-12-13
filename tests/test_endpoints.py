@@ -25,6 +25,11 @@ _HDR = "SENTINEL-board-header-4411"
 _SECRET_QUERY = "SENTINEL-board-query-4412"
 
 
+# 시험 클라이언트가 보드에 붙는 주소 — 기본 `testserver` 는 이름이라 요청 출처 규칙(v1.52.0)이 거절한다.
+# 사람이 쓰는 주소(localhost)로 부른다; 규칙 자체는 tests/test_request_origin.py 가 본다.
+BOARD_URL = "http://localhost"
+
+
 def _write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -85,7 +90,7 @@ def _client(tmp_path):
     store = Store(cfg.db_path)
     orch = _Orch()
     app = create_app(cfg, store=store, orchestrator=orch, keepalive=_Keep())
-    return cfg, store, orch, TestClient(app)
+    return cfg, store, orch, TestClient(app, base_url=BOARD_URL)
 
 
 def _server(c, name, **fields):
