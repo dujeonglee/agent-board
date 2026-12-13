@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.52.0] - 2026-12-13
+
+> **agent-cli v10.189.0 과 함께 올립니다.** 그 agent-cli 의 방은 다른 `Origin` 의 쓰기 요청을 거절하므로, 보드가
+> `Origin` 을 떼고 넘기는 이 버전이 필요하다(옛 보드 뒤에서는 보드 화면에서 보낸 입력이 방에서 403).
+
+### Security — 요청 출처를 본다
+
+- 다른 사이트가 브라우저에게 시킬 수 있는 요청을 막는다. 보드(API·화면·방 프록시 `/s/…`)와 흐름 화면이 다른 무엇보다
+  먼저 두 가지를 본다 — agent-cli 방과 같은 규칙, 판정 함수 하나(`agent_board/request_origin.py`).
+  - 요청의 `Host` 이름이 IP 주소·`localhost`·이 컴퓨터의 이름(과 `.local` 꼴)·`AGENT_BOARD_ALLOWED_HOSTS` 의 이름이
+    아니면 403(모든 메서드 — DNS rebinding 을 막는다).
+  - 상태를 바꾸는 요청에 `Origin` 이 붙어 있으면 그 `host:port` 가 `Host` 와 같아야 한다(`Origin: null` 은 다르다).
+    `Origin` 이 없는 요청(curl·스크립트·흐름 배차)은 받는다.
+- 종전엔 다른 사이트의 페이지가 본문 없는 `POST /api/posts/<id>/open`, `text/plain`·form 으로 보낸 방 입력
+  (`POST /s/<id>/api/input` — 방이 그 입력으로 턴을 돌았다), 흐름 화면의 `POST /stop` 을 보낼 수 있었고,
+  `Host` 를 속인 요청(DNS rebinding)도 보드·방·흐름 화면이 받았다.
+- 보드의 프록시는 방으로 넘길 때 `Host` 처럼 `Origin` 도 뗀다.
+- `localhost`·LAN IP 로 쓰는 경우와 `deploy/Caddyfile.lan` 은 설정 없이 그대로다.
+
+### Added — `AGENT_BOARD_ALLOWED_HOSTS`
+
+- 브라우저가 보드를 부르는 이름(쉼표로 나눔). 도메인으로 여는 caddy 구성(`deploy/Caddyfile`)은 그 이름을 적어야 한다 —
+  [docs/DEPLOY.md](docs/DEPLOY.md). 보드가 같은 목록을 방에 `--allowed-host` 로 넘긴다(agent-cli ≥ 10.189.0 — 그 미만에는
+  넘기지 않는다). 떠 있는 방은 띄울 때의 목록을 쓴다 — 바꾸면 보드와 방을 다시 띄운다.
+
 ## [1.51.0] - 2026-12-13
 
 > **실험 기능.** 흐름은 아직 보드 화면에 나오지 않고 명령으로 띄운다. 흐름 엔진은 **Python 3.11 이상**이 필요하다 —
