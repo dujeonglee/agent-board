@@ -31,6 +31,11 @@ BOUND_MODELS = {
 }
 
 
+# 시험 클라이언트가 보드에 붙는 주소 — 기본 `testserver` 는 이름이라 요청 출처 규칙(v1.52.0)이 거절한다.
+# 사람이 쓰는 주소(localhost)로 부른다; 규칙 자체는 tests/test_request_origin.py 가 본다.
+BOARD_URL = "http://localhost"
+
+
 def _registry(tmp_path, models=None, server="home"):
     """서버 ``server`` 의 모델 표(v1.48.0 서버별 모양)와, 없으면 그 서버 하나가 기본인 config.json."""
     import json
@@ -145,7 +150,7 @@ def _client(tmp_path, *, orch=None, keepalive=None):
         orchestrator=orch or FakeOrch(),
         keepalive=keepalive or FakeKeepalive(),
     )
-    return cfg, store, TestClient(app)
+    return cfg, store, TestClient(app, base_url=BOARD_URL)
 
 
 class TestPostsApi:
@@ -284,7 +289,7 @@ class TestPostsApi:
             orchestrator=FakeOrch(),
             keepalive=FakeKeepalive(),
         )
-        client = TestClient(app)
+        client = TestClient(app, base_url=BOARD_URL)
         pid = client.post(
             "/api/posts", json={"knobs": {"model": "m"}, "topic": "t"}
         ).json()["post_id"]
@@ -375,7 +380,8 @@ class TestModelSelection:
         c = TestClient(
             create_app(
                 cfg, store=store, orchestrator=FakeOrch(), keepalive=FakeKeepalive()
-            )
+            ),
+            base_url=BOARD_URL,
         )
         out = c.get("/api/models").json()
         assert out == [
@@ -702,7 +708,9 @@ class TestEventsStream:
             orchestrator=FakeOrch(),
             keepalive=FakeKeepalive(),
         )
-        with TestClient(app):  # enter + exit lifespan (startup/shutdown)
+        with TestClient(
+            app, base_url=BOARD_URL
+        ):  # enter + exit lifespan (startup/shutdown)
             pass
         assert closed == [True]
 
@@ -1101,7 +1109,7 @@ class TestTabGuard:
         app = create_app(
             cfg, store=store, orchestrator=FakeOrch(), keepalive=FakeKeepalive()
         )
-        r = TestClient(app).get("/api/gateway")
+        r = TestClient(app, base_url=BOARD_URL).get("/api/gateway")
         assert r.json() == {"gateway": "caddy"}
 
     def test_frontend_guard_wired(self, tmp_path):

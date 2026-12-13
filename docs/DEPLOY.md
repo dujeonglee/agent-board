@@ -19,6 +19,22 @@
 > 표시되고, `Router` ABC + `tests/test_router_parity.py` 가 두 구현의 파리티를 강제한다.
 > 자세히는 [DESIGN.md](DESIGN.md) §9.
 
+## ★ 브라우저가 부르는 이름 — `AGENT_BOARD_ALLOWED_HOSTS`
+
+보드와 방은 요청의 `Host` 이름이 IP 주소·`localhost`·이 컴퓨터의 이름(과 `.local`)이 아니면 403 으로 거절한다
+(요청 출처, [REFERENCE.md](REFERENCE.md#환경변수)). **도메인으로 여는 caddy 구성(`deploy/Caddyfile`)에서는 브라우저가
+보는 이름이 Caddy 의 이름이다 — 그 이름을 적어야 한다:**
+
+```bash
+AGENT_BOARD_ALLOWED_HOSTS=board.example.com
+```
+
+- 설정은 이것 하나다. 보드가 같은 목록을 방에도 `--allowed-host` 로 넘긴다 — caddy 는 방의 라우트를 방으로 바로
+  넘기므로 방도 그 이름을 본다(agent-cli ≥ 10.189.0).
+- 이미 떠 있는 방은 띄울 때 받은 목록을 쓴다. 설정을 바꾸면 **보드와 방을 다시 띄워야** 반영된다(방은 카드의 🔄).
+- `deploy/Caddyfile.lan`(`https://<LAN_IP>:8443`, `https://localhost:8443`)처럼 IP·`localhost` 로 여는 구성과
+  board-proxy 로 `localhost`·LAN IP 에 붙는 기본 구성은 설정이 필요 없다.
+
 ## 프로덕션 배포 (caddy)
 
 ```bash
@@ -34,7 +50,8 @@ caddy hash-password --plaintext 'secret'      # → $2a$14$...
 AGENT_BOARD_GATEWAY=caddy \
 AGENT_BOARD_HOST=127.0.0.1 \
 AGENT_BOARD_CADDY_BASIC_AUTH='alice:$2a$14$...' \
-agent-board
+AGENT_BOARD_ALLOWED_HOSTS=board.example.com \
+agent-board                                  # ★ 도메인 이름 — 위 절. Caddyfile.lan(IP)이면 빼도 된다
 ```
 
 명령은 저장소 루트에서 실행한다(`deploy/…` 경로).

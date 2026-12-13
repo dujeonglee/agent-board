@@ -384,6 +384,37 @@ class TestSpawnTitle:
         assert "--title" not in cmd
 
 
+class TestSpawnAllowedHosts:
+    """`AGENT_BOARD_ALLOWED_HOSTS` 와 방의 `--allowed-host`."""
+
+    @staticmethod
+    def _cmd(tmp_path):
+        cfg = Config(
+            data_dir=tmp_path / "data",
+            workspaces_root=tmp_path / "ws",
+            allowed_hosts=("board.example.com", "other.example"),
+        )
+        return instances.build_spawn_cmd(cfg, Post("p1", "t"), port=1, token="x")
+
+    def test_every_allowed_name_goes_to_the_room(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(instances, "cli_version", lambda _b: "10.189.0")
+        cmd = self._cmd(tmp_path)
+        flags = [cmd[i + 1] for i, a in enumerate(cmd) if a == "--allowed-host"]
+        assert flags == ["board.example.com", "other.example"]
+
+    @pytest.mark.parametrize("ver", ["10.188.0", None, "garbage"])
+    def test_not_passed_to_older_or_unknown_cli(self, tmp_path, monkeypatch, ver):
+        monkeypatch.setattr(instances, "cli_version", lambda _b: ver)
+        assert "--allowed-host" not in self._cmd(tmp_path)
+
+    def test_an_empty_list_passes_no_flag(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(instances, "cli_version", lambda _b: "10.189.0")
+        cmd = instances.build_spawn_cmd(
+            _cfg(tmp_path), Post("p1", "t"), port=1, token="x"
+        )
+        assert "--allowed-host" not in cmd
+
+
 class TestSpawnEnvironment:
     """흐름의 방은 보드가 띄울 때 환경에 흐름 이름·역할·건 번호와 `forge` 폴더를 받는다."""
 

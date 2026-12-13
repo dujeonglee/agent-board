@@ -106,13 +106,10 @@ def git(cwd: Path, *args: str) -> str:
 class Lab:
     def __init__(self, tmp: Path, flow: str = "code-improve") -> None:
         self.tmp = tmp
+        # 패키지 전체를 복사한다 — 일부만 두면 빠진 모듈을 설치된(editable) 트리에서 찾아와, 시험하는 트리가
+        # 아닌 것을 부른다(요청 출처 규칙 `request_origin` 으로 실제로 겪었다)
         pkg = tmp / "pkg" / "agent_board"
-        pkg.mkdir(parents=True)
-        for f in ("__init__.py", "_sqlite.py", "flow_env.py"):
-            shutil.copy(PACKAGE / f, pkg / f)
-        shutil.copytree(
-            PACKAGE / "flow", pkg / "flow", ignore=shutil.ignore_patterns("__pycache__")
-        )
+        shutil.copytree(PACKAGE, pkg, ignore=shutil.ignore_patterns("__pycache__"))
         root = tmp / "flows"
         self.env = {
             **ENV,

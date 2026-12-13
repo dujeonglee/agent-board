@@ -178,7 +178,13 @@ class BoardProxyRouter(Router):
         url = httpx.URL(f"http://127.0.0.1:{port}/{path}")
         if request.url.query:
             url = url.copy_with(query=request.url.query.encode("utf-8"))
-        fwd_headers = {k: v for k, v in request.headers.items() if k.lower() != "host"}
+        # `Host` 와 `Origin` 은 넘기지 않는다 — 출처는 보드가 이미 봤고(request_origin), 방은 127.0.0.1:<포트>
+        # 로 Origin 없이 오는 요청을 받는다(방도 같은 규칙으로 다른 Origin 을 거절한다).
+        fwd_headers = {
+            k: v
+            for k, v in request.headers.items()
+            if k.lower() not in ("host", "origin")
+        }
 
         # stream the request body UP (uploads) and the response DOWN (SSE). On a
         # retry (GET/HEAD) the body is already gone, so skip it.

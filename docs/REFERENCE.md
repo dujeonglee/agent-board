@@ -223,6 +223,7 @@ board-proxy 게이트웨이에서는 모든 방이 한 origin 으로 프록시�
 | `AGENT_BOARD_HOST` | `127.0.0.1` | 바인드 호스트. board-proxy(기본)는 인증이 없어 비-loopback 바인드를 거부한다 — LAN 노출은 `gateway=caddy`(인증, [DEPLOY.md](DEPLOY.md)) 또는 `AGENT_BOARD_ALLOW_UNAUTH_LAN=1`(명시 위험 감수) |
 | `AGENT_BOARD_ALLOW_UNAUTH_LAN` | (없음) | `1` 이면 board-proxy 의 비-loopback 바인드를 허용한다 |
 | `AGENT_BOARD_PORT` | `51966` (0xCAFE) | 보드 포트. 생략 시 51966 이 차 있으면 빈 포트로 넘어간다. 정하면 그 포트만 쓴다(충돌 시 실패) |
+| `AGENT_BOARD_ALLOWED_HOSTS` | (없음) | 브라우저가 보드를 부르는 **이름**(쉼표로 나눔). IP 주소·`localhost`·이 컴퓨터의 이름(과 `.local`)은 언제나 받는다 — 그 밖의 이름으로 오면 403. 방에도 `--allowed-host` 로 넘긴다(agent-cli ≥ 10.189.0). 아래 "요청 출처" |
 | **─ 경로 · 저장 ─** | | |
 | `AGENT_BOARD_HOME` | `./data` | 데이터 루트 base (아래 DATA·WORKSPACES 의 기본값 base) |
 | `AGENT_BOARD_DATA` | `= HOME`(`./data`) | `board.db`·`board.log`·`board.lock` 위치 (data_dir) |
@@ -239,6 +240,13 @@ board-proxy 게이트웨이에서는 모든 방이 한 origin 으로 프록시�
 | **─ 흐름 (실험 기능, [FLOW.md](FLOW.md)) ─** | | |
 | `AGENT_BOARD_FLOWS` | (없음) | 흐름 엔진이 읽는 흐름 데이터의 뿌리. 보드는 흐름의 방에 `<data_dir>/flows` 를 넣는다 — 명령줄에서는 직접 준다 |
 | `FORGE_FLOW`·`FORGE_ROLE`·`FORGE_CASE` | (없음) | 흐름 이름·역할·건 번호. 보드가 흐름의 방(글에 `flow` 가 있는 방)을 띄울 때 넣는다 |
+
+> **요청 출처 (v1.52.0)**: 보드(API·화면·방 프록시 `/s/…`)와 흐름 화면은 다른 무엇보다 먼저 두 가지를 본다 —
+> agent-cli 방과 같은 규칙. ① 요청의 `Host` 이름이 IP 주소·`localhost`·이 컴퓨터의 이름(과 `.local` 꼴)·
+> `AGENT_BOARD_ALLOWED_HOSTS` 의 이름이 아니면 403(모든 메서드 — DNS rebinding 은 공격자의 이름을 거쳐야 한다).
+> ② 상태를 바꾸는 요청(GET·HEAD·OPTIONS 밖)에 `Origin` 이 붙어 있으면 그 `host:port` 가 `Host` 와 같아야 한다
+> (`Origin: null` 은 다르다). `Origin` 이 없는 요청(curl·스크립트·흐름 배차)은 받는다. 거절은 403 과 영어 한 문장.
+> 보드의 프록시는 방으로 넘길 때 `Host` 처럼 `Origin` 도 뗀다.
 
 > **한 `data_dir` = 보드 1개.** 같은 data_dir 에서 보드를 두 번 띄우면 둘째는
 > `board.lock`(flock) 에 걸려 즉시 거부된다(공유 `board.db` 경쟁 + 인스턴스 이중 spawn
@@ -274,6 +282,7 @@ board-proxy 게이트웨이에서는 모든 방이 한 origin 으로 프록시�
 | ≥ 10.121.0 | 🧵 작업 칩 |
 | ≥ 10.165.0 | 🔵 Waiting·🤖 칩의 ⏸(`status.json` 의 `waiting`·`agents.waiting`) — 그 미만은 제자리 대기 main 이 Responding |
 | ≥ 10.134.0 | admin 의 Extra headers·모델 목록 프로브·🔍 Detect (agent-cli 의 `Credentials` 를 쓴다 — 그 미만이면 admin 의 이 셋이 오류) |
+| ≥ 10.189.0 | `AGENT_BOARD_ALLOWED_HOSTS` 를 방에 `--allowed-host` 로 넘김(v1.52.0) — 그 미만에는 넘기지 않는다(방이 요청 출처를 보지 않는다) |
 | ≥ 10.144.0 | **필수 (v1.48.0)** — 서버별 설정(`config.json` 의 `endpoints`)·`--endpoint`·`web.json` 의 `endpoint`. 그 미만은 새 모양 설정을 읽지 못해 방이 뜨지 않는다 — admin 맨 위 안내 |
 
 모델 백엔드(omlx-server 등)는 agent-cli 설정을 그대로 사용한다.

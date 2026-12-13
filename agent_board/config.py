@@ -11,6 +11,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent_board.request_origin import ALLOWED_HOSTS_ENV, names_from_env
+
 
 @dataclass
 class Config:
@@ -30,6 +32,8 @@ class Config:
     agent_cli_config_json: Path = Path.home() / ".agent-cli" / "config.json"
     port_min: int = 50000
     port_max: int = 60000
+    # 요청의 `Host` 로 받는 이름 — IP 리터럴·localhost·이 컴퓨터의 이름 밖에서 (v1.52.0, request_origin)
+    allowed_hosts: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir).resolve()
@@ -93,4 +97,5 @@ class Config:
                     Path.home() / ".agent-cli" / "config.json",
                 )
             ),
+            allowed_hosts=names_from_env(os.environ.get(ALLOWED_HOSTS_ENV, "")),
         )

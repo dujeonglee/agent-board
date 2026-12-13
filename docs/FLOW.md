@@ -89,7 +89,8 @@ start = ["scripts/pull-merge"]   # 건을 시작하기 전에 차례로 돈다(�
 건의 방을 지우고, 방이 일하는 중이면 기다리고, 아니면 가장 오래된 건의 방을 깨우고, 할 일이 없을 때만 새 건을
 시작), 스크립트 판정(`forge ci-run`), 화면(흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`, 사람의 명령
 `POST /case/<n>/<command>`, `POST /start`·`/stop`)을 함께 돈다. `state/started` 가 배차의 스위치다.
-`lab.toml` 의 `port`(화면)와 `board`(보드 주소)는 아직 손으로 적는다.
+`lab.toml` 의 `port`(화면)와 `board`(보드 주소)는 아직 손으로 적는다. 흐름 화면도 보드와 같은 요청 출처 규칙을
+본다(같은 판정 함수, 같은 설정 `AGENT_BOARD_ALLOWED_HOSTS`).
 
 ## 표 — 단계의 한 줄
 
