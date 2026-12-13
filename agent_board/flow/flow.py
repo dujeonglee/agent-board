@@ -784,12 +784,17 @@ def run_script(script: str, given: dict) -> tuple[str | None, str]:
 
     실패면 이유는 표준 오류의 마지막 줄, 성공이면 None. 표준 출력은 앞뒤 공백을 떼고
     ``SCRIPT_SAID_MAX`` 자까지(넘으면 자르고 그렇게 적는다). 엔진은 스크립트가 무엇을 하는지 모른다 —
-    사실을 넘기고 성공·실패와 남긴 말만 본다."""
+    사실을 넘기고 성공·실패와 남긴 말만 본다.
+
+    `PATH` 맨 앞에 엔진의 파이썬이 있는 폴더를 둔다 — `#!/usr/bin/env python3` 가 엔진이 도는 그 인터프리터로
+    잡힌다(PATH 의 다른 python3, 예 macOS 의 /usr/bin/python3 3.9 가 아니라). 환경의 나머지는 그대로다."""
+    path = f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"
     try:
         out = subprocess.run(
             [str(FLOW_DIR / script)],
             input=json.dumps(given),
             cwd=LAB_DIR,
+            env={**os.environ, "PATH": path},
             capture_output=True,
             text=True,
             timeout=SCRIPT_TIMEOUT_S,

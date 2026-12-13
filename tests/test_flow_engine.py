@@ -1301,18 +1301,24 @@ def test_merge_local_says_when_git_is_too_old(lab: Lab) -> None:
     )
 
 
-def test_flow_scripts_run_on_the_path_python_today(lab: Lab) -> None:
+def test_flow_scripts_run_on_the_engines_python(lab: Lab) -> None:
+    """`#!/usr/bin/env python3` 는 엔진의 인터프리터로 잡힌다 — PATH 앞에 다른 python3 가 있어도. 다른 언어의 스크립트는 그대로."""
     wrong = lab.tmp / "wrong-python"
     wrong.mkdir()
     (wrong / "python3").write_text("#!/bin/sh\necho wrong python >&2\nexit 1\n")
     (wrong / "python3").chmod(0o755)
     lab.env["PATH"] = f"{wrong}{os.pathsep}{lab.env['PATH']}"
-    script = lab.dir / "flow" / "scripts" / "which"
-    script.write_text("#!/usr/bin/env python3\nimport sys\nprint(sys.prefix)\n")
-    script.chmod(0o755)
-    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["scripts/which"]')
-    lab.edit_table('start = ["scripts/pull-merge"]\n', "")
-    lab.start()
+    flow = lab.dir / "flow" / "scripts"
+    (flow / "which").write_text(
+        "#!/usr/bin/env python3\nimport sys\nprint(sys.prefix, sys.version_info[:2])\n"
+    )
+    (flow / "plain").write_text("#!/bin/sh\necho shell ran\n")
+    for name in ("which", "plain"):
+        (flow / name).chmod(0o755)
+    lab.edit_table(
+        'do = ["scripts/gerrit-push"]', 'do = ["scripts/which", "scripts/plain"]'
+    )
+    assert lab.start() == 1  # start 의 pull-merge 도 엔진의 파이썬으로
     lab.to_review(1, FIX)
     accepted(lab, 1)
-    assert lab.last(1)["note"] == "wrong python"
+    assert lab.last(1)["note"] == f"{sys.prefix} {sys.version_info[:2]}\n\nshell ran"
