@@ -1426,3 +1426,20 @@ def test_an_unknown_placeholder_in_a_role_text_stays_as_written(lab: Lab) -> Non
     role.write_text(role.read_text() + "\nsee {nope} and {source} on {base}\n")
     text = lab.ok("role-text", role="patcher", case=1)
     assert "see {nope} and pkg on main" in text
+
+
+# ── 되돌림이 갈 곳 여럿 (4a-2) ────────────────────────────────────────────
+
+
+def test_back_cannot_be_a_list_today(lab: Lab) -> None:
+    lab.edit_table('back = "patch"', 'back = ["patch"]')
+    assert "back = ['patch'] is not a make step before it" in lab.refused("status")
+
+
+def test_a_return_cannot_name_a_step_today(lab: Lab) -> None:
+    lab.start()
+    lab.report(1)
+    d = lab.room("patcher", 1)
+    (d / "tmp" / "note.md").write_text("no")
+    out = lab.forge("return", "report", "tmp/note.md", role="patcher", case=1, cwd=d)
+    assert out.returncode == 2 and "usage: forge return FILE" in out.stderr
