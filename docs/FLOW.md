@@ -122,8 +122,37 @@ template and write "scripts/branch-pushed"`). 호환층은 없다. 옮기는 법
 | `run = ["ci_steps", "fails_without_fix"]` | `run = ["scripts/ci-steps", "scripts/fails-without-fix"]` |
 | `run = [..., "fails_when_broken"]` | `"scripts/fails-when-broken"` |
 
-`scripts/_flowlib.py`(템플릿의 스크립트들이 함께 쓰는 것)도 함께 복사한다. 장부도 바뀌었다(건의 `lens`·`area` 열 →
-`assignment`). 옛 장부를 열면 엔진이 한 문장으로 거절한다 — 옮기는 코드는 없다.
+`scripts/_flowlib.py`(템플릿의 스크립트들이 함께 쓰는 것)도 함께 복사한다.
+
+### 옛 장부 옮기기 (v1.55.0)
+
+장부가 두 군데 바뀌었다: 건의 `lens`·`area` 열 → `assignment`(배정 글), 사건에 `back`(되돌림이 가려던 곳, 아래 "되돌림이
+갈 곳"). 옛 장부(`state/ledger.db`)를 열면 엔진이 한 문장으로 거절한다 — `… was written by an older agent-board (it has no
+cases.assignment or events.back); move it by hand (docs/FLOW.md) or start a new ledger`. 옮기는 코드는 없다. v1.54.0 의
+장부는 흐름을 멈춘 뒤 한 번에 이렇게 옮긴다(`DROP COLUMN` 은 SQLite 3.35 이상):
+
+```sql
+-- 건: 배정 글. 열린 건마다 적는다 — 화면·show 에 보이는 글일 뿐, 검사는 건 번호로 다시 계산한다
+ALTER TABLE cases ADD COLUMN assignment TEXT NOT NULL DEFAULT '';
+UPDATE cases SET assignment = 'this cycle''s lens: <lens>; this cycle''s area: <area 글>' WHERE n = <열린 건>;
+ALTER TABLE cases DROP COLUMN lens;   -- 남기면 새 건을 만들 때 NOT NULL 로 실패한다
+ALTER TABLE cases DROP COLUMN area;
+
+-- 사건: 되돌림이 가려던 곳. 만들기 단계로 간 되돌림(판정·사람·needs-human·do 실패)은 to_state 가 곧 갈 곳
+ALTER TABLE events ADD COLUMN back TEXT NOT NULL DEFAULT '';
+UPDATE events SET back = to_state
+ WHERE name LIKE '% return' AND to_state NOT IN ('needs-human', 'closed');
+
+-- 상한에 닿아 needs-human·closed 로 간 되돌림은 그 판정의 하나뿐인 back(표에서) — 흐름마다 자기 장부에서만
+-- code-improve: verify → report(back 없음 = 가장 가까운 앞의 만들기), review·ci → patch
+UPDATE events SET back = 'report' WHERE name = 'verify return' AND to_state IN ('needs-human', 'closed');
+UPDATE events SET back = 'patch' WHERE name IN ('review return', 'ci return') AND to_state IN ('needs-human', 'closed');
+-- test-reinforce: ci·review → test
+UPDATE events SET back = 'test' WHERE name IN ('ci return', 'review return') AND to_state IN ('needs-human', 'closed');
+```
+
+사람 판정의 되돌림은 상한이 없어 언제나 만들기로 가므로 두 번째 `UPDATE` 가 채운다. 되돌림이 아닌 사건의 `back` 은 빈 글
+그대로다. 표를 고쳐 쓴 흐름은 판정마다의 `back` 을 그 표에서 읽어 마지막 줄들을 맞춘다.
 
 ### 템플릿의 스크립트
 
