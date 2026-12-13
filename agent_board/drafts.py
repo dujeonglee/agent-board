@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +22,7 @@ from agent_board.flow_env import (
     FLOW_ENV,
     FLOWS_ENV,
     ROLE_ENV,
+    name_problem,
     python_problem,
     seed_git_env,
 )
@@ -30,7 +30,6 @@ from agent_board.flow_env import (
 TEMPLATES = (
     Path(__file__).resolve().parent / "flow" / "flows"
 )  # 패키지의 흐름 템플릿(파일로만 본다)
-NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")  # 흐름 이름 — 흐름의 폴더 이름이 된다
 DRAFT_TIMEOUT_S = 120  # 초안 동사 하나의 상한(검사의 원본 확인 60초를 품는다)
 INIT_TIMEOUT_S = 600  # Create 의 `forge init`(원본 clone) 상한
 
@@ -73,9 +72,13 @@ def run(folder: Path, verb: str, given: dict | None = None) -> dict:
 
 
 def taken(config: Config, name: str) -> str | None:
-    """그 이름의 흐름이 이미 있으면 그 문장 — 새 초안·초안 줄·Create 가 이 하나로 읽는다.
+    """그 이름으로 흐름을 만들 수 없으면 그 문장 — 이름 규칙(`flow_env.name_problem`) 또는 같은 이름의 흐름.
+    새 초안·초안 줄·Create 가 이 하나로 읽는다(방이 steps.json 의 이름을 바꿀 수 있으니 Create 도 다시 본다).
 
-    이름이 있으면 초안 줄은 그리지 않는다(Create 한 뒤의 초안 — 파일은 지우지 않는다)."""
+    같은 이름의 흐름이 있으면 초안 줄은 그리지 않는다(Create 한 뒤의 초안 — 파일은 지우지 않는다)."""
+    problem = name_problem("flow name", name)
+    if problem:
+        return problem
     if (config.flows_root / name).exists():
         return f"There is already a flow named {name}"
     return None
@@ -91,8 +94,10 @@ def rows(config: Config, posts) -> list[dict]:
             draft = json.loads((folder / "steps.json").read_text())
         except (OSError, ValueError):
             continue
-        if taken(config, draft["name"]):
-            continue
+        if not name_problem("flow name", draft["name"]) and taken(
+            config, draft["name"]
+        ):
+            continue  # 같은 이름의 흐름이 있다 — 규칙 밖의 이름은 검사의 문장으로 줄에 보인다
         try:
             checked = json.loads((folder / "check.json").read_text())
         except (OSError, ValueError):

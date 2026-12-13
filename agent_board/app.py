@@ -43,6 +43,7 @@ from agent_board import (
 from agent_board import clone as clone_mod
 from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
+from agent_board.flow_env import name_problem
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
     KeepAliveManager,
@@ -612,14 +613,10 @@ def create_app(
     @app.post("/api/drafts")
     async def new_draft(body: NewDraft):
         """`+ New flow` — 보통의 방을 만들고 그 작업 폴더에 템플릿에서 초안을 시작한다. 못 하면 방을 되돌린다."""
-        if not drafts.NAME.fullmatch(body.name):
-            raise HTTPException(
-                status_code=400,
-                detail="A flow name is lowercase letters, digits and dashes (up to 40)",
-            )
         why = drafts.taken(config, body.name)
-        if why:
-            raise HTTPException(status_code=409, detail=why)
+        if why:  # 이름 규칙이면 400, 같은 이름이면 409
+            code = 400 if name_problem("flow name", body.name) else 409
+            raise HTTPException(status_code=code, detail=why)
         if body.template not in drafts.templates():
             raise HTTPException(
                 status_code=400,

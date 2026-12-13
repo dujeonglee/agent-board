@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import os
 import shutil
@@ -503,3 +504,30 @@ def test_after_create_the_draft_row_is_gone_but_its_screen_says_why(tmp_path, la
     assert not (
         tmp_path / "flows" / "wifi" / "serve.json"
     ).exists()  # 이 시험은 인스턴스를 띄우지 않는다
+
+
+def test_create_reads_the_name_rule_again(tmp_path, lab):
+    """방이 steps.json 의 이름을 검사 뒤에 바꿔도 Create 는 흐름 폴더 밖에 만들지 않는다(같은 함수가 다시 본다)."""
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    real = drafts_mod.run
+    steps = tmp_path / "ws" / room / "draft" / "steps.json"
+
+    def renamed_after_check(folder, verb, given=None):
+        out = real(folder, verb, given)
+        if verb == "check":
+            d = json.loads(steps.read_text())
+            d["name"] = "../evil"
+            steps.write_text(json.dumps(d))
+        return out
+
+    drafts_mod.run = renamed_after_check
+    try:
+        r = c.post(f"/draft/{room}/create", headers=ORIGIN)
+    finally:
+        drafts_mod.run = real
+    assert (
+        r.status_code == 409
+        and "The flow name '../evil' is not allowed" in html.unescape(r.text)
+    )
+    assert not (tmp_path / "evil").exists()

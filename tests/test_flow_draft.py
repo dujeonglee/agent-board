@@ -272,12 +272,15 @@ def test_renaming_a_step_renames_the_returns_to_it(tmp_path, seed):
 # ── 방이 쓸 수 있는 값 — 초안 폴더는 방의 작업 폴더 안이다 ─────────────────
 
 
-def test_a_flow_name_outside_the_rule_is_not_checked_today(tmp_path, seed):
+def test_a_flow_name_outside_the_rule_is_said_first(tmp_path, seed):
     folder, _ = checked(tmp_path, seed)
     d = draft.read_steps(folder)
     d["name"] = "../evil"  # 방이 steps.json 을 직접 쓴다
     draft.write_steps(folder, d)
-    assert draft.check(folder) == {"ok": True, "said": "Ready to create"}
+    got = draft.check(folder)
+    assert not got["ok"] and got["said"].startswith(
+        "The flow name '../evil' is not allowed"
+    )
 
 
 def test_a_role_outside_the_rule_is_taken_today(tmp_path, seed):

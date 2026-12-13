@@ -27,7 +27,7 @@ from pathlib import Path
 
 import tomllib
 
-from agent_board.flow_env import seed_git_env
+from agent_board.flow_env import name_problem, seed_git_env
 
 TEMPLATES = Path(__file__).resolve().parent / "flows"
 NEEDS_HUMAN = "needs-human"
@@ -202,8 +202,11 @@ def check(folder: Path) -> dict:
 
     차례: 모든 단계가 쓰였는가 → 엔진이 읽는가(엔진이 말한 문장 그대로) → 원본에 기준 브랜치가 있는가."""
     draft = read_steps(folder)
+    names = name_problem("flow name", draft["name"])
     missing = [s["name"] for s in draft["steps"] if not written(folder, s)]
-    if missing:
+    if names:  # 이름이 먼저 — 폴더 이름이 된다
+        said = names
+    elif missing:
         n = len(missing)
         said = f"{n} step{'s have' if n > 1 else ' has'} no prompt or script yet: {', '.join(missing)}"
     else:

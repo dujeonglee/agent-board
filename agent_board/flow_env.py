@@ -8,6 +8,7 @@ Python 3.11+ 를 쓰고 보드는 3.10 에서도 돈다.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -26,6 +27,21 @@ def python_problem(version: tuple[int, ...]) -> str | None:
         return None
     have = ".".join(str(v) for v in version[:2])
     return f"Flows need Python 3.11 or newer; this is Python {have}."
+
+
+# 흐름·단계·역할의 이름 — 폴더와 파일 이름이 된다(`flows/<흐름>/`, `flow/roles/<역할>.md`). 초안은 방의 작업 폴더
+# 안이라 방이 steps.json 을 직접 쓸 수 있다 — 보드와 초안 모듈이 이 하나로 본다
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+
+
+def name_problem(what: str, name) -> str | None:
+    """이름 규칙에 맞지 않으면 그 문장(없으면 None) — ``what`` 은 "flow name"·"step name"·"role"."""
+    if isinstance(name, str) and NAME.fullmatch(name):
+        return None
+    return (
+        f"The {what} {name!r} is not allowed: use lowercase letters, digits and dashes "
+        "(up to 40, starting with a letter or digit)"
+    )
 
 
 def seed_git_env() -> dict:
