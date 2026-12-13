@@ -749,3 +749,14 @@ class TestAgentCliContract:
         assert instances.ENDPOINTS_CLI <= tuple(
             int(x) for x in __import__("agent_cli").__version__.split(".")
         )
+
+    def test_the_allowed_host_flag_the_board_passes_exists(self):
+        from agent_cli.main import app
+        from typer.testing import CliRunner
+
+        out = CliRunner().invoke(app, ["web", "--help"], env={"COLUMNS": "200"}).output
+        out = re.sub(r"\x1b\[[0-9;]*m", "", out)
+        assert "--allowed-host" in out
+        assert instances.ALLOWED_HOSTS_CLI <= tuple(
+            int(x) for x in __import__("agent_cli").__version__.split(".")
+        )

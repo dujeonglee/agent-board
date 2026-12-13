@@ -55,6 +55,8 @@ def cli_version(agent_cli_bin: str) -> str | None:
 
 #: 서버별 설정(config.json ``endpoints``·``--endpoint``)을 아는 agent-cli (v1.48.0 짝).
 ENDPOINTS_CLI = (10, 144, 0)
+#: 요청 출처 규칙과 ``--allowed-host`` 를 아는 agent-cli (v1.52.0 짝).
+ALLOWED_HOSTS_CLI = (10, 189, 0)
 
 
 def cli_at_least(config: Config, version: tuple[int, int, int]) -> bool:
@@ -107,6 +109,11 @@ def build_spawn_cmd(config: Config, post: Post, *, port: int, token: str) -> lis
     # 옛 글은 넘기지 않는다(agent-cli 가 세션 기록 → 기본 서버를 쓰고, 보드가 web.json 에서 배운다).
     if post.endpoint and cli_at_least(config, ENDPOINTS_CLI):
         cmd += ["--endpoint", post.endpoint]
+    # 허용 이름 (v1.52.0, agent-cli ≥ 10.189.0 `--allowed-host`): 보드와 같은 목록을 방에도 — caddy 게이트웨이는
+    # 방의 라우트를 방으로 바로 넘겨 방이 브라우저의 이름(`Host`)을 그대로 본다. 빈 목록이면 넘기지 않는다.
+    if config.allowed_hosts and cli_at_least(config, ALLOWED_HOSTS_CLI):
+        for name in config.allowed_hosts:
+            cmd += ["--allowed-host", name]
     if post.session_id:
         cmd += ["--resume", post.session_id]
     return cmd
