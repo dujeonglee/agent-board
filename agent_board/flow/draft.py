@@ -104,7 +104,8 @@ def from_template(folder: Path, template: str, given: dict) -> None:
         "base": given["base"],
         "open_cases": given.get("open_cases", 10),
         "rooms": given["rooms"],
-        "settings": given.get("settings", ""),
+        # 스크립트가 읽는 설정 — 템플릿이 자기 스크립트가 읽는 키의 예(`settings.toml`)를 준다. 엔진은 모른다
+        "settings": given.get("settings", (source / "settings.toml").read_text()),
         "table": {k: v for k, v in table.items() if k != "step"},
         "steps": steps,
     }

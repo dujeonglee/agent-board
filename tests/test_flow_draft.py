@@ -314,6 +314,32 @@ def test_a_seed_that_looks_like_an_option_is_only_an_address(tmp_path, seed):
 # ── 템플릿의 스크립트가 읽는 설정 ──────────────────────────────────────
 
 
-def test_a_template_draft_starts_with_empty_script_settings_today(tmp_path):
-    folder = started(tmp_path)
-    assert draft.read_steps(folder)["settings"] == ""
+@pytest.mark.parametrize("template", ["code-improve", "test-reinforce"])
+def test_a_template_draft_starts_with_the_settings_its_scripts_read(tmp_path, template):
+    """템플릿의 settings.toml 이 시작값 — 그것으로 만든 사실로 첫 건의 assign 이 돈다(빈 설정이면 KeyError 였다)."""
+    folder = started(tmp_path, template)
+    d = draft.read_steps(folder)
+    assert d["settings"] == (draft.TEMPLATES / template / "settings.toml").read_text()
+    facts = {
+        "flow": "wifi",
+        "flow_dir": str(folder / "flow"),
+        "repo": str(folder / "repo.git"),
+        "seed": "/seed",
+        "base_branch": "dev",
+        "settings": tomllib.loads((folder / "lab.toml").read_text()),
+        "table": tomllib.loads((folder / "flow" / "flow.toml").read_text()),
+        "case": 1,
+        "cases": [],
+    }
+    out = subprocess.run(
+        [str(folder / "flow" / "scripts" / "assign-lens-area")],
+        input=json.dumps(facts),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.startswith("  this cycle's lens: ")
+    for key in ("source", "ext", "python", "areas"):
+        assert key in facts["settings"]
+    assert set(facts["settings"]["ci"]) == {"test_dir", "test_skip", "test_cmd", "step"}

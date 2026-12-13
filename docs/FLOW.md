@@ -167,6 +167,9 @@ UPDATE events SET back = 'test' WHERE name IN ('ci return', 'review return') AND
 | `fails-without-fix` | `run` | 패치의 테스트가 기준 브랜치의 코드에서 실패한다(관점의 `keeps_behaviour` 면 건너뜀) |
 | `fails-when-broken` | `run` | 새 테스트가 기준 브랜치에서 통과하고 망가뜨리기를 얹으면 실패한다 |
 
+템플릿 폴더의 `settings.toml` 은 그 템플릿의 스크립트가 `lab.toml` 에서 읽는 키 전부의 예(값은 예시, 키마다 한 줄 주석)다 —
+흐름 만들기의 초안이 "스크립트가 읽는 설정" 의 시작값으로 쓴다. 엔진은 이 파일을 모른다(검사도 그 키를 보지 않는다).
+
 템플릿의 스크립트들은 `scripts/_flowlib.py` 를 함께 쓴다 — 이름의 `_`, `.py`, 실행 권한 없음이 단계의 스크립트가
 아니라는 표시다(표가 가리키지 않고, 엔진의 실행 파일 검사에도 걸리지 않는다). **관점·구역은 건 번호로 다시 계산하므로
 (`_flowlib.lens_and_area`), `areas` 나 관점을 고치면 열려 있는 건이 계산하는 관점·구역(검사가 보는 것)도 바뀐다.**
