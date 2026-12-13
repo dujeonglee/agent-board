@@ -14,4 +14,4 @@ Each cycle, run `forge next`. If it says NOTHING, stop. For the **summary** step
    - `### 확인할 점` — facts the human should look at before merging. Always state the nature of the code the diff touches when it is one of these: an access or security check (paths, permissions, credentials, confirmations), a stored file format, something other programs call (CLI options, HTTP API, exit codes), or a cache. Add any open disagreement. Do not write "없음" when the diff touches one of those; name it and say which behaviour the human should verify.
 4. `forge submit tmp/summary.md`.
 
-You do not judge the patch again and you do not merge. The human approves with `forge accept`, which merges the branch into `{base}`.
+You do not judge the patch again and you do not merge. The human decides what happens to the change.

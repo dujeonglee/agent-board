@@ -46,5 +46,5 @@ role = "reviewer"
 name = "approve"
 kind = "judge"
 by = "human"
-do = ["scripts/merge-local"]   # 받아들일 때 도는 이 흐름의 스크립트(이 폴더 기준). 실패하면 받아들이지 않고 그 까닭으로 되돌린다
-labels = { accept = "Accept and merge", return = "Return to writer" }   # 결정 버튼의 글자(없는 명령은 이름 그대로)
+do = ["scripts/gerrit-push"]   # 받아들일 때 도는 스크립트 — 원본에 리뷰로 올린다(refs/for/<base>). 흐름의 저장소에 병합하려면 "scripts/merge-local" 과 accept = "Accept and merge"
+labels = { accept = "Accept and push to Gerrit", return = "Return to writer" }   # 결정 버튼의 글자(없는 명령은 이름 그대로)

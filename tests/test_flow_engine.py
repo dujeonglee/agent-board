@@ -90,9 +90,12 @@ ENGINE_FILES = (
 
 ENV = {
     **{k: v for k, v in os.environ.items() if not k.startswith(("FORGE_", "GIT_"))},
+    "HOME": os.devnull,  # 사용자의 홈(~/.ssh, ~/.config/git)을 읽지 않는다 — Lab 은 자기 홈을 준다
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
 }
+# 흐름이 도는 컴퓨터의 git 설정(Lab 의 홈) — gerrit-push 의 작성자·커미터가 된다
+IDENTITY = "[user]\n\tname = Flow Tester\n\temail = tester@example.invalid\n"
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -112,8 +115,14 @@ class Lab:
         pkg = tmp / "pkg" / "agent_board"
         shutil.copytree(PACKAGE, pkg, ignore=shutil.ignore_patterns("__pycache__"))
         root = tmp / "flows"
+        home = tmp / "home"
+        home.mkdir()
+        self.gitconfig = home / ".gitconfig"
+        self.gitconfig.write_text(IDENTITY)
         self.env = {
             **ENV,
+            "HOME": str(home),
+            "GIT_CONFIG_GLOBAL": str(self.gitconfig),
             "AGENT_BOARD_FLOWS": str(root),
             "PYTHONPATH": str(pkg.parent),
         }
@@ -225,6 +234,18 @@ class Lab:
     def main_log(self) -> str:
         return git(self.dir / "repo.git", "log", "--format=%s", self.base)
 
+    def pushed(self) -> str | None:
+        """원본의 refs/for/<base> 가 가리키는 커밋(없으면 None) — Gerrit 이 받는 자리."""
+        out = subprocess.run(
+            ["git", "rev-parse", "-q", "--verify", f"refs/for/{self.base}"],
+            cwd=self.tmp / "seed",
+            env=ENV,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return out.stdout.strip() or None
+
     def edit_table(self, old: str, new: str) -> None:
         text = self.table.read_text()
         assert text.count(old) == 1, old
@@ -315,8 +336,10 @@ def test_one_case_end_to_end(lab: Lab) -> None:
     assert "approve accept — now closed" in lab.human(1, "accept")
 
     assert lab.state(1) == "closed"
-    assert lab.main_log().splitlines()[0] == "Merge case #1: problem 1"
-    assert "return a + b" in git(lab.dir / "repo.git", "show", "main:pkg/a.py")
+    seed = lab.tmp / "seed"
+    up = lab.pushed()
+    assert up and "return a + b" in git(seed, "show", f"{up}:pkg/a.py")
+    assert lab.main_log().splitlines()[0] == "seed"  # 흐름의 저장소에는 병합하지 않는다
     assert "closed (approve accept)" in lab.ok("status", "all")
     assert lab.ok("status") == ""
 
@@ -466,7 +489,20 @@ def test_ci_wants_a_test_that_fails_without_the_fix(lab: Lab) -> None:
     assert "on main: " in lab.last(n)["note"]
 
 
+def test_merge_local_merges_into_the_lab_base(lab: Lab) -> None:
+    """`scripts/merge-local` 은 옮기기 전 엔진의 merge 와 같다 — 흐름의 저장소 기준 브랜치에 병합 커밋."""
+    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["scripts/merge-local"]')
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    assert "approve accept — now closed" in lab.human(1, "accept")
+    assert lab.main_log().splitlines()[0] == "Merge case #1: problem 1"
+    assert "return a + b" in git(lab.dir / "repo.git", "show", "main:pkg/a.py")
+    assert lab.pushed() is None
+
+
 def test_accept_that_does_not_merge_goes_back(lab: Lab) -> None:
+    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["scripts/merge-local"]')
     lab.start()
     lab.to_review(1, FIX)
     lab.to_approve(1)
@@ -676,9 +712,11 @@ def test_reinforce_end_to_end(tlab: Lab) -> None:
     lab.act("reviewer", 1, "accept", note="guards it")
     lab.human(1, "accept")
     assert lab.state(1) == "closed"
-    main = lab.dir / "repo.git"
-    assert "double(2) == 4" in git(main, "show", "main:tests/test_double.py")
-    assert "2 * x" in git(main, "show", "main:pkg/c.py")  # 망가뜨리기는 병합되지 않는다
+    seed, up = lab.tmp / "seed", lab.pushed()
+    assert "double(2) == 4" in git(seed, "show", f"{up}:tests/test_double.py")
+    assert "2 * x" in git(
+        seed, "show", f"{up}:pkg/c.py"
+    )  # 망가뜨리기는 올라가지 않는다
     assert [e["name"] for e in lab.events(1)] == [
         "report submit",
         "test submit",
@@ -988,11 +1026,11 @@ def test_a_base_other_than_main_is_used_everywhere(tmp_path: Path) -> None:
     assert view["base"] == "scsc-mx-dev" and "pkg/a.py" in view["numstat"]
     lab.act("approver", n, "submit", note="summary")
     lab.human(n, "accept")
-    assert lab.main_log().splitlines()[0] == "Merge case #2: problem 2"
+    assert lab.state(n) == "closed" and lab.pushed()  # refs/for/scsc-mx-dev
 
 
 def test_a_do_script_that_is_not_there_is_a_table_error(lab: Lab) -> None:
-    lab.edit_table('do = ["scripts/merge-local"]', 'do = ["merge"]')
+    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["merge"]')
     assert "do names 'merge', which is not an executable file" in lab.refused("status")
 
 
@@ -1006,7 +1044,7 @@ def test_do_scripts_get_the_case_facts_and_a_failure_returns_the_case(
         f"#!/bin/sh\ncat > {seen}\necho first line >&2\necho push refused >&2\nexit 1\n"
     )
     script.chmod(0o755)
-    lab.edit_table('do = ["scripts/merge-local"]', 'do = ["scripts/record"]')
+    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["scripts/record"]')
     lab.start()
     lab.to_review(1, FIX)
     lab.to_approve(1)
@@ -1025,3 +1063,135 @@ def test_do_scripts_get_the_case_facts_and_a_failure_returns_the_case(
         "case_branch": "fix/case-1",
         "description": "what changed",
     }
+
+
+# ── gerrit-push — 받아들인 건을 원본에 리뷰로 올린다(refs/for/<base>) ──────────
+
+
+def seed_tip(lab: Lab) -> str:
+    return git(lab.tmp / "seed", "rev-parse", f"refs/heads/{lab.base}").strip()
+
+
+def accepted(lab: Lab, n: int) -> str:
+    """건 n 을 approve 까지 데려가 사람이 받아들인다 — 엔진의 한 줄을 돌려준다."""
+    lab.to_approve(n)
+    return lab.human(n, "accept")
+
+
+def test_gerrit_push_sends_one_commit_on_the_seeds_base(lab: Lab) -> None:
+    lab.start()
+    seed_commit(lab, {"pkg/new.py": "N = 1\n"}, "upstream meanwhile")
+    lab.to_review(1, FIX)
+    lab.push("patcher", 1, "fix/case-1", TEST_FAILS_ON_MAIN)  # 건의 브랜치에 커밋이 둘
+    lab.act("reviewer", 1, "return", note="add a test")
+    lab.act("patcher", 1, "submit", note="Fix add\n\nadd subtracted.")
+    assert "approve accept — now closed" in accepted(lab, 1)
+    seed, up = lab.tmp / "seed", lab.pushed()
+    show = lambda fmt: git(seed, "show", "-s", f"--format={fmt}", up).strip()
+    assert show("%P") == seed_tip(lab)  # 부모는 원본 기준 브랜치의 끝 하나
+    changed = git(seed, "diff", "--name-only", f"{up}^", up).split()
+    assert sorted(changed) == ["pkg/a.py", "tests/test_add.py"]
+    assert show("%an <%ae>|%cn <%ce>") == (
+        "Flow Tester <tester@example.invalid>|Flow Tester <tester@example.invalid>"
+    )
+    message = show("%B")
+    assert message.startswith("problem 1\n\nFix add\n\nadd subtracted.\n\nChange-Id: I")
+    assert re.fullmatch(r"Change-Id: I[0-9a-f]{40}", message.splitlines()[-1])
+    assert git(seed, "branch", "--format=%(refname)").split() == ["refs/heads/main"]
+    assert (
+        lab.main_log().splitlines()[0] == "seed"
+    )  # 흐름의 저장소 기준 브랜치는 그대로
+
+
+def test_an_earlier_case_in_the_lab_base_does_not_go_along(lab: Lab) -> None:
+    """흐름의 저장소에만 있는 커밋(예: merge-local 로 병합한 앞선 건)은 이 건과 함께 올라가지 않는다."""
+    lab_commit(lab, {"pkg/b.py": "B = 2\n"}, "earlier case")
+    lab.start()
+    lab.to_review(1, FIX)  # 건의 브랜치는 앞선 건을 품은 기준 브랜치에서 갈라졌다
+    accepted(lab, 1)
+    seed, up = lab.tmp / "seed", lab.pushed()
+    assert git(seed, "diff", "--name-only", f"{up}^", up).split() == ["pkg/a.py"]
+    assert git(seed, "show", f"{up}:pkg/b.py") == "B = 1\n"
+
+
+def test_the_change_id_is_fixed_per_case(lab: Lab) -> None:
+    """같은 건을 다시 올리면 같은 Change-Id(새 patchset), 다른 건은 다른 Change-Id."""
+    lab.start()
+    lab.to_review(1, FIX)
+    script = lab.dir / "flow" / "scripts" / "gerrit-push"
+    facts = {
+        "flow": "t",
+        "repo": str(lab.dir / "repo.git"),
+        "seed": str(lab.tmp / "seed"),
+        "base_branch": "main",
+        "title": "problem",
+        "case_branch": "fix/case-1",
+        "description": "",
+    }
+
+    def change_id(case: int) -> str:
+        out = subprocess.run(
+            [str(script)],
+            input=json.dumps({**facts, "case": case}),
+            env=lab.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert out.returncode == 0, out.stderr
+        up = lab.pushed()
+        git(
+            lab.tmp / "seed", "update-ref", "-d", "refs/for/main"
+        )  # Gerrit 처럼 다음 push 를 받게
+        return git(lab.tmp / "seed", "show", "-s", "--format=%B", up).split()[-1]
+
+    first = change_id(1)
+    assert re.fullmatch(r"I[0-9a-f]{40}", first)
+    assert change_id(1) == first
+    assert change_id(2) != first
+
+
+def test_a_change_that_does_not_apply_on_the_seed_is_not_accepted(lab: Lab) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    seed_commit(lab, {"pkg/a.py": "def add(a, b):\n    return b + a\n"}, "upstream")
+    assert "approve return — now patch" in accepted(lab, 1)
+    note = lab.last(1)["note"]
+    assert note == "fix/case-1 does not apply cleanly on the seed's main: pkg/a.py"
+    assert lab.pushed() is None and lab.state(1) == "patch"
+
+
+def test_without_a_git_identity_nothing_is_pushed(lab: Lab) -> None:
+    lab.gitconfig.write_text(
+        "[core]\n\tautocrlf = false\n"
+    )  # user.name·user.email 없음
+    lab.start()
+    lab.to_review(1, FIX)
+    assert "approve return — now patch" in accepted(lab, 1)
+    assert lab.last(1)["note"].startswith("git has no user.name or user.email")
+    assert lab.pushed() is None and lab.state(1) == "patch"
+
+
+def test_an_unreachable_seed_pushes_nothing(lab: Lab) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    toml = lab.dir / "lab.toml"
+    seed = json.dumps(str(lab.tmp / "seed"))
+    toml.write_text(toml.read_text().replace(seed, json.dumps(str(lab.tmp / "gone"))))
+    assert "approve return — now patch" in accepted(lab, 1)
+    note = lab.last(1)["note"]
+    assert note.startswith("could not fetch main from the seed: fatal: ")
+    assert "gone" in note and lab.state(1) == "patch"
+
+
+def test_a_refused_push_says_what_the_server_said(lab: Lab) -> None:
+    hook = lab.tmp / "seed" / ".git" / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'ERROR: missing Change-Id' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    lab.start()
+    lab.to_review(1, FIX)
+    assert "approve return — now patch" in accepted(lab, 1)
+    note = lab.last(1)["note"]
+    assert note.startswith("the seed did not take the change: ! [remote rejected]")
+    assert "refs/for/main (pre-receive hook declined)" in note
+    assert lab.pushed() is None and lab.state(1) == "patch"
