@@ -1821,3 +1821,18 @@ class TestModelGate:
         )  # ⚙ 설정 딥링크 (서버별, v1.48.0)
         assert "dialect_unbound" in js and "model_required" in js  # 서버 사유 → 문장
         assert ".model-warn" in css
+
+
+FLOW_REF = {"name": "agent-cli", "role": "reviewer", "case": 3}
+
+
+class TestFlowField:
+    """흐름의 방은 글에 소속(`flow` = 이름·역할·건 번호)을 기록한다."""
+
+    def test_create_ignores_a_flow_field_today(self, tmp_path):
+        _, _, c = _client(tmp_path)
+        body = {"knobs": {"model": "m"}, "topic": "t", "flow": FLOW_REF}
+        r = c.post("/api/posts", json=body)
+        assert r.status_code == 200
+        assert "flow" not in r.json()
+        assert "flow" not in c.get("/api/posts").json()[0]

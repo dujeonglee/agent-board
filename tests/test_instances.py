@@ -381,3 +381,25 @@ class TestSpawnTitle:
             _cfg(tmp_path), Post("p1", "  "), port=1, token="x"
         )
         assert "--title" not in cmd
+
+
+class TestSpawnEnvironment:
+    """흐름의 방은 보드가 띄울 때 환경에 흐름 이름·역할·건 번호와 `forge` 폴더를 받는다."""
+
+    @staticmethod
+    def _spawn_env(tmp_path, monkeypatch, post: Post):
+        captured = {}
+
+        class _FakePopen:
+            def __init__(self, cmd, **kw):
+                captured.update(kw)
+                self.pid = 4321
+
+        monkeypatch.setattr(instances.subprocess, "Popen", _FakePopen)
+        # 명령줄은 이 시험의 관심이 아니다 — agent-cli 를 부르지 않게 고정한다
+        monkeypatch.setattr(instances, "build_spawn_cmd", lambda *a, **k: ["agent-cli"])
+        instances.spawn(_cfg(tmp_path), post, port=50001, token="x")
+        return captured.get("env")
+
+    def test_spawn_inherits_the_board_environment_today(self, tmp_path, monkeypatch):
+        assert self._spawn_env(tmp_path, monkeypatch, Post("p1", "t")) is None
