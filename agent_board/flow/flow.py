@@ -82,7 +82,6 @@ STEPS = FLOW["step"]
 STEP = {s["name"]: s for s in STEPS}
 LIMITS = FLOW["limits"]
 REPO = LAB_DIR / "repo.git"  # 실험실의 코드 저장소(bare). 방은 이것을 복제한다
-SCRIPT_TIMEOUT_S = 300  # 흐름의 스크립트 하나의 시간 상한 — 넘으면 실패
 SCRIPT_SAID_MAX = (
     4000  # 스크립트의 표준 출력 중 엔진이 남기는(사건의 글·배정 글) 최대 글자 수
 )
@@ -108,8 +107,17 @@ def git_repo(*args: str) -> subprocess.CompletedProcess:
 
 # ── 표를 읽을 때 한 번 보는 것 ───────────────────────────────────────────
 
-# 일을 가리키는 표의 키 — 모두 흐름 폴더 기준 스크립트 경로의 목록이다(계약은 run_script 하나)
-STEP_SCRIPTS = ("assign", "check", "nothing", "run", "do")
+# 일을 가리키는 표의 키와 그 스크립트 하나의 시간 상한(초) — 모두 흐름 폴더 기준 스크립트 경로의 목록이고
+# 계약은 run_script 하나다. `start` 는 표 머리, 나머지는 단계의 키. `run`(CI) 만 길다.
+SCRIPT_TIMEOUT_S = {
+    "start": 300,
+    "assign": 300,
+    "check": 300,
+    "nothing": 300,
+    "run": 2400,
+    "do": 300,
+}
+STEP_SCRIPTS = [k for k in SCRIPT_TIMEOUT_S if k != "start"]
 
 
 def is_script(script: str) -> bool:
@@ -365,7 +373,7 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
     }  # check·nothing 이 보는 방의 글과 작업 폴더
     if cmd == "submit":
         for script in step.get("check", []):
-            why, _out = run_script(script, case_facts(case, **room))
+            why, _out = run_script("check", script, case_facts(case, **room))
             if why:
                 die(why)
         to = after(step)
@@ -374,7 +382,7 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
     elif cmd == "nothing":
         if not prior(events, state):  # "찾아봤는데 없다" 는 주장일 때만 검사한다
             for script in step["nothing"]:
-                why, _out = run_script(script, case_facts(case, **room))
+                why, _out = run_script("nothing", script, case_facts(case, **room))
                 if why:
                     die(why)
         to = CLOSED
@@ -384,7 +392,7 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
         said = []  # 성공한 스크립트가 표준 출력에 남긴 말 — 받아들임 사건의 글에 붙는다(어디로 갔나)
         for script in step.get("do", []):
             why, out = run_script(
-                script, case_facts(case, description=description(step, events))
+                "do", script, case_facts(case, description=description(step, events))
             )
             if why:  # 하지 못했다 — 받아들이지 않고 그 까닭으로 되돌린다
                 act(case, events, "return", why, role)
@@ -460,7 +468,7 @@ def cmd_start(_args) -> None:
     for script in FLOW.get(
         "start", []
     ):  # 건을 만들기 전에 — 하나라도 실패하면 만들지 않는다
-        why, _out = run_script(script, facts())
+        why, _out = run_script("start", script, facts())
         if why:
             die(why)
     # 배정 — 새 건의 번호와 지금까지의 건을 받아 배정 글을 쓴다. 실패하면 건을 만들지 않는다
@@ -471,7 +479,7 @@ def cmd_start(_args) -> None:
     ]
     said = []
     for script in STEPS[0].get("assign", []):
-        why, out = run_script(script, {**facts(), "case": n, "cases": cases})
+        why, out = run_script("assign", script, {**facts(), "case": n, "cases": cases})
         if why:
             die(why)
         said.append(out)
@@ -562,8 +570,8 @@ def description(judge: dict, events: list[dict]) -> str:
     return notes[-1] if notes else ""
 
 
-def run_script(script: str, given: dict) -> tuple[str | None, str]:
-    """흐름 폴더의 스크립트 하나를 돌린다 → (실패의 이유, 표준 출력).
+def run_script(key: str, script: str, given: dict) -> tuple[str | None, str]:
+    """흐름 폴더의 스크립트 하나를 그 키(``key``)의 시간 상한으로 돌린다 → (실패의 이유, 표준 출력).
 
     실패면 이유는 표준 오류의 마지막 줄, 성공이면 None. 표준 출력은 앞뒤 공백을 떼고
     ``SCRIPT_SAID_MAX`` 자까지(넘으면 자르고 그렇게 적는다). 엔진은 스크립트가 무엇을 하는지 모른다 —
@@ -580,11 +588,14 @@ def run_script(script: str, given: dict) -> tuple[str | None, str]:
             env={**os.environ, "PATH": path},
             capture_output=True,
             text=True,
-            timeout=SCRIPT_TIMEOUT_S,
+            timeout=SCRIPT_TIMEOUT_S[key],
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return f"{script} timed out after {SCRIPT_TIMEOUT_S} s", ""
+        return (
+            f"{script} timed out after {SCRIPT_TIMEOUT_S[key]} s (the {key} limit)",
+            "",
+        )
     said = out.stdout.strip()
     if len(said) > SCRIPT_SAID_MAX:
         said = f"{said[:SCRIPT_SAID_MAX]}\n… (cut at {SCRIPT_SAID_MAX} characters)"
@@ -785,7 +796,7 @@ def cmd_ci_run(_args) -> None:
     else:
         given = case_facts(case, worktree=str(repo), log=str(log))
         for script in step.get("run", []):
-            why, out = run_script(script, given)
+            why, out = run_script("run", script, given)
             if (
                 why and not out
             ):  # 행을 남기지 못하고 실패했다(시간 초과 등) — 그 까닭을 행으로

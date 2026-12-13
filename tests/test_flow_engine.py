@@ -972,13 +972,13 @@ def test_at_the_open_case_limit_no_script_runs(lab: Lab) -> None:
 def test_a_script_over_the_time_limit_fails(lab: Lab) -> None:
     engine = lab.pkg / "flow" / "flow.py"
     text = engine.read_text()
-    assert text.count("SCRIPT_TIMEOUT_S = 300") == 1
-    engine.write_text(text.replace("SCRIPT_TIMEOUT_S = 300", "SCRIPT_TIMEOUT_S = 1"))
+    assert text.count('    "start": 300,') == 1
+    engine.write_text(text.replace('    "start": 300,', '    "start": 1,'))
     slow = lab.dir / "flow" / "scripts" / "slow"
     slow.write_text("#!/bin/sh\nsleep 10\n")
     slow.chmod(0o755)
     lab.edit_table('start = ["scripts/pull-merge"]', 'start = ["scripts/slow"]')
-    assert "scripts/slow timed out after 1 s" in lab.refused("start")
+    assert "scripts/slow timed out after 1 s (the start limit)" in lab.refused("start")
     assert lab.db().execute("SELECT COUNT(*) FROM cases").fetchone()[0] == 0
 
 
@@ -1393,3 +1393,36 @@ def test_an_old_ledger_is_refused_with_a_sentence(lab: Lab) -> None:
     said = lab.refused("status")
     assert "was written before v1.55.0 (its cases have lens and area" in said
     assert "Traceback" not in said
+
+
+def test_run_scripts_have_their_own_time_limit(lab: Lab) -> None:
+    """상한은 키마다(한 곳의 표) — `run` 의 상한이 쓰이고, 행을 남기지 못한 실패는 엔진이 그 까닭을 한 행으로 쓴다."""
+    engine = lab.pkg / "flow" / "flow.py"
+    text = engine.read_text()
+    assert text.count('    "run": 2400,') == 1
+    engine.write_text(text.replace('    "run": 2400,', '    "run": 1,'))
+    slow = lab.dir / "flow" / "scripts" / "slow"
+    slow.write_text("#!/bin/sh\nsleep 10\n")
+    slow.chmod(0o755)
+    lab.edit_table(
+        'run = ["scripts/ci-steps", "scripts/fails-without-fix"]',
+        'run = ["scripts/slow", "scripts/ci-steps"]',
+    )
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.act("reviewer", 1, "accept", note="ok")
+    assert "ci return" in lab.ci()
+    note = lab.last(1)["note"]
+    assert (
+        "| scripts/slow | **FAIL** | `scripts/slow timed out after 1 s (the run limit)` |"
+        in note
+    )
+    assert "| check | pass" not in note  # 첫 실패에서 멈춘다
+
+
+def test_an_unknown_placeholder_in_a_role_text_stays_as_written(lab: Lab) -> None:
+    """역할 글의 `{키}` 는 lab.toml 의 최상위 문자열 값만 채운다 — 모르는 이름은 그대로 남는다(지금까지와 같다)."""
+    role = lab.dir / "flow" / "roles" / "patcher.md"
+    role.write_text(role.read_text() + "\nsee {nope} and {source} on {base}\n")
+    text = lab.ok("role-text", role="patcher", case=1)
+    assert "see {nope} and pkg on main" in text

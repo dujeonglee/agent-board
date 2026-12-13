@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tests-only — 만들기의 `check`: 건의 브랜치는 테스트만 더하거나 고친다(lab.toml `[ci] test_dir` 아래)."""
 
-from flowlib import changed_in_repo, fail, read_facts
+from _flowlib import changed_in_repo, fail, read_facts
 
 facts = read_facts()
 branch, test_dir = facts["case_branch"], facts["settings"]["ci"]["test_dir"]

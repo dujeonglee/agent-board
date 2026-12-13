@@ -6,7 +6,7 @@
 
 import os
 
-from flowlib import judged, read_facts, row, run_logged, test_env, wt_git, command
+from _flowlib import judged, read_facts, row, run_logged, test_env, wt_git, command
 
 facts = read_facts()
 base = facts["base_branch"]

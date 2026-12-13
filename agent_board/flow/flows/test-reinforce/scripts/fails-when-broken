@@ -2,7 +2,7 @@
 """fails-when-broken — 스크립트 판정의 `run`: 새 테스트는 기준 브랜치의 코드에서 통과하고, 망가뜨리기 브랜치
 (표의 `broken`)를 얹으면 실패해야 한다."""
 
-from flowlib import broken_of, changed_tests, judged, read_facts, row, tests_on_base, wt_git
+from _flowlib import broken_of, changed_tests, judged, read_facts, row, tests_on_base, wt_git
 
 facts = read_facts()
 base, src = facts["base_branch"], facts["settings"]["source"]

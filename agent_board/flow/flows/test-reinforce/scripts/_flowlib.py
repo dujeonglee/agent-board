@@ -1,6 +1,6 @@
-"""flowlib — 이 템플릿의 스크립트들이 함께 쓰는 것(엔진의 것이 아니다).
+"""_flowlib — 이 템플릿의 스크립트들이 함께 쓰는 것(엔진의 것이 아니다).
 
-스크립트는 `#!/usr/bin/env python3` 로 돌고, 자기 폴더가 `sys.path` 의 첫 자리라 `import flowlib` 로 이것을 읽는다.
+스크립트는 `#!/usr/bin/env python3` 로 돌고, 자기 폴더가 `sys.path` 의 첫 자리라 `import _flowlib` 로 이것을 읽는다. 이름의 `_`·`.py`·실행 권한 없음이 단계의 스크립트가 아니라는 표시다.
 엔진은 이 파일을 모른다 — 표가 가리키지 않는다. 표준 라이브러리만, 3.9 문법.
 
 사실(표준 입력, JSON)에서 읽는 것: `repo`, `base_branch`, `settings`(lab.toml), `table`(flow.toml), 건의 `case`.

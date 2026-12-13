@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """broken-pushed — 만들기의 `check`: 망가뜨리기 브랜치(표의 `broken`)가 있고, 소스만 바꾸고, 기준 브랜치에 얹힌다."""
 
-from flowlib import broken_of, changed_in_repo, fail, has_branch, merges_cleanly, read_facts
+from _flowlib import broken_of, changed_in_repo, fail, has_branch, merges_cleanly, read_facts
 
 facts = read_facts()
 broken, src, base = broken_of(facts), facts["settings"]["source"], facts["base_branch"]

@@ -7,7 +7,7 @@
 import re
 from pathlib import Path
 
-from flowlib import area_text, fail, in_area, lens_and_area, read_facts
+from _flowlib import area_text, fail, in_area, lens_and_area, read_facts
 
 facts = read_facts()
 settings = facts["settings"]

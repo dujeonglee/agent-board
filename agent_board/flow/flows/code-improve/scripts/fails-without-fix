@@ -4,7 +4,7 @@
 패치의 테스트를 기준 브랜치의 코드에 올려 돌린다. 동작을 바꾸지 않는 관점(표의 `keeps_behaviour`)은 아무것도 하지
 않는다(행도 없다). 모델에게 맡기면 형식만 지킨다."""
 
-from flowlib import changed_tests, judged, lens_and_area, read_facts, row, tests_on_base
+from _flowlib import changed_tests, judged, lens_and_area, read_facts, row, tests_on_base
 
 facts = read_facts()
 name, base, src = "tests fail without the fix", facts["base_branch"], facts["settings"]["source"]

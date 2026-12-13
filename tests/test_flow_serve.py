@@ -611,11 +611,12 @@ def test_the_case_screen_shows_the_assignment_where_lens_and_area_were(
 ) -> None:
     lab.start()
     html = serve.get("/case/1")
+    # 첫 줄만 — 시안의 한 줄을 지킨다(이미 낸 제목 목록은 finder 의 것, 전문은 forge show)
     assert (
         "step: <b style='color:var(--fg)'>report</b> · this cycle's lens: refactor; "
-        "this cycle's area: files directly in `pkg/` (not its sub-directories)\n"
+        "this cycle's area: files directly in `pkg/` (not its sub-directories)</p>"
     ) in html.replace("&#x27;", "'")
-    assert "lens: refactor · area:" not in html
+    assert "look for:" not in html and "lens: refactor · area:" not in html
 
 
 def test_the_flow_screen_header_and_columns_follow_the_mockup(
