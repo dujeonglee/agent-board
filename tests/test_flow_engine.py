@@ -1299,3 +1299,20 @@ def test_merge_local_says_when_git_is_too_old(lab: Lab) -> None:
     assert lab.last(1)["note"] == (
         "merge-local needs git 2.38 or newer; this is git 2.37.1"
     )
+
+
+def test_flow_scripts_run_on_the_path_python_today(lab: Lab) -> None:
+    wrong = lab.tmp / "wrong-python"
+    wrong.mkdir()
+    (wrong / "python3").write_text("#!/bin/sh\necho wrong python >&2\nexit 1\n")
+    (wrong / "python3").chmod(0o755)
+    lab.env["PATH"] = f"{wrong}{os.pathsep}{lab.env['PATH']}"
+    script = lab.dir / "flow" / "scripts" / "which"
+    script.write_text("#!/usr/bin/env python3\nimport sys\nprint(sys.prefix)\n")
+    script.chmod(0o755)
+    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["scripts/which"]')
+    lab.edit_table('start = ["scripts/pull-merge"]\n', "")
+    lab.start()
+    lab.to_review(1, FIX)
+    accepted(lab, 1)
+    assert lab.last(1)["note"] == "wrong python"
