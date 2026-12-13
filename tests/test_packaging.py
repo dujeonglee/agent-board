@@ -77,3 +77,10 @@ class TestWheel:
         }
         assert want and want <= names
         assert "agent_board/flow/flows/code-improve/flow.toml" in want
+        # 흐름의 스크립트는 실행 비트를 가진 채 실린다 — init 이 그대로 복사하고 표가 실행 가능한지 본다
+        modes = {
+            i.filename: i.external_attr >> 16
+            for i in zipfile.ZipFile(wheel).infolist()
+            if "/scripts/" in i.filename
+        }
+        assert modes and all(m & 0o111 for m in modes.values()), modes

@@ -134,7 +134,10 @@ class Lab:
         )
         (lab / "house-rules.md").write_text("## House rules\n\n- none\n")
         self.root, self.dir = root, lab
-        self.table = pkg / "flow" / "flows" / flow / "flow.toml"
+        self.pkg = pkg
+        self.table = (
+            lab / "flow" / "flow.toml"
+        )  # init 이 템플릿에서 복사한 이 흐름의 정의
         self.ok("init")
 
     # ── 부르기 ──
@@ -831,11 +834,104 @@ def seed_commit(lab: Lab, files: dict[str, str], msg: str) -> None:
     lab.commit(lab.tmp / "seed", msg)
 
 
-def test_init_does_not_copy_a_definition_today(lab: Lab) -> None:
-    assert not (lab.dir / "flow").exists()
+def lab_commit(lab: Lab, files: dict[str, str], msg: str) -> None:
+    """실험실 저장소의 main 에만 있는 커밋 하나."""
+    other = lab.tmp / "lab-main"
+    if not other.exists():
+        git(lab.tmp, "clone", "-q", str(lab.dir / "repo.git"), str(other))
+    git(other, "pull", "-q", "origin", "main")
+    lab.write(other, files)
+    lab.commit(other, msg)
+    git(other, "push", "-q", "origin", "main")
 
 
-def test_start_does_not_pull_the_seed_today(lab: Lab) -> None:
+def test_init_copies_the_template_once_and_the_engine_reads_the_copy(lab: Lab) -> None:
+    template = PACKAGE / "flow" / "flows" / "code-improve"
+    assert lab.table.read_text() == (template / "flow.toml").read_text()
+    assert os.access(lab.dir / "flow" / "scripts" / "pull-merge", os.X_OK)
+    lab.edit_table("returns = 3", "returns = 2")
+    lab.ok("init")  # 고친 정의를 덮어쓰지 않는다
+    assert "returns = 2" in lab.table.read_text()
+    lab.start()
+    lab.report(1)
+    assert "(return 1 of 2 to report)" in lab.act("patcher", 1, "return", note="no")
+    shutil.rmtree(lab.dir / "flow")
+    assert "has no definition" in lab.refused("status")
+
+
+def test_start_merges_the_seed(lab: Lab) -> None:
+    seed_commit(lab, {"pkg/new.py": "N = 1\n"}, "upstream change")
+    assert lab.start() == 1
+    assert lab.main_log().splitlines()[0] == "upstream change"
+
+
+def test_lab_only_commits_stay_with_merge(lab: Lab) -> None:
+    lab_commit(lab, {"pkg/lab.py": "L = 1\n"}, "lab only")
     seed_commit(lab, {"pkg/new.py": "N = 1\n"}, "upstream change")
     lab.start()
+    log = lab.main_log().splitlines()
+    assert log[0] == "Merge the seed's main" and {"lab only", "upstream change"} <= set(
+        log
+    )
+
+
+def test_lab_only_commits_go_with_reset(lab: Lab) -> None:
+    lab.edit_table('start = ["scripts/pull-merge"]', 'start = ["scripts/pull-reset"]')
+    lab_commit(lab, {"pkg/lab.py": "L = 1\n"}, "lab only")
+    seed_commit(lab, {"pkg/new.py": "N = 1\n"}, "upstream change")
+    lab.start()
+    log = lab.main_log().splitlines()
+    assert log[0] == "upstream change" and "lab only" not in log
+
+
+def test_a_conflict_starts_no_case_and_says_why(lab: Lab) -> None:
+    lab_commit(lab, {"pkg/b.py": "B = 3\n"}, "lab change")
+    seed_commit(lab, {"pkg/b.py": "B = 2\n"}, "upstream change")
+    why = lab.refused("start")
+    assert "the seed's main does not merge cleanly into the lab's main: pkg/b.py" in why
+    assert lab.db().execute("SELECT COUNT(*) FROM cases").fetchone()[0] == 0
+
+
+def test_an_unreachable_seed_starts_no_case(lab: Lab) -> None:
+    toml = lab.dir / "lab.toml"
+    seed = json.dumps(str(lab.tmp / "seed"))
+    toml.write_text(toml.read_text().replace(seed, json.dumps(str(lab.tmp / "gone"))))
+    assert "could not fetch main from the seed" in lab.refused("start")
+    assert lab.db().execute("SELECT COUNT(*) FROM cases").fetchone()[0] == 0
+
+
+def test_without_start_nothing_is_pulled(lab: Lab) -> None:
+    lab.edit_table('start = ["scripts/pull-merge"]\n', "")
+    seed_commit(lab, {"pkg/new.py": "N = 1\n"}, "upstream change")
+    assert lab.start() == 1
     assert "upstream change" not in lab.main_log()
+
+
+def test_at_the_open_case_limit_no_script_runs(lab: Lab) -> None:
+    for _ in range(3):
+        lab.start()
+    toml = lab.dir / "lab.toml"
+    seed = json.dumps(str(lab.tmp / "seed"))
+    toml.write_text(toml.read_text().replace(seed, json.dumps(str(lab.tmp / "gone"))))
+    out = lab.forge("start")
+    assert out.returncode == 1 and "3 cases are open (limit 3)" in out.stdout
+    assert "could not fetch" not in out.stderr
+
+
+def test_a_script_over_the_time_limit_fails(lab: Lab) -> None:
+    engine = lab.pkg / "flow" / "flow.py"
+    text = engine.read_text()
+    assert text.count("SCRIPT_TIMEOUT_S = 300") == 1
+    engine.write_text(text.replace("SCRIPT_TIMEOUT_S = 300", "SCRIPT_TIMEOUT_S = 1"))
+    slow = lab.dir / "flow" / "scripts" / "slow"
+    slow.write_text("#!/bin/sh\nsleep 10\n")
+    slow.chmod(0o755)
+    lab.edit_table('start = ["scripts/pull-merge"]', 'start = ["scripts/slow"]')
+    assert "scripts/slow timed out after 1 s" in lab.refused("start")
+    assert lab.db().execute("SELECT COUNT(*) FROM cases").fetchone()[0] == 0
+
+
+def test_a_start_script_that_is_not_there_is_a_table_error(lab: Lab) -> None:
+    lab.edit_table('start = ["scripts/pull-merge"]', 'start = ["scripts/nope"]')
+    why = lab.refused("status")
+    assert "start names 'scripts/nope', which is not an executable file" in why

@@ -1,6 +1,7 @@
 """flow — 흐름 표를 읽어 도는 엔진. 방·스크립트·사람이 장부와 말하는 유일한 길(`forge`)이다.
 
-흐름 정의는 이 패키지의 `flows/<정의>/flow.toml` 의 **단계의 한 줄**이다. 단계는 두 종류뿐이다:
+흐름 정의는 그 흐름의 폴더 `<뿌리>/<이름>/flow/flow.toml` 의 **단계의 한 줄**이다(`forge init` 이 이 패키지의
+템플릿 `flows/<템플릿>/` 에서 한 번 복사하고, 그 뒤로는 흐름마다 고쳐 쓴다). 단계는 두 종류뿐이다:
 만들기(`kind = "make"`, 한 역할이 무언가를 만들어 넘긴다)와 판정(`kind = "judge"`, 앞에서 만든 것을
 받아들이거나 까닭과 함께 되돌린다 — `by` 가 model·script·human). 리포마다 다른 것(seed 저장소·소스
 폴더·구역·CI 명령)은 흐름 데이터의 `<뿌리>/<이름>/lab.toml` 에 있다(뿌리는 `AGENT_BOARD_FLOWS`).
@@ -24,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -51,12 +53,25 @@ LAB_DIR = FLOWS_ROOT / LAB_NAME
 if not LAB_NAME or not (LAB_DIR / "lab.toml").is_file():
     die(f"no flow named {LAB_NAME!r} ({FLOW_ENV}); flows are in {FLOWS_ROOT}")
 LAB = tomllib.loads((LAB_DIR / "lab.toml").read_text())
-FLOW_DIR = Path(__file__).resolve().parent / "flows" / LAB["flow"]  # 내장 흐름 정의
+# 이 흐름이 도는 정의(flow.toml, roles/, scripts/) — 흐름마다 고쳐 쓸 수 있게 흐름의 폴더에 있다.
+# `forge init` 이 패키지의 템플릿(lab.toml 의 `flow`)에서 한 번만 복사한다. 엔진은 여기서만 읽는다.
+FLOW_DIR = LAB_DIR / "flow"
+TEMPLATE = Path(__file__).resolve().parent / "flows" / LAB["flow"]
+if not (FLOW_DIR / "flow.toml").is_file():
+    if sys.argv[1:2] != ["init"]:
+        die(
+            f"the flow {LAB_NAME!r} has no definition at {FLOW_DIR} yet; run: forge init"
+        )
+    if not (TEMPLATE / "flow.toml").is_file():
+        die(f"there is no flow template named {LAB['flow']!r} (lab.toml `flow`)")
+    shutil.copytree(TEMPLATE, FLOW_DIR)
 FLOW = tomllib.loads((FLOW_DIR / "flow.toml").read_text())
 STEPS = FLOW["step"]
 STEP = {s["name"]: s for s in STEPS}
 LIMITS = FLOW["limits"]
 REPO = LAB_DIR / "repo.git"  # 실험실의 코드 저장소(bare). 방은 이것을 복제한다
+BASE = "main"  # 그 저장소의 기준 브랜치
+SCRIPT_TIMEOUT_S = 300  # 흐름의 스크립트 하나의 시간 상한 — 넘으면 실패
 WORK = LAB_DIR / "work"  # 엔진 소유의 작업 복제본 — 스크립트 판정이 쓴다
 
 
@@ -410,6 +425,15 @@ def _check_table() -> None:
     last = STEPS[-1]
     if last["kind"] != "judge" or last["by"] != HUMAN:
         bad(last, "the last step must be a human judge step")
+    for script in FLOW.get("start", []):
+        if (
+            not os.access(FLOW_DIR / script, os.X_OK)
+            or not (FLOW_DIR / script).is_file()
+        ):
+            die(
+                f"{FLOW_DIR / 'flow.toml'}: start names {script!r}, "
+                f"which is not an executable file in {FLOW_DIR}"
+            )
 
 
 _check_table()
@@ -685,6 +709,12 @@ def cmd_start(_args) -> None:
     if now >= most:
         print(f"{now} cases are open (limit {most}); a new case waits until one closes")
         sys.exit(1)
+    for script in FLOW.get(
+        "start", []
+    ):  # 건을 만들기 전에 — 하나라도 실패하면 만들지 않는다
+        why = run_script(script, facts())
+        if why:
+            die(why)
     k, lenses, areas = LEDGER.case_count(), list(FLOW["assign"]["lens"]), LAB["areas"]
     # 구역이 한 바퀴 돌 때마다 관점을 한 칸 민다 — 구역 수가 관점 수의 배수여도 모든 짝을 돈다
     lens = lenses[(k + k // len(areas)) % len(lenses)]
@@ -732,15 +762,58 @@ def cmd_show(_args) -> None:
         print(f"See the breaking change: git diff origin/main...origin/{broken}")
 
 
+def facts() -> dict:
+    """흐름의 스크립트가 표준 입력으로 받는 사실 — 건이 없는 맥락(`start`)."""
+    return {
+        "flow": LAB_NAME,
+        "template": LAB["flow"],
+        "flow_dir": str(LAB_DIR),
+        "repo": str(REPO),
+        "seed": LAB["seed"],
+        "base_branch": BASE,
+    }
+
+
+def run_script(script: str, given: dict) -> str | None:
+    """흐름 폴더의 스크립트 하나를 돌린다. 실패면 그 이유 한 줄(표준 오류의 마지막 줄), 성공이면 None.
+
+    엔진은 스크립트가 무엇을 하는지 모른다 — 사실을 넘기고 성공·실패만 본다."""
+    try:
+        out = subprocess.run(
+            [str(FLOW_DIR / script)],
+            input=json.dumps(given),
+            cwd=LAB_DIR,
+            capture_output=True,
+            text=True,
+            timeout=SCRIPT_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return f"{script} timed out after {SCRIPT_TIMEOUT_S} s"
+    if out.returncode == 0:
+        return None
+    lines = [x for x in out.stderr.splitlines() if x.strip()]
+    return (
+        lines[-1].strip()
+        if lines
+        else f"{script} failed with exit code {out.returncode}"
+    )
+
+
 def cmd_init(_args) -> None:
-    """Create the lab repository (bare, from `seed`) and the ledger. Does nothing if they exist."""
+    """Create the lab repository (bare, from `seed`), the ledger and the flow's definition folder.
+
+    Does nothing for what exists — an edited definition is never overwritten."""
     if not REPO.exists():
         subprocess.run(
             ["git", "clone", "-q", "--bare", "--single-branch", "--branch", "main"]
             + [LAB["seed"], str(REPO)],
             check=True,
         )
-    print(f"lab repository: {REPO}\nledger: {LAB_DIR / 'state' / 'ledger.db'}")
+    print(
+        f"lab repository: {REPO}\nledger: {LAB_DIR / 'state' / 'ledger.db'}\n"
+        f"definition: {FLOW_DIR}"
+    )
 
 
 def event_kind(role: str) -> str:
