@@ -693,3 +693,17 @@ def test_an_edited_flow_folders_label_wins(lab: Lab, serve: Serve) -> None:
     lab.to_review(1, FIX)
     lab.to_approve(1)
     assert ">Send back &lt;b&gt;</button>" in serve.get("/case/1")
+
+
+# ── 흐름 지우기 (4b-1) ───────────────────────────────────────────────────
+
+
+def test_the_flow_screen_has_no_delete_today(lab: Lab, serve: Serve) -> None:
+    assert "Delete flow" not in serve.get("/")
+
+
+def test_an_instance_outlives_its_lab_toml_today(lab: Lab, serve: Serve) -> None:
+    (lab.dir / "lab.toml").unlink()
+    serve.call("POST", "/start")  # 바퀴를 깨운다
+    time.sleep(2)
+    assert serve.proc.poll() is None

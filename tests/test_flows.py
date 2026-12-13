@@ -206,3 +206,12 @@ def test_f_goes_through_the_board_under_the_caddy_gateway_too(tmp_path, lab):
     assert (
         "action='/f/t/start'" in TestClient(app, base_url=BOARD_URL).get("/f/t/").text
     )
+
+
+# ── 흐름 만들기 (4b-1) ───────────────────────────────────────────────────
+
+
+def test_there_are_no_drafts_today(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    assert c.get("/draft/p1/").status_code == 404
+    assert c.get("/api/drafts").status_code == 404
