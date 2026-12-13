@@ -247,44 +247,64 @@ class Instance:
 
 # ── 화면 ────────────────────────────────────────────────────────────────
 
+# 승인된 시안(flow-ui-prototype.html)의 생김새 — 흐린 바탕 위의 판(frame), 줄(bar), 칩(run·stop·you·script),
+# 단계 열(사람 차례의 열은 노랗게), 결정 칸, 두 열, 접힌 기록. 밝은·어두운 테마 둘 다.
 STYLE = """
-:root { --bg:#fff; --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --card:#f5f5f7;
-  --accent:#0a66c2; --you:#fff4ce; --you-line:#c99a00; --add:#1a7f37; --del:#cf222e; }
+:root { --bg:#f6f6f4; --panel:#ffffff; --fg:#1d1f23; --mute:#666c75; --line:#d8d8d2; --card:#efefeb;
+  --accent:#0b62c4; --you:#fff3c9; --you-line:#c79a00; --ok:#1f7a3d; --bad:#c62828; --code:#f0efea; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg:#161618; --fg:#f5f5f7; --muted:#a1a1a6; --line:#3a3a3c; --card:#232326;
-    --accent:#4ea1ff; --you:#3a3000; --you-line:#e0b400; --add:#3fb950; --del:#f85149; } }
-* { box-sizing: border-box; }
-body { margin:0 auto; max-width:1100px; padding:12px; font:14px/1.45 system-ui, sans-serif;
-  background:var(--bg); color:var(--fg); }
-a { color:var(--accent); }
-header { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; }
-header h1 { font-size:18px; margin:0; }
-.muted { color:var(--muted); }
-.cols { display:flex; flex-wrap:wrap; gap:10px; margin:12px 0; }
-.col { flex:1 1 150px; min-width:0; background:var(--card); border:1px solid var(--line);
-  border-radius:8px; padding:8px; }
+  :root { --bg:#151618; --panel:#1e2023; --fg:#ecebe7; --mute:#9da3ac; --line:#383b40; --card:#26282c;
+    --accent:#62a8ff; --you:#3b3100; --you-line:#e0b400; --ok:#58c27d; --bad:#ff6b63; --code:#25272b;
+    color-scheme:dark; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:14px/1.5 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  padding-inline:16px; padding-block:16px 48px; }
+main { max-width:1040px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+button { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line);
+  border-radius:6px; padding:3px 10px; cursor:pointer; }
+button:hover { border-color:var(--accent); }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+a { color:var(--accent); text-decoration:none; }
+a:hover { text-decoration:underline; }
+.mute { color:var(--mute); }
+.crumbs { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:13px; }
+.frame { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; min-width:0; }
+.bar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
+.bar h1 { font-size:18px; margin:0; overflow-wrap:anywhere; }
+.bar form { margin:0; }
+.chip { font-size:12px; border:1px solid var(--line); border-radius:10px; padding:0 7px; white-space:nowrap; }
+.chip.run { color:var(--ok); border-color:var(--ok); }
+.chip.stop { color:var(--mute); }
+.chip.you { background:var(--you); border-color:var(--you-line); }
+.chip.script { border-color:var(--ok); color:var(--ok); }
+.sentence { margin:8px 0 0; }
+.spacer { flex:1 1 auto; }
+.cols { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.col { flex:1 1 130px; min-width:0; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px; }
 .col.you { background:var(--you); border-color:var(--you-line); }
-.col h2 { font-size:13px; margin:0 0 6px; }
-.col ul { list-style:none; margin:0; padding:0; }
-.col li { margin:4px 0; overflow-wrap:anywhere; }
-pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--card);
-  border:1px solid var(--line); border-radius:6px; padding:8px; margin:6px 0; }
-.tag { font-size:12px; border:1px solid var(--line); border-radius:10px; padding:0 6px; }
-.add { color:var(--add); } .del { color:var(--del); }
-.buttons { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
-textarea { width:100%; min-height:70px; background:var(--bg); color:var(--fg);
-  border:1px solid var(--line); border-radius:6px; }
-button { font:inherit; padding:3px 10px; }
-button.primary { background:var(--accent); color:var(--bg); border:1px solid var(--accent);
-  border-radius:6px; }
-.two { display:flex; flex-wrap:wrap; gap:0 18px; }
+.col h2 { font-size:12px; margin:0 0 6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.col ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.col li { font-size:13px; overflow-wrap:anywhere; }
+section { margin-top:16px; }
+section > h2 { font-size:14px; margin:0 0 6px; }
+pre { margin:6px 0; background:var(--code); border:1px solid var(--line); border-radius:6px; padding:8px;
+  white-space:pre-wrap; overflow-wrap:anywhere; font:12.5px/1.5 ui-monospace, Menlo, monospace; }
+.decide { display:flex; flex-direction:column; gap:8px; background:var(--you); border:1px solid var(--you-line);
+  border-radius:8px; padding:10px; margin:0; }
+.decide .btns { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+textarea { width:100%; min-height:58px; font:inherit; color:var(--fg); background:var(--panel);
+  border:1px solid var(--line); border-radius:6px; padding:6px; }
+.err { color:var(--bad); font-size:13px; }
+.add { color:var(--ok); } .del { color:var(--bad); }
+details { border-top:1px solid var(--line); padding:5px 0; }
+details summary { cursor:pointer; font-size:13px; }
+table { border-collapse:collapse; font-size:13px; } td { padding:1px 10px 1px 0; overflow-wrap:anywhere; }
+.two { display:flex; flex-wrap:wrap; gap:16px; }
 .two > div { flex:1 1 320px; min-width:0; }
-section { margin:14px 0; }
-section h2 { font-size:15px; margin:0 0 6px; }
-table { border-collapse:collapse; } td { padding:0 8px 0 0; overflow-wrap:anywhere; }
 """
 
-# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나 열어 본 글이 있으면 건너뛴다
+# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나 열어 본 기록이 있으면 건너뛴다
 REFRESH = """<script>
 setInterval(function () {
   var typing = Array.prototype.some.call(document.querySelectorAll('textarea'), function (t) {
@@ -294,13 +314,25 @@ setInterval(function () {
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
 
 
-def page(title: str, body: str) -> str:
+def page(title: str, crumbs: str, body: str) -> str:
     return (
         "<!doctype html><html><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
         f"<title>{escape(title)}</title><style>{STYLE}</style></head>"
-        f"<body>{body}{REFRESH}</body></html>"
+        f"<body><main><div class='crumbs'>{crumbs}</div>"
+        f"<div class='frame'>{body}</div></main>{REFRESH}</body></html>"
     )
+
+
+def crumbs(lab: str, base: str, case: int | None = None) -> str:
+    """`agent-board › <흐름> flow › #<n>` — agent-board 는 보드의 목록(base path 밖의 `/`)."""
+    out = (
+        "<a href='/'>agent-board</a> <span class='mute'>›</span> "
+        f"<a href='{base}/'>{escape(lab)} flow</a>"
+    )
+    if case is not None:
+        out += f" <span class='mute'>›</span> <span>#{case}</span>"
+    return out
 
 
 def age(since: str) -> str:
@@ -318,72 +350,99 @@ def age(since: str) -> str:
     return f"{secs}s"
 
 
+def column_head(col: dict) -> str:
+    """단계 열의 머리 — 사람의 단계는 `you` 칩, 스크립트는 `script` 칩, 그 밖은 역할(흐리게)."""
+    if col["human"]:
+        mark = "<span class='chip'>you</span>"
+    elif col["by"] == "script":
+        mark = "<span class='chip script'>script</span>"
+    else:
+        mark = f"<span class='mute'>{escape(col['role'])}</span>"
+    return f"<h2>{escape(col['name'])} {mark}</h2>"
+
+
 def flow_page(s: dict, base: str) -> str:
     run = "Running" if s["running"] else "Stopped"
     switch = "stop" if s["running"] else "start"
+    you = " you" if s["needs_you"] else ""
     head = (
-        f"<header><h1>{escape(s['lab'])}</h1><span class='muted'>{escape(s['flow'])}</span>"
-        f"<strong>{run}</strong><span>Needs you: {s['needs_you']}</span>"
+        f"<div class='bar'><h1>{escape(s['lab'])}</h1><span class='mute'>{escape(s['flow'])}</span>"
+        f"<span class='chip {'run' if s['running'] else 'stop'}'>{run}</span>"
+        f"<span class='chip{you}'>Needs you: {s['needs_you']}</span><span class='spacer'></span>"
         f"<form method='post' action='{base}/{switch}'><button>{switch.title()}</button></form>"
-        "</header>"
-        f"<p>{escape(s['sentence'])}</p>"
+        f"</div><p class='sentence'>{escape(s['sentence'])}</p>"
     )
     cols = []
     for col in s["steps"]:
         items = "".join(
             f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(c['title'] or '(untitled)')}</a>"
-            f" <span class='muted'>{age(c['since'])}</span></li>"
+            f" <span class='mute'>{age(c['since'])}</span></li>"
             for c in col["cases"]
         )
-        you = (
-            " you" if col["human"] and col["cases"] else ""
-        )  # 사람이 할 일이 있을 때만 눈에 띄게
-        mark = " · you" if col["human"] else ""
-        cols.append(
-            f"<div class='col{you}'><h2>{escape(col['name'])}{mark}</h2><ul>{items}</ul></div>"
-        )
-    foot = f"<p class='muted'>Open cases {s['open']} of {s['open_cases']} · Closed {s['closed']}</p>"
+        # 사람이 할 일이 있을 때만 그 열을 노랗게
+        lit = " you" if col["human"] and col["cases"] else ""
+        cols.append(f"<div class='col{lit}'>{column_head(col)}<ul>{items}</ul></div>")
+    foot = (
+        f"<p class='mute' style='margin:10px 0 0'>Open cases {s['open']} of "
+        f"{s['open_cases']} · Closed {s['closed']}</p>"
+    )
     return page(
         f"{s['lab']} — {s['flow']}",
+        crumbs(s["lab"], base),
         head + f"<div class='cols'>{''.join(cols)}</div>" + foot,
     )
 
 
 def note_block(e: dict) -> str:
-    label = f"model · {e['role']}" if e["kind"] == "model" else e["kind"]
+    chip = (
+        "<span class='chip script'>script</span>"
+        if e["kind"] == "script"
+        else f"<span class='chip'>model · {escape(e['role'])}</span>"
+    )
     return (
-        f"<p><span class='tag'>{escape(label)}</span> {escape(e['name'])}"
-        f" <span class='muted'>{escape(e['at'])}</span></p><pre>{escape(e['note'])}</pre>"
+        f"<p style='margin:8px 0 0'>{chip} {escape(e['name'])}"
+        f" <span class='mute'>{age(e['at'])} ago</span></p><pre>{escape(e['note'])}</pre>"
     )
 
 
-def case_page(c: dict, base: str) -> str:
+def case_page(c: dict, base: str, lab: str, error: str = "", reason: str = "") -> str:
     n = c["n"]
     head = (
-        f"<p><a href='{base}/'>← flow</a></p><h1>#{n} {escape(c['title'] or '(untitled)')}</h1>"
-        f"<p>step: <strong>{escape(c['state'])}</strong> · lens: {escape(c['lens'])}"
-        f" · area: {escape(c['area'])}</p>"
+        f"<div class='bar'><h1>#{n} {escape(c['title'] or '(untitled)')}</h1></div>"
+        f"<p class='mute' style='margin:4px 0 0'>step: <b style='color:var(--fg)'>"
+        f"{escape(c['state'])}</b> · lens: {escape(c['lens'])} · area: {escape(c['area'])}</p>"
     )
-    # 결정: 사유 칸 하나를 버튼들이 함께 쓴다. 무엇을 거절할지는 엔진이 정한다(글이 필요한데 비었으면 409)
-    needs = [cmd["name"].title() for cmd in c["commands"] if cmd["file"]]
-    reason = (
-        f"<textarea name='note' placeholder='Reason (needed for {' and '.join(needs)})'>"
-        "</textarea>"
-        if needs
-        else ""
-    )
-    buttons = "".join(
-        f"<button formaction='{base}/case/{n}/{escape(cmd['name'])}'"
-        f"{' class=primary' if cmd['name'] == 'accept' else ''}>"
-        f"{escape(cmd['name'].title())}</button>"
-        for cmd in c["commands"]
-    )
-    you = (
-        "<section><h2>Your decision</h2><form class='decide' method='post'>"
-        f"{reason}<div class='buttons'>{buttons}</div></form></section>"
-        if buttons
-        else ""
-    )
+    if c["commands"]:
+        # 결정: 사유 칸 하나를 버튼들이 함께 쓴다. 무엇을 거절할지는 엔진이 정한다(글이 필요한데 비었으면 409)
+        needs = [cmd["name"].title() for cmd in c["commands"] if cmd["file"]]
+        textarea = (
+            f"<textarea name='note' placeholder='Reason (needed for {' and '.join(needs)})'>"
+            f"{escape(reason)}</textarea>"
+            if needs
+            else ""
+        )
+        buttons = "".join(
+            f"<button formaction='{base}/case/{n}/{escape(cmd['name'])}'"
+            f"{' class=primary' if cmd['name'] == 'accept' else ''}>"
+            f"{escape(cmd['name'].title())}</button>"
+            for cmd in c["commands"]
+        )
+        decision = (
+            "<section><h2>Your decision</h2><form class='decide' method='post'>"
+            f"{textarea}<div class='btns'>{buttons}"
+            f"<span class='err'>{escape(error)}</span></div></form></section>"
+        )
+    elif c["state"] == "closed":
+        decision = "<section><p class='mute'>This case is closed.</p></section>"
+    else:
+        decision = (
+            "<section><p class='mute'>Not your turn — this case is at "
+            f"<b>{escape(c['state'])}</b>.</p></section>"
+        )
+    if (
+        error and not c["commands"]
+    ):  # 결정 칸이 없는 상태에서 거절된 명령 — 그 문장을 따로 보인다
+        decision += f"<p class='err'>{escape(error)}</p>"
     script = "".join(note_block(e) for e in c["events"] if e["kind"] == "script")
     model = "".join(note_block(e) for e in c["events"] if e["kind"] == "model")
     rows = []
@@ -394,18 +453,18 @@ def case_page(c: dict, base: str) -> str:
             f"<td>{escape(name)}</td></tr>"
         )
     changes = (
-        f"<p class='muted'>{escape(c['branch'])} against main</p>"
+        f"<p class='mute' style='margin:0'>{escape(c['branch'])} against main</p>"
         f"<table>{''.join(rows)}</table><pre>{escape(c['diff'])}</pre>"
         if rows
-        else f"<p class='muted'>No change on {escape(c['branch'])} yet.</p>"
+        else f"<p class='mute'>No change on {escape(c['branch'])} yet.</p>"
     )
+    nothing = "<p class='mute'>Nothing yet.</p>"
     history = "".join(
-        f"<details><summary>{escape(e['name'])} — {escape(e['role'])} · {escape(e['at'])}"
-        f" ({escape(e['from_state'])} → {escape(e['to_state'])})</summary>"
-        f"<pre>{escape(e['note'])}</pre></details>"
+        f"<details><summary>{escape(e['name'])} — {escape(e['role'])} <span class='mute'>"
+        f"({escape(e['from_state'])} → {escape(e['to_state'])}, {age(e['at'])} ago)</span>"
+        f"</summary><pre>{escape(e['note'])}</pre></details>"
         for e in c["events"]
     )
-    nothing = "<p class=muted>Nothing yet.</p>"
     left = (
         f"<section><h2>Checked by script</h2>{script or nothing}</section>"
         f"<section><h2>Changes</h2>{changes}</section>"
@@ -413,17 +472,18 @@ def case_page(c: dict, base: str) -> str:
     right = f"<section><h2>Written by models</h2>{model or nothing}</section>"
     body = (
         head
-        + you
+        + decision
         + f"<div class='two'><div>{left}</div><div>{right}</div></div>"
-        + f"<section><h2>History</h2>{history}</section>"
+        + f"<section><h2>History</h2>{history or nothing}</section>"
     )
-    return page(f"#{n} {c['title']}", body)
+    return page(f"#{n} {c['title']}", crumbs(lab, base, n), body)
 
 
-def message_page(title: str, text: str, back: str) -> str:
+def message_page(title: str, text: str, lab: str, base: str) -> str:
     return page(
         title,
-        f"<h1>{escape(title)}</h1><pre>{escape(text)}</pre><p><a href='{back}'>Back</a></p>",
+        crumbs(lab, base),
+        f"<div class='bar'><h1>{escape(title)}</h1></div><pre>{escape(text)}</pre>",
     )
 
 
@@ -457,7 +517,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 inst.allowed,
             )
             if why is not None:
-                self.send(403, message_page("Refused", why, f"{inst.base}/"))
+                self.send(403, message_page("Refused", why, inst.lab, inst.base))
             return why is not None
 
         def do_GET(self) -> None:
@@ -465,7 +525,6 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 return
             path = urllib.parse.urlsplit(self.path).path
             m = re.fullmatch(r"/case/(\d+)", path)
-            home = f"{inst.base}/"
             try:
                 if path == "/":
                     self.send(200, flow_page(inst.state(), inst.base))
@@ -473,14 +532,15 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     self.send(200, json.dumps(inst.state()), "application/json")
                 elif m:
                     view = inst.engine("view-case", case=int(m.group(1)))
-                    self.send(200, case_page(view, inst.base))
+                    self.send(200, case_page(view, inst.base, inst.lab))
                 else:
-                    self.send(404, message_page("Not found", path, home))
+                    self.send(404, message_page("Not found", path, inst.lab, inst.base))
             except EngineError as e:
                 if path == "/api/state":  # 보드가 읽어 목록의 줄에 그 문장을 보인다
                     self.send(500, json.dumps({"error": str(e)}), "application/json")
                 else:
-                    self.send(404 if m else 500, message_page("Engine", str(e), home))
+                    page_ = message_page("Engine", str(e), inst.lab, inst.base)
+                    self.send(404 if m else 500, page_)
 
         def do_POST(self) -> None:
             if self.refused():
@@ -497,14 +557,20 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 self.see_other(f"{inst.base}/")
             elif m and m.group(2) in inst.engine("view")["verbs"]:
                 n, command = int(m.group(1)), m.group(2)
-                refused = inst.human(n, command, form.get("note", [""])[0])
-                case_url = f"{inst.base}/case/{n}"
+                note = form.get("note", [""])[0]
+                refused = inst.human(n, command, note)
                 if refused is None:
-                    self.see_other(case_url)
-                else:
-                    self.send(409, message_page("Not done", refused, case_url))
+                    self.see_other(f"{inst.base}/case/{n}")
+                    return
+                # 거절 — 건 화면을 그 문장과 쓰던 사유를 그대로 둔 채 다시 그린다(시안의 결정 칸 오류 줄)
+                try:
+                    view = inst.engine("view-case", case=n)
+                    body = case_page(view, inst.base, inst.lab, refused, note)
+                except EngineError:
+                    body = message_page("Not done", refused, inst.lab, inst.base)
+                self.send(409, body)
             else:
-                self.send(404, message_page("Not found", path, f"{inst.base}/"))
+                self.send(404, message_page("Not found", path, inst.lab, inst.base))
 
         def log_message(self, fmt: str, *args) -> None:  # 요청마다 찍지 않는다
             return

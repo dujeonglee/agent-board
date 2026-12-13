@@ -205,7 +205,7 @@ def test_flow_screen_shows_open_cases_by_step(lab: Lab, serve: Serve) -> None:
     assert (
         html.index("<h2>verify") < html.index("#3 problem 3") < html.index("<h2>patch")
     )
-    assert "<h2>approve · you</h2>" in html
+    assert "<h2>approve <span class='chip'>you</span></h2>" in html
 
 
 def test_api_state_and_screen_agree(lab: Lab, serve: Serve) -> None:
@@ -234,8 +234,11 @@ def test_case_buttons_follow_the_state(lab: Lab, serve: Serve) -> None:
     html = serve.get("/case/1")
     for cmd in ("accept", "return", "drop"):
         assert f"formaction='/f/t/case/1/{cmd}'" in html
-    assert "Checked by script" in html and "<span class='tag'>script</span>" in html
-    assert "<span class='tag'>model · reviewer</span>" in html
+    assert (
+        "Checked by script" in html
+        and "<span class='chip script'>script</span>" in html
+    )
+    assert "<span class='chip'>model · reviewer</span>" in html
     assert "+1" in html and "pkg/a.py" in html  # Changes
 
 
@@ -330,8 +333,8 @@ def test_human_column_is_highlighted_only_with_a_case(lab: Lab, serve: Serve) ->
     lab.to_review(1, FIX)
     lab.to_approve(1)
     html = serve.get("/")
-    assert "<div class='col you'><h2>approve · you</h2>" in html
-    assert "<div class='col'><h2>needs-human · you</h2>" in html
+    assert "<div class='col you'><h2>approve <span class='chip'>you</span></h2>" in html
+    assert "<div class='col'><h2>needs-human <span class='chip'>you</span></h2>" in html
 
 
 def set_lab(lab: Lab, old: str, new: str) -> None:
@@ -563,3 +566,58 @@ def test_the_screens_carry_the_base_path(lab: Lab, serve: Serve) -> None:
     assert "href='/f/t/'" in serve.get("/case/1")
     code, _ = serve.call("POST", "/start")
     assert code == 303
+
+
+def test_the_breadcrumbs_lead_to_the_board_and_the_flow(lab: Lab, serve: Serve) -> None:
+    lab.start()
+    lab.report(1)
+    html = serve.get("/")
+    crumbs = html[
+        html.index("<div class='crumbs'>") : html.index("<div class='frame'>")
+    ]
+    assert "<a href='/'>agent-board</a>" in crumbs  # base path 밖 — 보드의 목록
+    assert "<a href='/f/t/'>t flow</a>" in crumbs
+    case = serve.get("/case/1")
+    crumbs = case[
+        case.index("<div class='crumbs'>") : case.index("<div class='frame'>")
+    ]
+    assert "<a href='/f/t/'>t flow</a>" in crumbs and "<span>#1</span>" in crumbs
+
+
+def test_the_case_screen_says_whose_turn_it_is(lab: Lab, serve: Serve) -> None:
+    lab.start()
+    lab.report(1)
+    html = serve.get("/case/1")
+    assert "Not your turn — this case is at <b>verify</b>." in html
+    assert "Your decision" not in html
+    lab.act("patcher", 1, "return", note="no")
+    lab.act("finder", 1, "nothing", note="withdrawn")
+    html = serve.get("/case/1")
+    assert "This case is closed." in html and "Not your turn" not in html
+
+
+def test_the_flow_screen_header_and_columns_follow_the_mockup(
+    lab: Lab, serve: Serve
+) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    html = serve.get("/")
+    assert "<span class='chip stop'>Stopped</span>" in html
+    assert "<span class='chip you'>Needs you: 1</span>" in html
+    assert "<h2>verify <span class='mute'>patcher</span></h2>" in html
+    assert "<h2>ci <span class='chip script'>script</span></h2>" in html
+    assert "Open cases 1 of 3 · Closed 0" in html
+    case = serve.get("/case/1")
+    assert "placeholder='Reason (needed for Return and Drop)'" in case
+    assert "(summary → approve, " in case  # 접힌 기록의 (from → to, age)
+
+
+def test_a_refused_decision_keeps_the_reason_and_says_why(
+    lab: Lab, serve: Serve
+) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    code, html = serve.call("POST", "/case/1/return", {"note": "   "})
+    assert code == 409 and "<span class='err'>usage: forge return FILE</span>" in html

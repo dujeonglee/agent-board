@@ -838,9 +838,14 @@ def cmd_view(_args) -> None:
         return {"n": c["n"], "title": c["title"], "state": c["state"], "since": since}
 
     columns = [
-        {"name": s["name"], "by": s.get("by", ""), "human": whose(s["name"]) == HUMAN}
+        {
+            "name": s["name"],
+            "by": s.get("by", ""),
+            "role": s.get("role", ""),
+            "human": whose(s["name"]) == HUMAN,
+        }
         for s in STEPS
-    ] + [{"name": NEEDS_HUMAN, "by": HUMAN, "human": True}]
+    ] + [{"name": NEEDS_HUMAN, "by": HUMAN, "role": "", "human": True}]
     for col in columns:
         col["cases"] = [brief(c) for c in cases if c["state"] == col["name"]]
     view = {

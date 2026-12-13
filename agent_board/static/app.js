@@ -427,7 +427,7 @@
     row.className = "flow";
     row.dataset.flow = name;
     row.innerHTML =
-      `<div class="flow-top"></div><div class="flow-sub"></div>` +
+      `<div class="flow-top"></div><div class="flow-sub"></div><div class="flow-err"></div>` +
       `<details class="flow-rooms"><summary></summary><div class="flow-room-list"></div></details>`;
     $flows.appendChild(row);
     return row;
@@ -441,17 +441,21 @@
     flows.forEach((f) => {
       const row = flowRow(f.name);
       const st = f.problem
-        ? { cls: "off", label: "Not running" }
+        ? { cls: "stop", label: "Not running" }
         : f.running
-          ? { cls: "on", label: "Running" }
-          : { cls: "off", label: "Stopped" };
+          ? { cls: "run", label: "Running" }
+          : { cls: "stop", label: "Stopped" };
+      // 시안의 줄: 🔁 이름(→ 흐름 화면) · flow · 정의 · [Needs you] [Running/Stopped] [Start/Stop]
+      // Start·Stop 은 흐름 화면의 버튼과 같은 요청(POST /f/<이름>/start·stop) — 스위치 하나, 자리 둘
+      const act = f.running ? "stop" : "start";
       row.querySelector(".flow-top").innerHTML =
         `<span class="flow-icon" aria-hidden="true">🔁</span>` +
-        `<span class="flow-name">${esc(f.name)}</span>` +
+        `<a class="flow-name" href="${esc(f.url)}"${$sameTab.checked ? "" : ' target="_blank"'}>${esc(f.name)}</a>` +
         (f.flow ? `<span class="flow-kind">flow · ${esc(f.flow)}</span>` : "") +
-        `<span class="st"><span class="dot ${st.cls}"></span>${st.label}</span>` +
-        (f.needs_you ? `<span class="badge flow-you">Needs you: ${f.needs_you}</span>` : "") +
-        `<a class="flow-open btn-primary" href="${esc(f.url)}"${$sameTab.checked ? "" : ' target="_blank"'}>Open</a>`;
+        `<span class="flow-spacer"></span>` +
+        (f.needs_you ? `<span class="flow-chip you">Needs you: ${f.needs_you}</span>` : "") +
+        `<span class="flow-chip ${st.cls}">${st.label}</span>` +
+        `<button class="flow-switch btn-ghost" type="button" data-act="${act}">${act === "stop" ? "Stop" : "Start"}</button>`;
       row.querySelector(".flow-sub").textContent = f.problem
         ? f.problem
         : `${f.sentence} · Open cases ${f.open} of ${f.open_cases}`;
@@ -468,22 +472,61 @@
   function countRooms() {
     $flows.querySelectorAll(".flow").forEach((row) => {
       const n = row.querySelectorAll(".flow-room-list > .post").length;
-      row.querySelector(".flow-rooms").hidden = n === 0;
       row.querySelector("summary").textContent = `${n} room${n === 1 ? "" : "s"} of this flow`;
     });
   }
 
-  // 흐름의 줄은 목록의 갱신 신호(/api/events)와 같은 주기로 다시 그린다 — 메시지가 몰려도 한 번에 하나
+  // 흐름의 줄은 목록의 갱신 신호(/api/events)와 같은 주기로 다시 그린다 — 한 번에 하나, 도는 중에 또
+  // 불리면 끝난 뒤 한 번 더(Start·Stop 직후의 새 상태를 놓치지 않게)
   let flowsPending = false;
+  let flowsAgain = false;
   function refreshFlows() {
-    if (flowsPending) return;
+    if (flowsPending) {
+      flowsAgain = true;
+      return;
+    }
     flowsPending = true;
     fetch("/api/flows")
       .then((r) => r.json())
       .then(renderFlows)
       .catch(() => {})
-      .finally(() => (flowsPending = false));
+      .finally(() => {
+        flowsPending = false;
+        if (flowsAgain) {
+          flowsAgain = false;
+          refreshFlows();
+        }
+      });
   }
+
+  // 줄의 Start·Stop — 흐름 화면의 폼과 같은 요청을 보드의 길(/f/<이름>/)로 보낸다. 거절은 줄에 한 문장으로
+  async function refusalText(r) {
+    try {
+      const body = await r.json();
+      if (body && body.detail) return String(body.detail);
+    } catch {
+      /* JSON 이 아니다 — 흐름 화면의 거절 페이지 */
+    }
+    return `HTTP ${r.status}`;
+  }
+  $flows.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".flow-switch");
+    if (!btn) return;
+    const row = btn.closest(".flow");
+    btn.disabled = true;
+    let why = "";
+    try {
+      const r = await fetch(`/f/${encodeURIComponent(row.dataset.flow)}/${btn.dataset.act}`, {
+        method: "POST",
+      });
+      if (!r.ok) why = await refusalText(r);
+    } catch (err) {
+      why = String(err);
+    }
+    row.querySelector(".flow-err").textContent = why ? `Not switched — ${why}` : "";
+    btn.disabled = false;
+    refreshFlows();
+  });
 
   // status → {dot css class, label}. working = main 의 작업 구간이 도는 중(모델 호출·도구, 제자리 대기도 —
   // 그것은 `p.waiting` 이 가른다), running = 떠 있고 한가, idle = 꺼짐

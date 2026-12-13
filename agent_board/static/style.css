@@ -373,8 +373,16 @@ dialog#clone-dlg::backdrop { background: rgba(0, 0, 0, 0.5); }
 .flow-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .flow-name { font-weight: 600; overflow-wrap: anywhere; }
 .flow-kind { color: var(--muted); font-size: 12px; }
-.flow-open { margin-left: auto; padding: 6px 12px; font-size: 13px; text-decoration: none; }
-.flow-you { border-color: var(--warn-soft-border); background: var(--warn-soft-bg); }
+.flow-name { color: var(--text); text-decoration: none; }
+.flow-name:hover { text-decoration: underline; }
+.flow-spacer { flex: 1 1 auto; }
+.flow-chip { font-size: 12px; border: 1px solid var(--border-2); border-radius: 10px; padding: 0 7px; white-space: nowrap; }
+.flow-chip.run { color: var(--ok); border-color: var(--ok); }
+.flow-chip.stop { color: var(--muted); }
+.flow-chip.you { border-color: var(--warn-soft-border); background: var(--warn-soft-bg); }
+.flow-switch { padding: 3px 10px; font-size: 13px; }
+.flow-err { color: var(--warn); font-size: 12.5px; }
+.flow-err:empty { display: none; }
 .flow-sub { color: var(--text-2); font-size: 12.5px; margin-top: 4px; overflow-wrap: anywhere; }
 .flow-rooms { margin-top: 6px; }
 .flow-rooms summary { cursor: pointer; color: var(--text-2); font-size: 12.5px; }
