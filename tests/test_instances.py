@@ -384,6 +384,27 @@ class TestSpawnTitle:
         assert "--title" not in cmd
 
 
+class TestSpawnAllowedHosts:
+    """`AGENT_BOARD_ALLOWED_HOSTS` 와 방의 `--allowed-host`."""
+
+    def test_no_allowed_host_flag_today(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(instances, "cli_version", lambda _b: "10.189.0")
+        cfg = Config(
+            data_dir=tmp_path / "data",
+            workspaces_root=tmp_path / "ws",
+            allowed_hosts=("board.example.com",),
+        )
+        cmd = instances.build_spawn_cmd(cfg, Post("p1", "t"), port=1, token="x")
+        assert "--allowed-host" not in cmd
+
+    def test_an_empty_list_passes_no_flag(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(instances, "cli_version", lambda _b: "10.189.0")
+        cmd = instances.build_spawn_cmd(
+            _cfg(tmp_path), Post("p1", "t"), port=1, token="x"
+        )
+        assert "--allowed-host" not in cmd
+
+
 class TestSpawnEnvironment:
     """흐름의 방은 보드가 띄울 때 환경에 흐름 이름·역할·건 번호와 `forge` 폴더를 받는다."""
 
