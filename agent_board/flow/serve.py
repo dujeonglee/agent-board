@@ -68,9 +68,8 @@ class Instance:
     def __init__(self, lab: str, board_url: str, base: str) -> None:
         self.lab, self.dir = lab, flow_dir(lab)
         self.board = board_url
-        self.base = base.rstrip(
-            "/"
-        )  # 화면의 링크·폼 주소 앞에 붙는다("" 이면 `/` 기준)
+        # 화면의 링크·폼 주소 앞에 붙는다("" 이면 `/` 기준)
+        self.base = base.rstrip("/")
         self.sentence = "Starting"
         self.stop_note = ""  # Stop 이 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
         self.script: subprocess.Popen | None = None

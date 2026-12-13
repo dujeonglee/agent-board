@@ -512,10 +512,12 @@ def test_a_room_stop_that_fails_is_said(lab: Lab, serve: Serve) -> None:
 
 
 def test_stop_ends_a_running_script_without_a_verdict(lab: Lab) -> None:
+    finished = lab.tmp / "slow-step-finished"  # 끝까지 돌았다면 생긴다
     toml = lab.dir / "lab.toml"
+    step = json.dumps(["sh", "-c", f"sleep 3; touch {finished}"])
     toml.write_text(
         toml.read_text()
-        + '\n[[ci.step]]\nname = "slow"\nwhen = ["pkg/slow"]\ncmd = ["sleep", "60"]\n'
+        + f'\n[[ci.step]]\nname = "slow"\nwhen = ["pkg/slow"]\ncmd = {step}\n'
     )
     lab.start()
     lab.to_review(1, {**FIX, "pkg/slow.py": "S = 1\n"})
@@ -529,6 +531,8 @@ def test_stop_ends_a_running_script_without_a_verdict(lab: Lab) -> None:
         serve.wait_for("Script step is running: #1 ci")
         serve.call("POST", "/stop")
         serve.wait_for("Stopped")
+        time.sleep(5)  # 끊기지 않았다면 그 사이 단계가 끝나 판정이 적혔을 것이다
+        assert not finished.exists()
         assert lab.state(1) == "ci"
         assert not [e for e in lab.events(1) if e["name"].startswith("ci ")]
         serve.call("POST", "/start")
