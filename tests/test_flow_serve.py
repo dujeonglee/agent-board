@@ -698,12 +698,21 @@ def test_an_edited_flow_folders_label_wins(lab: Lab, serve: Serve) -> None:
 # ── 흐름 지우기 (4b-1) ───────────────────────────────────────────────────
 
 
-def test_the_flow_screen_has_no_delete_today(lab: Lab, serve: Serve) -> None:
-    assert "Delete flow" not in serve.get("/")
+def test_the_flow_screen_asks_for_the_name_before_deleting(
+    lab: Lab, serve: Serve
+) -> None:
+    html = serve.get("/")
+    assert "<a class='mute' href='/f/t/?delete=1'>Delete flow…</a>" in html
+    asking = serve.get("/?delete=1&error=Type+t+to+delete+it")
+    assert "Type the flow's name to confirm." in asking
+    assert "<form class='btns' method='post' action='/f/t/delete'>" in asking
+    assert "<input name='name' placeholder='t'" in asking
+    assert "<span class='err'>Type t to delete it</span>" in asking
+    assert "location.reload" not in asking  # 이름을 쓰는 동안 다시 그리지 않는다
 
 
-def test_an_instance_outlives_its_lab_toml_today(lab: Lab, serve: Serve) -> None:
+def test_an_instance_ends_when_its_lab_toml_is_gone(lab: Lab, serve: Serve) -> None:
     (lab.dir / "lab.toml").unlink()
-    serve.call("POST", "/start")  # 바퀴를 깨운다
-    time.sleep(2)
-    assert serve.proc.poll() is None
+    serve.call("POST", "/start")  # 바퀴를 깨운다 — 다음 바퀴가 본다
+    serve.proc.wait(timeout=15)
+    assert not (lab.dir / "serve.json").exists()

@@ -14,6 +14,7 @@ import shutil
 import sys
 import threading
 import time
+import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -744,6 +745,24 @@ def create_app(
             await asyncio.to_thread(drafts.create, config, folder)
         except drafts.DraftProblem as e:
             return await asyncio.to_thread(_confirm_page, room, folder, str(e))
+        return RedirectResponse("/", status_code=303)
+
+    @app.post("/f/{name}/delete")
+    async def flow_delete(name: str, request: Request):
+        """Delete flow — 사람만(브라우저의 폼, 흐름 화면에서 이름을 다시 적는다). 차례로: Stop(일하던 방·스크립트까지)
+        → 인스턴스 종료 → 그 흐름의 방(글의 `flow.name` 이 이 흐름인 것만)을 지움 → 폴더를 flows/.trash/ 로."""
+        _need_origin(request)
+        if name not in flows.names():
+            raise HTTPException(status_code=404, detail="no such flow")
+        typed = str((await request.form()).get("name", "")).strip()
+        if typed != name:
+            why = urllib.parse.quote(f"Type {name} to delete it")
+            return RedirectResponse(f"/f/{name}/?delete=1&error={why}", status_code=303)
+        await flows.end(name)
+        for post in store.list_posts():
+            if post.flow and post.flow.get("name") == name:
+                await delete_post(post.post_id)
+        await asyncio.to_thread(flows.to_trash, name)
         return RedirectResponse("/", status_code=303)
 
     @app.get("/f/{name}")

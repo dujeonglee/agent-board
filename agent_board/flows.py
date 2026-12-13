@@ -17,9 +17,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -166,6 +168,32 @@ class Flows:
 
     async def rows(self) -> list[dict]:
         return [await self.row(name) for name in self.names()]
+
+    # ── 지우기 (v1.56.0) — Stop → 인스턴스 종료 → (방은 부르는 쪽이 지운다) → 폴더를 .trash 로 ──
+    async def end(self, name: str) -> None:
+        """흐름을 멈추고(일하던 방의 턴·스크립트 판정까지 — 흐름 화면의 Stop 과 같은 요청) 인스턴스를 끝낸다."""
+        got = self.running(name)
+        if got is None:
+            return
+        try:
+            await self.client.post(f"http://127.0.0.1:{got['port']}/stop")
+        except httpx.HTTPError:
+            pass  # 답하지 않아도 아래에서 끝낸다
+        try:
+            os.kill(got["pid"], signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        deadline = time.monotonic() + READY_S
+        while instances.pid_alive(got["pid"]) and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+
+    def to_trash(self, name: str) -> Path:
+        """흐름의 폴더를 ``flows/.trash/<이름>-<날짜시각>/`` 로 옮긴다 — 장부·저장소가 그 안에 남아 되옮기면 돌아온다."""
+        trash = self.config.flows_root / ".trash"
+        trash.mkdir(exist_ok=True)
+        dest = trash / f"{name}-{datetime.now().astimezone():%Y%m%d-%H%M%S}"
+        self.folder(name).rename(dest)
+        return dest
 
     async def aclose(self) -> None:
         await self.client.aclose()

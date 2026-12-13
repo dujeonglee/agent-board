@@ -448,3 +448,43 @@ def test_a_failed_init_leaves_no_flow_folder(tmp_path, lab):
         drafts_mod.run = real
     assert r.status_code == 409
     assert not (tmp_path / "flows" / "wifi").exists()
+
+
+def test_delete_flow_stops_ends_removes_its_rooms_and_moves_the_folder(tmp_path, lab):
+    app = _app(tmp_path)
+    c = TestClient(app, base_url=BOARD_URL)
+    assert c.get("/f/t/").status_code == 200  # 인스턴스가 뜬다
+    pid = _wait_pid(lab)
+    own = c.post(
+        "/api/posts",
+        json={
+            "topic": "t #1 finder",
+            "knobs": {"model": "m"},
+            "flow": {"name": "t", "role": "finder", "case": 1},
+        },
+    ).json()["post_id"]
+    other = c.post(
+        "/api/posts", json={"topic": "plain", "knobs": {"model": "m"}}
+    ).json()["post_id"]
+    r = c.post(
+        "/f/t/delete", data={"name": "wrong"}, headers=ORIGIN, follow_redirects=False
+    )
+    assert (
+        r.status_code == 303
+        and r.headers["location"] == "/f/t/?delete=1&error=Type%20t%20to%20delete%20it"
+    )
+    assert (
+        c.post("/f/t/delete", data={"name": "t"}).status_code == 403
+    )  # 브라우저의 폼만
+    r = c.post(
+        "/f/t/delete", data={"name": "t"}, headers=ORIGIN, follow_redirects=False
+    )
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert not instances.pid_alive(pid)
+    left = [p["post_id"] for p in c.get("/api/posts").json()]
+    assert own not in left and other in left  # 그 흐름의 방만(글의 flow.name)
+    assert not lab.dir.exists()
+    (moved,) = (tmp_path / "flows" / ".trash").iterdir()
+    assert moved.name.startswith("t-") and (moved / "lab.toml").is_file()
+    assert (moved / "state" / "ledger.db").is_file()  # 장부가 남아 되옮기면 돌아온다
+    assert c.get("/api/flows").json() == []
