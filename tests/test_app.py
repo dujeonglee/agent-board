@@ -1836,3 +1836,11 @@ class TestFlowField:
         assert r.status_code == 200
         assert "flow" not in r.json()
         assert "flow" not in c.get("/api/posts").json()[0]
+
+
+class TestWorkspaceField:
+    def test_a_post_does_not_say_its_workspace_today(self, tmp_path):
+        _, _, c = _client(tmp_path)
+        r = c.post("/api/posts", json={"knobs": {"model": "m"}, "topic": "t"})
+        assert "workspace" not in r.json()
+        assert "workspace" not in c.get("/api/posts").json()[0]
