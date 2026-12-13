@@ -107,6 +107,23 @@ def git_repo(*args: str) -> subprocess.CompletedProcess:
 
 # ── 표를 읽을 때 한 번 보는 것 ───────────────────────────────────────────
 
+
+def backs(judge: dict) -> list[str]:
+    """판정의 되돌림이 갈 수 있는 곳 — `back`(앞의 만들기 하나 또는 그 목록), 없으면 가장 가까운 앞의 만들기 하나.
+
+    여럿이면 되돌리는 쪽이 언제나 갈 곳을 적는다(고르는 기본값은 없다)."""
+    if "back" in judge:
+        back = judge["back"]
+        return [back] if isinstance(back, str) else list(back)
+    before = STEPS[: STEPS.index(judge)]
+    return [next(s["name"] for s in reversed(before) if s["kind"] == "make")]
+
+
+def entry(x) -> tuple[str, str | None]:
+    """`run`·`do` 의 항목 → (스크립트, 실패하면 갈 곳). 항목은 경로 또는 `{ script = "…", back = "…" }`."""
+    return (x["script"], x.get("back")) if isinstance(x, dict) else (x, None)
+
+
 # 일을 가리키는 표의 키와 그 스크립트 하나의 시간 상한(초) — 모두 흐름 폴더 기준 스크립트 경로의 목록이고
 # 계약은 run_script 하나다. `start` 는 표 머리, 나머지는 단계의 키. `run`(CI) 만 길다.
 SCRIPT_TIMEOUT_S = {
@@ -127,15 +144,27 @@ def is_script(script: str) -> bool:
 
 
 def script_problem(key: str, value) -> str | None:
-    """일을 가리키는 키의 값이 스크립트 경로의 목록이 아니면 그 문장.
+    """일을 가리키는 키의 값이 스크립트 경로의 목록이 아니면 그 문장. `run`·`do` 의 항목은
+    `{ script, back }` 이어도 된다(갈 곳은 _check_table 이 본다).
 
     엔진 안의 이름(v1.55.0 앞)이면 템플릿에 같은 일을 하는 스크립트가 있을 때 그것을 쓰라고 덧붙인다."""
-    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+
+    def shaped(x) -> bool:
+        if isinstance(x, str):
+            return True
+        return (
+            key in ("run", "do")
+            and isinstance(x, dict)
+            and isinstance(x.get("script"), str)
+            and set(x) <= {"script", "back"}
+        )
+
+    if not isinstance(value, list) or not all(shaped(x) for x in value):
         return (
             f"{key} = {json.dumps(value)} is not a list of script paths; "
             f'write {key} = ["scripts/<name>"] naming executable files in {FLOW_DIR}'
         )
-    for x in value:
+    for x in (entry(y)[0] for y in value):
         if not is_script(x):
             hint, same = "", f"scripts/{x.replace('_', '-')}"
             if "/" not in x and (TEMPLATE / same).is_file():
@@ -145,6 +174,37 @@ def script_problem(key: str, value) -> str | None:
                 )
             return f"{key} names {x!r}, which is not an executable file in {FLOW_DIR}{hint}"
     return None
+
+
+def _check_destinations(s: dict, bad) -> None:
+    """갈 곳이 여럿인 판정: 되돌리는 쪽이 갈 곳을 적을 수 있어야 한다 — 스크립트의 실패(`run`·`do` 항목의 `back`),
+    엔진의 병합 실패(`merge_back`). 적힌 곳은 `back` 안의 하나. 사람 버튼의 `labels.return` 은 갈 곳이 하나일 때만."""
+    dests = backs(s)
+    for key in ("run", "do"):
+        for script, back in (entry(x) for x in s.get(key, [])):
+            if back is None and len(dests) > 1:
+                bad(s, f"{key} entry {script!r} needs back = one of {', '.join(dests)}")
+            if back is not None and back not in dests:
+                bad(
+                    s,
+                    f"{key} entry {script!r}: back = {back!r} is not one of {', '.join(dests)}",
+                )
+    if "merge_back" in s:
+        if s["by"] != SCRIPT or s["merge_back"] not in dests:
+            bad(
+                s,
+                f"merge_back = {s['merge_back']!r} must be one of {', '.join(dests)} on a script judge",
+            )
+    elif s["by"] == SCRIPT and len(dests) > 1:
+        bad(
+            s,
+            f"merge_back = one of {', '.join(dests)} is needed: where a branch that does not merge goes",
+        )
+    if "return" in s.get("labels", {}) and len(dests) > 1:
+        bad(
+            s,
+            "labels.return is for one destination; with several the buttons say Return to <step>",
+        )
 
 
 def _check_table() -> None:
@@ -164,8 +224,12 @@ def _check_table() -> None:
         if s["kind"] == "judge":
             if s.get("by") not in ("model", SCRIPT, HUMAN):
                 bad(s, f"by must be model, script or human, not {s.get('by')!r}")
-            if "back" in s and s["back"] not in makes_before:
-                bad(s, f"back = {s['back']!r} is not a make step before it")
+            back = s.get("back", makes_before[-1:])
+            if not (isinstance(back, str) or isinstance(back, list) and back):
+                bad(s, f"back = {back!r} is not a make step or a list of them")
+            for b in [back] if isinstance(back, str) else back:
+                if b not in makes_before:
+                    bad(s, f"back = {b!r} is not a make step before it")
         in_room = s["kind"] == "make" or s["by"] == "model"
         if in_room and not (FLOW_DIR / "roles" / f"{s.get('role')}.md").is_file():
             bad(s, f"the role text roles/{s.get('role')}.md does not exist")
@@ -178,6 +242,8 @@ def _check_table() -> None:
                     bad(s, why)
         if "assign" in s and i != 0:  # 배정은 건을 만들 때 — 첫 단계의 것만 돈다
             bad(s, "assign belongs to the first step")
+        if s["kind"] == "judge":
+            _check_destinations(s, bad)
         # 판정의 버튼 글자(흐름을 정의하는 사람이 쓴다) — 그 판정의 명령에만
         if s["kind"] == "judge":
             commands = ["accept", "return"] + (["drop"] if s["by"] == HUMAN else [])
@@ -247,14 +313,6 @@ except OldLedger as e:
 # ── 표에서 나오는 것: 차례·명령·되돌림 ─────────────────────────────────
 
 
-def back_of(judge: dict) -> str:
-    """판정의 되돌림 목적지 — `back`, 없으면 가장 가까운 앞의 만들기."""
-    if "back" in judge:
-        return judge["back"]
-    before = STEPS[: STEPS.index(judge)]
-    return next(s["name"] for s in reversed(before) if s["kind"] == "make")
-
-
 def after(step: dict) -> str:
     i = STEPS.index(step)
     return STEPS[i + 1]["name"] if i + 1 < len(STEPS) else CLOSED
@@ -291,25 +349,30 @@ def takes_file(state: str, cmd: str) -> bool:
     return not (cmd == "accept" and whose(state) == HUMAN)
 
 
+def several(state: str) -> bool:
+    """그 판정의 되돌림이 갈 곳을 적어야 하는가(갈 곳이 여럿)."""
+    step = STEP.get(state)
+    return step is not None and step["kind"] == "judge" and len(backs(step)) > 1
+
+
 def usage(state: str, cmd: str) -> str:
+    if cmd == "return" and several(state):
+        return "forge return <step> FILE"
     return f"forge {cmd} FILE" if takes_file(state, cmd) else f"forge {cmd}"
 
 
 def counted_returns(events: list[dict], make: str) -> int:
-    """만들기 ``make`` 로의 되돌림 가운데 상한에 세는 것(사람의 것은 뺀다)."""
-    names = {
-        f"{j['name']} return"
-        for j in STEPS
-        if j["kind"] == "judge" and j["by"] != HUMAN and back_of(j) == make
-    }
-    return sum(1 for e in events if e["name"] in names)
+    """만들기 ``make`` 로의 되돌림 가운데 상한에 세는 것 — 사람이 아닌 판정의 되돌림 중 갈 곳이 ``make`` 인 것.
+
+    갈 곳은 사건의 `back` 에 적혀 있다(상한에 닿아 needs-human·closed 로 간 되돌림도)."""
+    judges = {j["name"] for j in STEPS if j["kind"] == "judge" and j["by"] != HUMAN}
+    return sum(1 for e in events if e["back"] == make and e["from_state"] in judges)
 
 
 def sent_to_human_by(events: list[dict]) -> str:
-    """`needs-human` 에서 되돌릴 곳 — 그 건을 사람에게 보낸 만들기 단계."""
+    """`needs-human` 에서 되돌릴 곳 — 사람에게 보낸 사건이 가려던 곳(`back`), 만들기의 escalate 면 그 만들기."""
     last = next(e for e in reversed(events) if e["to_state"] == NEEDS_HUMAN)
-    src = STEP[last["from_state"]]
-    return src["name"] if src["kind"] == "make" else back_of(src)
+    return last["back"] or last["from_state"]
 
 
 def title_of(text: str) -> str:
@@ -357,16 +420,37 @@ def run_command(cmd: str, args: list[str]) -> None:
             f"`forge {cmd}` is not a command of the {state} step now; "
             f"use one of: {', '.join(usage(state, c) for c in allowed)}"
         )
+    dest = None
+    if cmd == "return" and several(state):  # 갈 곳이 여럿 — 되돌리는 쪽이 적는다
+        dests = backs(STEP[state])
+        if len(args) < 2 or args[0] not in dests:
+            said = (
+                f"{args[0]!r} is not one of them" if len(args) > 1 else "it names none"
+            )
+            die(
+                f"the {state} step returns to one of: {', '.join(dests)} — "
+                f"name it: forge return <step> FILE ({said})"
+            )
+        dest, args = args[0], args[1:]
     if len(args) != (1 if takes_file(state, cmd) else 0):
         die(f"usage: {usage(state, cmd)}")
-    act(case, events, cmd, body_of(args[0]) if args else "", ROLE)
+    act(case, events, cmd, body_of(args[0]) if args else "", ROLE, dest)
 
 
-def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
-    """건의 지금 상태에서 명령 하나: 검사하고, 하는 일을 하고, 사건 하나를 적는다."""
+def act(
+    case: dict,
+    events: list[dict],
+    cmd: str,
+    note: str,
+    role: str,
+    dest: str | None = None,
+) -> None:
+    """건의 지금 상태에서 명령 하나: 검사하고, 하는 일을 하고, 사건 하나를 적는다.
+
+    ``dest`` 는 되돌림이 갈 곳 — 판정의 갈 곳이 여럿이면 되돌리는 쪽이 준다(하나면 그것)."""
     n, state = case["n"], case["state"]
     step = STEP.get(state)  # needs-human 이면 None
-    text, extra = None, ""
+    text, extra, back = None, "", ""
     room = {
         "note": note,
         "workspace": os.getcwd(),
@@ -390,18 +474,21 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
         to = NEEDS_HUMAN
     elif cmd == "accept":
         said = []  # 성공한 스크립트가 표준 출력에 남긴 말 — 받아들임 사건의 글에 붙는다(어디로 갔나)
-        for script in step.get("do", []):
+        for script, fail_back in (entry(x) for x in step.get("do", [])):
             why, out = run_script(
                 "do", script, case_facts(case, description=description(step, events))
             )
-            if why:  # 하지 못했다 — 받아들이지 않고 그 까닭으로 되돌린다
-                act(case, events, "return", why, role)
+            if (
+                why
+            ):  # 하지 못했다 — 받아들이지 않고 그 까닭으로 되돌린다(항목의 갈 곳으로)
+                act(case, events, "return", why, role, fail_back)
                 return
             said.append(out)
         note = "\n\n".join(x for x in (note, *said) if x)
         to = after(step)
     elif cmd == "return":
-        to = sent_to_human_by(events) if step is None else back_of(step)
+        to = sent_to_human_by(events) if step is None else dest or backs(step)[0]
+        back = to  # 사건에 갈 곳을 적는다 — 상한이 needs-human·closed 로 돌려도
         if step is not None and step["by"] != HUMAN:
             count, most = counted_returns(events, to) + 1, LIMITS["returns"]
             extra = f" (return {count} of {most} to {to})"
@@ -412,7 +499,7 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
         to = CLOSED
     name = f"{state} {cmd}"
     try:
-        LEDGER.record(n, role, name, state, to, note, text)
+        LEDGER.record(n, role, name, state, to, note, text, back)
     except Moved as e:
         die(f"case #{n} became {e} meanwhile; nothing was recorded")
     print(f"case #{n}: {name}{extra} — now {to}")
@@ -508,7 +595,9 @@ def cmd_show(_args) -> None:
     """Everything about this case: its text, the events with their notes, the returns so far."""
     case = case_now()
     n, events = case["n"], LEDGER.events(case["n"])
-    targets = {back_of(j) for j in STEPS if j["kind"] == "judge" and j["by"] != HUMAN}
+    targets = {
+        b for j in STEPS if j["kind"] == "judge" and j["by"] != HUMAN for b in backs(j)
+    }
     returns = ", ".join(
         f"{s['name']} {counted_returns(events, s['name'])} of {LIMITS['returns']}"
         for s in STEPS
@@ -564,9 +653,9 @@ def case_facts(case: dict, **more: str) -> dict:
 
 
 def description(judge: dict, events: list[dict]) -> str:
-    """그 판정이 되돌리는 만들기(`back`)에 마지막으로 낸 글 — 변경을 만든 쪽의 설명(`do` 의 사실)."""
-    made = f"{back_of(judge)} submit"
-    notes = [e["note"] for e in events if e["name"] == made]
+    """그 판정의 갈 곳(`back`) 가운데 어느 만들기에든 가장 최근에 낸 글 — 변경을 만든 쪽의 설명(`do` 의 사실)."""
+    made = {f"{b} submit" for b in backs(judge)}
+    notes = [e["note"] for e in events if e["name"] in made]
     return notes[-1] if notes else ""
 
 
@@ -678,10 +767,7 @@ def cmd_view_case(_args) -> None:
         **case,
         "branch": branch,
         "base": BASE,
-        "commands": [
-            {"name": c, "file": takes_file(state, c), "label": labels.get(c, c.title())}
-            for c in (commands_now(state, events) if human else [])
-        ],
+        "commands": decisions(state, events, labels) if human else [],
         "events": [{**e, "kind": event_kind(e["role"])} for e in events],
         "numstat": git_repo(
             "diff", "--numstat", f"{BASE}...refs/heads/{branch}"
@@ -689,6 +775,26 @@ def cmd_view_case(_args) -> None:
         "diff": git_repo("diff", f"{BASE}...refs/heads/{branch}").stdout,
     }
     print(json.dumps(view))
+
+
+def decisions(state: str, events: list[dict], labels: dict) -> list[dict]:
+    """사람이 지금 줄 수 있는 명령(버튼) — 갈 곳이 여럿인 되돌림은 갈 곳마다 하나(`to`, `Return to <step>`)."""
+    out = []
+    for c in commands_now(state, events):
+        if c == "return" and several(state):
+            out += [
+                {"name": c, "to": b, "file": True, "label": f"Return to {b}"}
+                for b in backs(STEP[state])
+            ]
+        else:
+            out.append(
+                {
+                    "name": c,
+                    "file": takes_file(state, c),
+                    "label": labels.get(c, c.title()),
+                }
+            )
+    return out
 
 
 def cmd_room_settings(_args) -> None:
@@ -737,9 +843,13 @@ def cmd_role_text(_args) -> None:
             )
         else:
             rows.append((s, "forge accept FILE", after(s)))
-            rows.append(
-                (s, "forge return FILE", f"{back_of(s)} (returned, with your reasons)")
-            )
+            for b in backs(s):
+                cmd = (
+                    f"forge return {b} FILE"
+                    if len(backs(s)) > 1
+                    else "forge return FILE"
+                )
+                rows.append((s, cmd, f"{b} (returned, with your reasons)"))
     table = "\n".join(f"| {s['name']} | `{cmd}` | {to} |" for s, cmd, to in rows)
     parts.append(
         "## Your commands\n\n"
@@ -786,16 +896,16 @@ def cmd_ci_run(_args) -> None:
     git("clean", "-qfdx")
     head = git("rev-parse", "--short", "HEAD").stdout.strip()
     rows: list[str] = []  # 결과 표의 행 — `run` 스크립트가 표준 출력에 찍은 것
-    ok = True
+    ok, dest = True, None  # dest: 실패하면 갈 곳(갈 곳이 여럿일 때 표가 정한다)
     merged = git("merge", "-q", "--no-edit", f"origin/{BASE}", check=False)
     if merged.returncode != 0:
         git("merge", "--abort", check=False)
         why = f"conflicts — rebase the branch onto {BASE}"
         rows.append(f"| merge with {BASE} | **FAIL** | `{why}` |")
-        ok = False
+        ok, dest = False, step.get("merge_back")
     else:
         given = case_facts(case, worktree=str(repo), log=str(log))
-        for script in step.get("run", []):
+        for script, dest in (entry(x) for x in step.get("run", [])):
             why, out = run_script("run", script, given)
             if (
                 why and not out
@@ -813,7 +923,7 @@ def cmd_ci_run(_args) -> None:
     )
     if not ok:
         text += f"\nFull log on the lab machine: `{log}`\n"
-    act(case, LEDGER.events(n), "accept" if ok else "return", text, SCRIPT)
+    act(case, LEDGER.events(n), "accept" if ok else "return", text, SCRIPT, dest)
 
 
 READERS = {

@@ -16,7 +16,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from test_flow_engine import FIX, TEST_FAILS_ON_MAIN, Lab, answering_seed
+from test_flow_engine import (
+    FIX,
+    TEST_FAILS_ON_MAIN,
+    Lab,
+    answering_seed,
+    returns_of,
+    small,
+    small_to_review,
+)
 
 BASE = "/f/t"  # 보드가 흐름 t 를 넘기는 길 — 화면의 링크·폼 주소가 단다
 
@@ -617,6 +625,26 @@ def test_the_case_screen_shows_the_assignment_where_lens_and_area_were(
         "this cycle's area: files directly in `pkg/` (not its sub-directories)</p>"
     ) in html.replace("&#x27;", "'")
     assert "look for:" not in html and "lens: refactor · area:" not in html
+
+
+def test_several_destinations_give_one_return_button_each(
+    lab: Lab, serve: Serve
+) -> None:
+    small(lab)
+    lab.start()
+    small_to_review(lab, 1)
+    lab.act("reviewer", 1, "accept", note="ok")
+    lab.ci()
+    html = serve.get("/case/1")
+    for b in ("report", "patch"):
+        assert (
+            f"<button formaction='/f/t/case/1/return' name='to' value='{b}'>Return to {b}</button>"
+            in html
+        )
+    assert "placeholder='Reason (needed for Return and Drop)'" in html
+    code, _ = serve.call("POST", "/case/1/return", {"note": "redo", "to": "report"})
+    assert code == 303 and lab.state(1) == "report"
+    assert returns_of(lab, 1)[-1] == ("approve return", "report", "report")
 
 
 def test_the_flow_screen_header_and_columns_follow_the_mockup(

@@ -1391,8 +1391,19 @@ def test_an_old_ledger_is_refused_with_a_sentence(lab: Lab) -> None:
     con.commit()
     con.close()
     said = lab.refused("status")
-    assert "was written before v1.55.0 (its cases have lens and area" in said
+    assert "was written by an older agent-board (it has no cases.assignment)" in said
     assert "Traceback" not in said
+
+
+def test_a_ledger_without_the_return_destination_is_refused(lab: Lab) -> None:
+    """v1.55.0 의 장부(건에 assignment 는 있고 사건에 back 이 없다)도 같은 한 검사가 거절한다."""
+    db = lab.dir / "state" / "ledger.db"
+    con = sqlite3.connect(db)
+    con.execute("ALTER TABLE events DROP COLUMN back")
+    con.commit()
+    con.close()
+    said = lab.refused("status")
+    assert "was written by an older agent-board (it has no events.back)" in said
 
 
 def test_run_scripts_have_their_own_time_limit(lab: Lab) -> None:
@@ -1431,15 +1442,237 @@ def test_an_unknown_placeholder_in_a_role_text_stays_as_written(lab: Lab) -> Non
 # ── 되돌림이 갈 곳 여럿 (4a-2) ────────────────────────────────────────────
 
 
-def test_back_cannot_be_a_list_today(lab: Lab) -> None:
+def test_a_list_of_one_back_is_the_same_as_one(lab: Lab) -> None:
+    """갈 곳이 하나면 목록으로 적어도 지금과 글자까지 같다 — 명령·사용법·버튼·역할 글."""
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    before = (
+        lab.ok("view-case", role="human", case=1),
+        lab.ok("role-text", role="reviewer", case=1),
+    )
     lab.edit_table('back = "patch"', 'back = ["patch"]')
-    assert "back = ['patch'] is not a make step before it" in lab.refused("status")
+    after = (
+        lab.ok("view-case", role="human", case=1),
+        lab.ok("role-text", role="reviewer", case=1),
+    )
+    assert json.loads(after[0])["commands"] == json.loads(before[0])["commands"]
+    assert after[1] == before[1]
 
 
-def test_a_return_cannot_name_a_step_today(lab: Lab) -> None:
+def test_a_single_destination_return_names_no_step(lab: Lab) -> None:
     lab.start()
     lab.report(1)
     d = lab.room("patcher", 1)
     (d / "tmp" / "note.md").write_text("no")
     out = lab.forge("return", "report", "tmp/note.md", role="patcher", case=1, cwd=d)
     assert out.returncode == 2 and "usage: forge return FILE" in out.stderr
+
+
+# 갈 곳이 여럿인 작은 표 — 템플릿의 역할 글을 빌려 쓴다. 스크립트는 흐름 폴더의 표식 파일로 실패한다
+SMALL = """
+name = "small"
+branch = "fix/case-{n}"
+
+[limits]
+returns = 2
+
+[[step]]
+name = "report"
+kind = "make"
+role = "finder"
+
+[[step]]
+name = "patch"
+kind = "make"
+role = "patcher"
+
+[[step]]
+name = "review"
+kind = "judge"
+by = "model"
+role = "reviewer"
+back = ["report", "patch"]
+
+[[step]]
+name = "ci"
+kind = "judge"
+by = "script"
+back = ["report", "patch"]
+merge_back = "patch"
+run = [{ script = "scripts/judge", back = "report" }]
+
+[[step]]
+name = "approve"
+kind = "judge"
+by = "human"
+back = ["report", "patch"]
+do = [{ script = "scripts/deliver", back = "report" }]
+"""
+MARKED = """#!/bin/sh
+cat > /dev/null
+if [ -f "$(dirname "$0")/../NAME-fails" ]; then
+  echo '| NAME | **FAIL** | `no` |'; echo 'NAME said no' >&2; exit 1
+fi
+echo '| NAME | pass | `ok` |'
+"""
+
+
+def small(lab: Lab, table: str = SMALL) -> None:
+    lab.table.write_text(table)
+    for name in ("judge", "deliver"):
+        script = lab.dir / "flow" / "scripts" / name
+        script.write_text(MARKED.replace("NAME", name))
+        script.chmod(0o755)
+
+
+def small_to_review(lab: Lab, n: int) -> None:
+    lab.act("finder", n, "submit", note=f"# problem {n}\n\nreport")
+    lab.push("patcher", n, f"fix/case-{n}", FIX)
+    lab.act("patcher", n, "submit", note="patched")
+
+
+def returns_of(lab: Lab, n: int) -> list[tuple[str, str, str]]:
+    rows = lab.db().execute(
+        "SELECT name, to_state, back FROM events WHERE case_n = ? ORDER BY id", (n,)
+    )
+    return [tuple(r) for r in rows if r["name"].endswith(" return")]
+
+
+def test_with_several_destinations_a_model_names_the_step(lab: Lab) -> None:
+    small(lab)
+    lab.start()
+    small_to_review(lab, 1)
+    said = lab.act("reviewer", 1, "next")
+    assert "Finish with one of: forge accept FILE, forge return <step> FILE" in said
+    text = lab.ok("role-text", role="reviewer", case=1)
+    for b in ("report", "patch"):
+        assert (
+            f"| review | `forge return {b} FILE` | {b} (returned, with your reasons) |"
+            in text
+        )
+    why = lab.act("reviewer", 1, "return", note="no", ok=False)
+    assert (
+        "the review step returns to one of: report, patch — "
+        "name it: forge return <step> FILE (it names none)"
+    ) in why
+    d = lab.room("reviewer", 1)
+    out = lab.forge("return", "review", "tmp/note.md", role="reviewer", case=1, cwd=d)
+    assert out.returncode == 2 and "('review' is not one of them)" in out.stderr
+    assert "review return (return 1 of 2 to report) — now report" in lab.act(
+        "reviewer", 1, "return", "report", note="start over"
+    )
+    assert returns_of(lab, 1) == [("review return", "report", "report")]
+
+
+def test_returns_are_counted_per_destination_and_needs_human_sends_back_there(
+    lab: Lab,
+) -> None:
+    small(lab)
+    lab.start()
+    small_to_review(lab, 1)
+    lab.act("reviewer", 1, "return", "patch", note="fix it")
+    lab.act("patcher", 1, "submit", note="fixed")
+    lab.act("reviewer", 1, "return", "report", note="rethink")
+    assert "returns so far: report 1 of 2, patch 1 of 2" in lab.ok("show", case=1)
+    lab.act("finder", 1, "submit", note="# problem 1\n\nreport again")
+    lab.act("patcher", 1, "submit", note="patched again")
+    said = lab.act("reviewer", 1, "return", "report", note="again")
+    assert "report was returned 2 times (the limit) — now needs-human" in said
+    assert returns_of(lab, 1)[-1] == ("review return", "needs-human", "report")
+    assert "needs-human return — now report" in lab.human(1, "return", note="go on")
+
+
+def test_a_script_judge_returns_where_the_failing_entry_says(lab: Lab) -> None:
+    small(lab)
+    lab.start()
+    small_to_review(lab, 1)
+    lab.act("reviewer", 1, "accept", note="ok")
+    (lab.dir / "flow" / "judge-fails").touch()
+    assert "ci return (return 1 of 2 to report) — now report" in lab.ci()
+    assert "| judge | **FAIL** | `no` |" in lab.last(1)["note"]
+
+
+def test_a_branch_that_does_not_merge_goes_to_merge_back(lab: Lab) -> None:
+    small(lab)
+    lab.start()
+    small_to_review(lab, 1)
+    lab.act("reviewer", 1, "accept", note="ok")
+    lab_commit(lab, {"pkg/a.py": "def add(a, b):\n    return b + a\n"}, "meanwhile")
+    assert "ci return (return 1 of 2 to patch) — now patch" in lab.ci()
+    assert "| merge with main | **FAIL** |" in lab.last(1)["note"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        (
+            'run = [{ script = "scripts/judge", back = "report" }]',
+            'run = ["scripts/judge"]',
+            "step 'ci': run entry 'scripts/judge' needs back = one of report, patch",
+        ),
+        (
+            'merge_back = "patch"\n',
+            "",
+            "step 'ci': merge_back = one of report, patch is needed",
+        ),
+        (
+            'do = [{ script = "scripts/deliver", back = "report" }]',
+            'do = [{ script = "scripts/deliver", back = "summary" }]',
+            "step 'approve': do entry 'scripts/deliver': back = 'summary' is not one of",
+        ),
+        (
+            'do = [{ script = "scripts/deliver", back = "report" }]',
+            'do = []\nlabels = { return = "Back" }',
+            "step 'approve': labels.return is for one destination",
+        ),
+    ],
+)
+def test_several_destinations_need_the_table_to_say_where(
+    lab: Lab, old: str, new: str, said: str
+) -> None:
+    assert SMALL.count(old) == 1
+    small(lab, SMALL.replace(old, new))
+    assert said in lab.refused("status")
+
+
+def test_the_human_gets_one_return_button_per_destination(lab: Lab) -> None:
+    small(lab)
+    lab.start()
+    small_to_review(lab, 1)
+    lab.act("reviewer", 1, "accept", note="ok")
+    lab.ci()
+    view = json.loads(lab.ok("view-case", role="human", case=1))
+    assert [(c["name"], c.get("to"), c["label"]) for c in view["commands"]] == [
+        ("accept", None, "Accept"),
+        ("return", "report", "Return to report"),
+        ("return", "patch", "Return to patch"),
+        ("drop", None, "Drop"),
+    ]
+    assert "approve return — now patch" in lab.human(
+        1, "return", "patch", note="rename"
+    )
+    assert returns_of(lab, 1)[-1] == ("approve return", "patch", "patch")
+
+
+def test_a_failing_do_returns_where_its_entry_says(lab: Lab) -> None:
+    small(lab)
+    lab.start()
+    small_to_review(lab, 1)
+    lab.act("reviewer", 1, "accept", note="ok")
+    lab.ci()
+    (lab.dir / "flow" / "deliver-fails").touch()
+    assert "approve return — now report" in lab.human(1, "accept")
+    assert lab.last(1)["note"] == "deliver said no"
+
+
+def test_description_is_the_latest_text_of_any_destination(lab: Lab) -> None:
+    small(lab)
+    seen = lab.tmp / "facts.json"
+    (lab.dir / "flow" / "scripts" / "deliver").write_text(f"#!/bin/sh\ncat > {seen}\n")
+    lab.start()
+    small_to_review(lab, 1)  # report 의 글 다음에 patch 의 글 "patched"
+    lab.act("reviewer", 1, "accept", note="ok")
+    lab.ci()
+    lab.human(1, "accept")
+    assert json.loads(seen.read_text())["description"] == "patched"
