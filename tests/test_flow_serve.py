@@ -380,3 +380,12 @@ def test_a_new_room_is_created_with_its_flow_and_prepared(lab: Lab) -> None:
     assert not list(ws.glob(".forge-*"))  # 표식 파일은 만들지 않는다
     assert f"POST /api/posts/{post['post_id']}/open" in rb.requests
     assert f"POST /s/{post['post_id']}/api/input" in rb.requests
+
+
+def test_each_command_has_its_own_form_today(lab: Lab, serve: Serve) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    html = serve.get("/case/1")
+    assert html.count("<form class='cmd'") == 3
+    assert html.count("<textarea name='note'") == 2  # return·drop 마다 하나
