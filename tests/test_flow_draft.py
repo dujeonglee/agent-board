@@ -286,7 +286,9 @@ def test_a_role_outside_the_rule_is_taken_today(tmp_path, seed):
     assert draft.read_steps(folder)["steps"][2]["role"] == "../../x"
 
 
-def test_a_seed_that_looks_like_an_option_runs_today(tmp_path, seed):
+def test_a_seed_that_looks_like_an_option_is_only_an_address(tmp_path, seed):
+    """`git ls-remote -- <seed>` — "-" 로 시작하는 주소가 옵션(`--upload-pack=<명령>`)이 되지 않는다."""
     marker = tmp_path / "ran"
-    assert draft.seed_says(f"--upload-pack=touch {marker}", "dev") is not None
-    assert marker.exists()  # git 이 그것을 옵션으로 읽어 명령을 돌렸다
+    said = draft.seed_says(f"--upload-pack=touch {marker}", "dev")
+    assert said.startswith("could not reach the seed --upload-pack=")
+    assert not marker.exists()

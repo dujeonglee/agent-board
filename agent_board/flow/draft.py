@@ -246,7 +246,13 @@ def seed_says(seed: str, base: str) -> str | None:
         return "set the git address and the base branch in Flow settings"
     try:
         out = subprocess.run(
-            ["git", "ls-remote", seed, f"refs/heads/{base}"],
+            [
+                "git",
+                "ls-remote",
+                "--",
+                seed,
+                f"refs/heads/{base}",
+            ],  # "-" 로 시작하는 주소가 옵션이 되지 않게
             env=seed_git_env(),
             capture_output=True,
             text=True,
