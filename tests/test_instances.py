@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -401,5 +402,19 @@ class TestSpawnEnvironment:
         instances.spawn(_cfg(tmp_path), post, port=50001, token="x")
         return captured.get("env")
 
-    def test_spawn_inherits_the_board_environment_today(self, tmp_path, monkeypatch):
+    def test_a_plain_room_inherits_the_board_environment(self, tmp_path, monkeypatch):
         assert self._spawn_env(tmp_path, monkeypatch, Post("p1", "t")) is None
+
+    def test_a_flow_room_gets_its_flow_role_case_and_forge(self, tmp_path, monkeypatch):
+        flow = {"name": "agent-cli", "role": "reviewer", "case": 3}
+        env = self._spawn_env(tmp_path, monkeypatch, Post("p1", "t", flow=flow))
+        cfg = _cfg(tmp_path)
+        assert env["FORGE_FLOW"] == "agent-cli"
+        assert env["FORGE_ROLE"] == "reviewer"
+        assert env["FORGE_CASE"] == "3"
+        assert env["AGENT_BOARD_FLOWS"] == str(cfg.flows_root)
+        assert env["PATH"].split(os.pathsep)[0] == str(cfg.flow_bin)
+        assert sorted(p.name for p in cfg.flow_bin.iterdir()) == ["forge"]
+        forge = cfg.flow_bin / "forge"
+        assert os.access(forge, os.X_OK)
+        assert f'"{sys.executable}" -m agent_board.flow "$@"' in forge.read_text()

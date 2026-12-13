@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS posts (
   knobs          TEXT,
   endpoint       TEXT NOT NULL DEFAULT '',
   force_active   INTEGER NOT NULL DEFAULT 0,
+  flow           TEXT,
   created_at     TEXT NOT NULL,
   last_opened_at TEXT
 );
@@ -46,11 +47,12 @@ _MIGRATIONS = {
     "posts": {
         "knobs": "ALTER TABLE posts ADD COLUMN knobs TEXT",
         "endpoint": "ALTER TABLE posts ADD COLUMN endpoint TEXT NOT NULL DEFAULT ''",
+        "flow": "ALTER TABLE posts ADD COLUMN flow TEXT",
     },
 }
 
 _COLS = (
-    "post_id, topic, session_id, knobs, endpoint, force_active, created_at, "
+    "post_id, topic, session_id, knobs, endpoint, force_active, flow, created_at, "
     "last_opened_at"
 )
 
@@ -75,6 +77,7 @@ def _row_to_post(row: sqlite3.Row) -> Post:
         knobs=_knobs_from_db(row["knobs"]),
         endpoint=row["endpoint"] or "",
         force_active=bool(row["force_active"]),
+        flow=json.loads(row["flow"]) if row["flow"] else None,
         created_at=row["created_at"],
         last_opened_at=row["last_opened_at"],
     )
@@ -122,6 +125,7 @@ class Store:
         topic: str,
         knobs: dict | None = None,
         endpoint: str = "",
+        flow: dict | None = None,
         dir_taken: Callable[[str], bool] | None = None,
     ) -> Post:
         """Allocate a post with a fresh short id (:mod:`agent_board.ids`).
@@ -144,6 +148,7 @@ class Store:
                 topic=topic,
                 knobs=dict(knobs or {}),
                 endpoint=endpoint,
+                flow=flow,
                 created_at=_now(),
             )
             if dir_taken is not None and dir_taken(post.post_id):
@@ -151,12 +156,13 @@ class Store:
             try:
                 self._conn.execute(
                     "INSERT INTO posts (post_id, topic, knobs, endpoint, force_active, "
-                    "created_at) VALUES (?, ?, ?, ?, 0, ?)",
+                    "flow, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)",
                     (
                         post.post_id,
                         post.topic,
                         json.dumps(post.knobs),
                         post.endpoint,
+                        json.dumps(flow) if flow else None,
                         post.created_at,
                     ),
                 )

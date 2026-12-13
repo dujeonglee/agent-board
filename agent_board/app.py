@@ -217,6 +217,14 @@ def build_log_config(log_file: str | Path) -> dict:
     }
 
 
+class FlowRef(BaseModel):
+    """흐름의 방의 소속 (v1.51.0, 실험 기능) — 흐름 이름·역할·건 번호."""
+
+    name: str
+    role: str
+    case: int
+
+
 class NewPost(BaseModel):
     topic: str
     # v1.36.0: 세션 노브 ``{이름: 값}`` — ``model`` 은 필수("(기본)" 은 없다,
@@ -232,6 +240,8 @@ class NewPost(BaseModel):
     # 모델 서버 (v1.48.0) — config.json 의 서버 이름. 비우면 지금의 기본 서버를 글에 박는다
     # (방은 이름을 기억하므로, 나중에 기본을 바꿔도 이 방은 그대로). 복제는 원본의 서버를 보낸다.
     endpoint: str | None = None
+    # 흐름의 방이면 그 소속 (v1.51.0) — 흐름 인스턴스가 방을 만들 때 준다. 일반 글은 없다.
+    flow: FlowRef | None = None
 
 
 class ForceActive(BaseModel):
@@ -310,9 +320,11 @@ def _post_view(
     problem = model_problem(config, endpoint, post.model)
     # human viewers = live subscribers minus the force-active keep-alive's own one
     viewers = max(0, state.get("viewers", 0) - (1 if post.force_active else 0))
-    return {
+    view = {
         "post_id": post.post_id,
         "topic": post.topic,
+        # 작업 폴더의 절대 경로 (v1.51.0) — 흐름 인스턴스가 새 방을 여기서 준비한다(ROLE.md, forge setup).
+        "workspace": str(ws),
         # 저장된 노브(모델 포함) — 떠 있으면 방이 보고한 값과 같다(위 거울).
         "knobs": post.knobs,
         "model": post.model,
@@ -355,6 +367,9 @@ def _post_view(
         # 와 작은 바를 그리고 Open·🔄·📋 를 숨긴다(open·restart 는 409 cloning).
         "cloning": clones.view(post.post_id) if clones is not None else None,
     }
+    if post.flow:  # 흐름의 방만 (v1.51.0) — 일반 글에는 이 키가 없다
+        view["flow"] = post.flow
+    return view
 
 
 async def restore_state(
@@ -808,6 +823,11 @@ def create_app(
             topic=body.topic,
             knobs=knobs,
             endpoint=endpoint,
+            flow=(
+                {"name": body.flow.name, "role": body.flow.role, "case": body.flow.case}
+                if body.flow
+                else None
+            ),
             # the id is also the workspace directory name — never reuse one
             # an orphaned directory (half-finished delete) already holds.
             dir_taken=lambda pid: config.workspace_for(pid).exists(),
