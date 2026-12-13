@@ -190,3 +190,80 @@ def test_the_board_calls_check_through_the_flow_entry(tmp_path, seed):
         check=True,
     )
     assert json.loads(out.stdout) == {"ok": True, "said": "Ready to create"}
+
+
+# ── 고치기 — steps.json 을 쓰는 단 하나의 길 ────────────────────────────
+
+
+def names(folder: Path) -> list[str]:
+    return [s["name"] for s in draft.read_steps(folder)["steps"]]
+
+
+def all_written(folder: Path) -> bool:
+    return all(draft.written(folder, s) for s in draft.read_steps(folder)["steps"])
+
+
+def test_order_returns_limits_and_settings_do_not_unwrite(tmp_path, seed):
+    """D2: 순서·되돌림의 갈 곳·상한에서 할 일·흐름 설정을 고쳐도 "쓰였다" 는 그대로."""
+    folder, _ = checked(tmp_path, seed)
+    draft.edit(folder, {"op": "right", "sel": 1})  # verify ↔ patch
+    draft.edit(folder, {"op": "left", "sel": 2})
+    assert names(folder)[:3] == ["report", "verify", "patch"]
+    draft.edit(
+        folder, {"op": "step", "sel": 3, "has_back": "1", "back": ["report", "patch"]}
+    )
+    draft.edit(folder, {"op": "step", "sel": 0, "over": "needs-human"})
+    draft.edit(
+        folder,
+        {"op": "settings", "sel": 0, "open_cases": "4", "settings": 'source = "x"'},
+    )
+    assert all_written(folder)
+    d = draft.read_steps(folder)
+    assert d["steps"][3]["back"] == ["report", "patch"] and d["open_cases"] == 4
+    assert d["steps"][0]["over"] == "needs-human"
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        {"about": "a different job"},
+        {"role": "critic"},
+        {"mode": "judge-model"},
+    ],
+)
+def test_text_role_or_mode_unwrites_the_step(tmp_path, seed, op):
+    folder, _ = checked(tmp_path, seed)
+    draft.edit(folder, {"op": "step", "sel": 2, **op})  # patch
+    step = draft.read_steps(folder)["steps"][2]
+    assert not draft.written(folder, step)
+    assert draft.check(folder)["said"].startswith(
+        "1 step has no prompt or script yet: patch"
+    )
+
+
+def test_an_added_step_is_not_written_and_removing_it_restores(tmp_path, seed):
+    folder, _ = checked(tmp_path, seed)
+    assert draft.edit(folder, {"op": "add", "sel": 1}) == {"sel": 2}
+    assert names(folder)[2] == "step-8"
+    assert not draft.check(folder)["ok"]
+    draft.edit(folder, {"op": "remove", "sel": 2})
+    assert names(folder)[2] == "patch" and draft.check(folder)["ok"]
+
+
+def test_moving_or_removing_drops_returns_that_no_longer_point_back(tmp_path, seed):
+    folder, _ = checked(tmp_path, seed)
+    draft.edit(
+        folder, {"op": "remove", "sel": 2}
+    )  # patch — review·ci·approve 가 가리키던 곳
+    steps = draft.read_steps(folder)["steps"]
+    assert all("patch" not in s.get("back", []) for s in steps)
+
+
+def test_renaming_a_step_renames_the_returns_to_it(tmp_path, seed):
+    folder, _ = checked(tmp_path, seed)
+    draft.edit(folder, {"op": "step", "sel": 2, "name": "fix"})
+    steps = draft.read_steps(folder)["steps"]
+    assert steps[2]["name"] == "fix" and steps[3]["back"] == ["fix"]
+    assert all_written(folder)  # 이름은 쓰였다를 건드리지 않는다(시안)
+    with pytest.raises(draft.DraftError, match="There is already a step named review"):
+        draft.edit(folder, {"op": "step", "sel": 2, "name": "review"})

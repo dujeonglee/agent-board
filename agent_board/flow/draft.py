@@ -16,6 +16,7 @@ steps.json 의 단계는 flow.toml 의 단계 키 그대로(`name`·`kind`·`by`
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -267,6 +268,135 @@ def seed_says(seed: str, base: str) -> str | None:
     return None
 
 
+# ── 고치기 — steps.json 을 쓰는 단 하나의 길(화면, 4b-2 의 forge draft-set). 파일 잠금 하나 ──────────
+
+# 화면의 "Who decides the result" — 단계의 종류·누가
+MODES = {
+    "make": {"kind": "make"},
+    "judge-model": {"kind": "judge", "by": "model"},
+    "judge-script": {"kind": "judge", "by": "script"},
+    "judge-human": {"kind": "judge", "by": "human"},
+}
+STEP_KEYS = ("assign", "check", "nothing", "run", "do", "labels", "merge_back")
+
+
+def mode_of(step: dict) -> str:
+    return "make" if step["kind"] == "make" else f"judge-{step['by']}"
+
+
+def edit(folder: Path, op: dict) -> dict:
+    """한 번의 고침 → 고친 뒤 고른 단계 `{sel}`. 잠그고, 고치고, 쓰고, 만들어 내고, 검사한다."""
+    with open(folder / "steps.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        draft = read_steps(folder)
+        sel = apply(draft, op)
+        write_steps(folder, draft)
+        generate(folder)
+    check(folder)
+    return {"sel": sel}
+
+
+def apply(draft: dict, op: dict) -> int:
+    """``op`` 하나를 초안에 — 단계 더하기·옮기기·지우기·고치기, 흐름 설정. 고른 단계의 자리를 돌려준다.
+
+    순서·되돌림·상한·흐름 설정은 "쓰였다" 를 건드리지 않는다(해시는 서술·종류·누가·역할만)."""
+    steps, what = draft["steps"], op["op"]
+    sel = min(max(int(op.get("sel", 0)), 0), len(steps) - 1)
+    if what == "add":
+        names = {s["name"] for s in steps}
+        n = len(steps) + 1
+        while f"step-{n}" in names:
+            n += 1
+        new = {"name": f"step-{n}", "kind": "make", "role": "worker", "about": ""}
+        new.update(over=NEEDS_HUMAN, written="")
+        steps.insert(sel + 1, new)
+        return sel + 1
+    if what in ("left", "right"):
+        j = sel + (-1 if what == "left" else 1)
+        if not 0 <= j < len(steps):
+            return sel
+        steps[sel], steps[j] = steps[j], steps[sel]
+        keep_backs_earlier(steps)
+        return j
+    if what == "remove":
+        if len(steps) < 2:
+            raise DraftError("A flow needs at least one step")
+        steps.pop(sel)
+        keep_backs_earlier(steps)
+        return max(0, sel - 1)
+    if what == "step":
+        edit_step(steps, sel, op)
+        return sel
+    if what == "settings":
+        for k in ("seed", "base", "settings"):
+            if k in op:
+                draft[k] = op[k].strip() if k != "settings" else op[k]
+        if "open_cases" in op:
+            if not str(op["open_cases"]).isdigit() or int(op["open_cases"]) < 1:
+                raise DraftError("Open cases at most is a whole number from 1")
+            draft["open_cases"] = int(op["open_cases"])
+        return sel
+    raise DraftError(f"unknown edit {what!r}")
+
+
+def keep_backs_earlier(steps: list[dict]) -> None:
+    """되돌림은 앞의 만들기로만 — 순서가 바뀌거나 단계가 빠진 뒤 앞에 없는 갈 곳을 지운다."""
+    for i, s in enumerate(steps):
+        if s["kind"] == "judge":
+            makes = {t["name"] for t in steps[:i] if t["kind"] == "make"}
+            s["back"] = [b for b in s["back"] if b in makes]
+            if s.get("merge_back") not in makes:
+                s.pop("merge_back", None)
+
+
+def edit_step(steps: list[dict], sel: int, op: dict) -> None:
+    step = steps[sel]
+    name = op.get("name", step["name"]).strip() or step["name"]
+    if name != step["name"]:
+        if name in {s["name"] for s in steps}:
+            raise DraftError(f"There is already a step named {name}")
+        rename(steps, step["name"], name)
+    if "about" in op:
+        step["about"] = op["about"]
+    if "mode" in op and op["mode"] != mode_of(step):
+        if op["mode"] not in MODES:
+            raise DraftError(f"unknown mode {op['mode']!r}")
+        for k in ("kind", "by", "back", "over", *STEP_KEYS):
+            step.pop(
+                k, None
+            )  # 종류가 바뀌면 그 종류의 키는 새로 — 스크립트는 다시 써야 한다
+        step.update(MODES[op["mode"]])
+        if step["kind"] == "make":
+            step["over"] = NEEDS_HUMAN
+        else:
+            step["back"] = []
+    if step["kind"] == "make" or step.get("by") == "model":
+        role = op.get("role", step.get("role", "")).strip()
+        step["role"] = role or step.get("role") or "worker"
+    else:
+        step.pop("role", None)
+    if step["kind"] == "make" and op.get("over") in ("close", NEEDS_HUMAN):
+        step["over"] = op["over"]
+    if step["kind"] == "judge" and "back" in op:
+        makes = [t["name"] for t in steps[:sel] if t["kind"] == "make"]
+        step["back"] = [b for b in makes if b in op["back"]]  # 표의 차례로
+
+
+def rename(steps: list[dict], old: str, new: str) -> None:
+    """단계 이름을 바꾸고, 그 이름을 가리키던 되돌림(`back`·`merge_back`·`run`·`do` 항목)도 함께."""
+    for s in steps:
+        if s["name"] == old:
+            s["name"] = new
+        if "back" in s:
+            s["back"] = [new if b == old else b for b in s["back"]]
+        if s.get("merge_back") == old:
+            s["merge_back"] = new
+        for key in ("run", "do"):
+            for x in s.get(key, []):
+                if isinstance(x, dict) and x.get("back") == old:
+                    x["back"] = new
+
+
 def start(folder: Path, given: dict) -> dict:
     """새 초안 — 입력의 `{template, name, seed, base, rooms}` 로 템플릿에서 시작하고 검사한다."""
     if not (TEMPLATES / given["template"] / "flow.toml").is_file():
@@ -274,28 +404,3 @@ def start(folder: Path, given: dict) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     from_template(folder, given["template"], given)
     return check(folder)
-
-
-def main(args: list[str]) -> None:
-    """`python -m agent_board.flow draft <초안 폴더> <동사>` — 보드가 부른다(보드는 엔진 패키지를 import 하지 않는다).
-
-    입력이 있는 동사는 표준 입력에서 JSON 을 읽는다. 결과는 표준 출력의 JSON, 못 하면 종료 코드 2 와 한 문장."""
-    if len(args) != 2 or args[1] not in VERBS:
-        sys.exit(
-            f"usage: python -m agent_board.flow draft FOLDER {{{'|'.join(VERBS)}}}"
-        )
-    folder, verb = Path(args[0]), VERBS[args[1]]
-    try:
-        out = (
-            verb(folder, json.load(sys.stdin))
-            if args[1] in TAKES_INPUT
-            else verb(folder)
-        )
-    except DraftError as e:
-        print(str(e), file=sys.stderr)
-        sys.exit(2)
-    print(json.dumps(out))
-
-
-VERBS = {"check": check, "start": start}
-TAKES_INPUT = {"start"}

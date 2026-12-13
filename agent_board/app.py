@@ -21,6 +21,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import (
     FileResponse,
+    HTMLResponse,
     JSONResponse,
     RedirectResponse,
     StreamingResponse,
@@ -650,6 +651,49 @@ def create_app(
             await delete_post(post["post_id"])
             raise HTTPException(status_code=400, detail=str(e)) from None
         return drafts.rows(config, [store.get(post["post_id"])])[0]
+
+    def _draft_folder(room: str):
+        folder = drafts.folder_of(config, room)
+        if store.get(room) is None or not (folder / "steps.json").is_file():
+            raise HTTPException(status_code=404, detail="no such draft")
+        return folder
+
+    def _draft_page(room: str, folder, sel: int, error: str = "", opened: str = ""):
+        given = {"base": f"/draft/{room}", "sel": sel, "error": error, "open": opened}
+        try:
+            got = drafts.run(folder, "page", given)
+        except drafts.DraftProblem as e:
+            raise HTTPException(status_code=500, detail=str(e)) from None
+        return HTMLResponse(got["html"], status_code=409 if error else 200)
+
+    @app.get("/draft/{room}")
+    async def draft_root(room: str):
+        _draft_folder(room)
+        return RedirectResponse(f"/draft/{room}/")
+
+    @app.get("/draft/{room}/")
+    async def draft_screen(room: str, sel: int = 0, open: str = ""):
+        folder = _draft_folder(room)
+        return await asyncio.to_thread(_draft_page, room, folder, sel, "", open)
+
+    @app.post("/draft/{room}/edit")
+    async def draft_edit(room: str, request: Request):
+        """화면의 고침 하나 — 폼을 초안의 고침(`draft … edit`)으로 넘기고 그 단계로 다시 그린다."""
+        folder = _draft_folder(room)
+        form = await request.form()
+        op = {k: v for k, v in form.items() if k not in ("back", "has_back")}
+        if "has_back" in form:  # 판정 단계의 되돌림 칸 — 하나도 고르지 않았으면 빈 목록
+            op["back"] = form.getlist("back")
+        sel = int(op.get("sel") or 0)
+        try:
+            got = await asyncio.to_thread(drafts.run, folder, "edit", op)
+        except drafts.DraftProblem as e:
+            return await asyncio.to_thread(_draft_page, room, folder, sel, str(e))
+        opened = "settings" if op.get("op") == "settings" else ""
+        return RedirectResponse(
+            f"/draft/{room}/?sel={got['sel']}" + (f"&open={opened}" if opened else ""),
+            status_code=303,
+        )
 
     @app.get("/f/{name}")
     async def flow_root(name: str):

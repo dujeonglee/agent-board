@@ -316,13 +316,14 @@ setInterval(function () {
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
 
 
-def page(title: str, crumbs: str, body: str) -> str:
+def page(title: str, crumbs: str, body: str, script: str = REFRESH) -> str:
+    """시안의 판 하나 — 흐름 화면은 몇 초마다 다시 그린다(``REFRESH``), 흐름의 초안 화면은 자기 것을 준다."""
     return (
         "<!doctype html><html><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
         f"<title>{escape(title)}</title><style>{STYLE}</style></head>"
         f"<body><main><div class='crumbs'>{crumbs}</div>"
-        f"<div class='frame'>{body}</div></main>{REFRESH}</body></html>"
+        f"<div class='frame'>{body}</div></main>{script}</body></html>"
     )
 
 

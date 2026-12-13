@@ -258,3 +258,81 @@ def test_new_flow_refuses_a_bad_name_or_template(tmp_path, lab, more, code, said
     r = new_draft(c, **more)
     assert r.status_code == code and said in r.text
     assert c.get("/api/posts").json() == []  # 방을 만들지 않는다
+
+
+def ready_draft(c: TestClient, lab: Lab) -> str:
+    """원본(시험의 seed, main)을 흐름 설정에 적어 Create 할 수 있는 초안 — 방 번호."""
+    room = new_draft(c).json()["room"]
+    r = c.post(
+        f"/draft/{room}/edit",
+        data={
+            "op": "settings",
+            "sel": "0",
+            "seed": str(lab.tmp / "seed"),
+            "base": "main",
+        },
+        follow_redirects=False,
+    )
+    assert (
+        r.status_code == 303
+        and r.headers["location"] == f"/draft/{room}/?sel=0&open=settings"
+    )
+    return room
+
+
+def test_the_draft_screen_draws_the_steps_and_follows_the_mockup(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    html = c.get(f"/draft/{room}/").text
+    assert "<h1>wifi</h1><span class='chip stop'>Draft</span>" in html
+    assert "<button disabled>Create</button>" in html
+    assert "set the git address and the base branch in Flow settings" in html
+    for name in ("report", "verify", "patch", "review", "ci", "summary", "approve"):
+        assert f">{name}</text>" in html
+    assert (
+        html.count("stroke-dasharray='4 3'") == 4
+    )  # verify·review·ci·approve 의 되돌림
+    assert "solid: next step · dashed: return" in html
+    assert "<h2>Step: report</h2>" in html and "Write prompt and script" not in html
+    assert "<button class='primary' disabled>Write again</button>" in html
+    assert c.get("/draft/nope/").status_code == 404
+
+
+def test_settings_make_it_ready_and_a_new_text_turns_create_off(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    html = c.get(f"/draft/{room}/?sel=0&open=settings").text
+    assert "<p class='sentence'>Ready to create</p>" in html
+    assert (
+        f"<form method='get' action='/draft/{room}/create'><button class='primary'>Create</button>"
+        in html
+    )
+    assert c.get("/api/drafts").json()["drafts"][0]["ok"] is True
+    c.post(f"/draft/{room}/edit", data={"op": "step", "sel": "1", "about": "changed"})
+    html = c.get(f"/draft/{room}/?sel=1").text
+    assert "<button disabled>Create</button>" in html
+    assert "1 step has no prompt or script yet: verify" in html
+    assert "verify · not written" not in html and "patcher · not written" in html
+
+
+def test_a_refused_edit_says_why_on_the_screen(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    r = c.post(f"/draft/{room}/edit", data={"op": "step", "sel": "2", "name": "review"})
+    assert r.status_code == 409 and "There is already a step named review" in r.text
+
+
+def test_returns_checked_on_the_screen_become_the_tables_back(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    c.post(
+        f"/draft/{room}/edit",
+        data={"op": "step", "sel": "3", "has_back": "1", "back": ["report", "patch"]},
+    )
+    table = (tmp_path / "ws" / room / "draft" / "flow" / "flow.toml").read_text()
+    assert 'back = ["report", "patch"]' in table
+    c.post(f"/draft/{room}/edit", data={"op": "step", "sel": "3", "has_back": "1"})
+    steps = json.loads((tmp_path / "ws" / room / "draft" / "steps.json").read_text())[
+        "steps"
+    ]
+    assert steps[3]["back"] == []

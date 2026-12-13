@@ -16,9 +16,9 @@ if sys.argv[1:2] == ["serve"]:
 
     serve.main(sys.argv[2:])
 elif sys.argv[1:2] == ["draft"]:  # 흐름의 초안 — 흐름이 없어도 돈다
-    from agent_board.flow import draft
+    from agent_board.flow import draft_page
 
-    draft.main(sys.argv[2:])
+    draft_page.main(sys.argv[2:])
 else:
     from agent_board.flow import flow
 
