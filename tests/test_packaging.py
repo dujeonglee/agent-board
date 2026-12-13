@@ -77,10 +77,12 @@ class TestWheel:
         }
         assert want and want <= names
         assert "agent_board/flow/flows/code-improve/flow.toml" in want
-        # 흐름의 스크립트는 실행 비트를 가진 채 실린다 — init 이 그대로 복사하고 표가 실행 가능한지 본다
+        # 흐름의 스크립트는 실행 비트를 가진 채 실린다 — init 이 그대로 복사하고 표가 실행 가능한지 본다.
+        # `_` 로 시작하는 것(스크립트들이 함께 쓰는 모듈 `_flowlib.py`)은 단계가 아니라 실행 파일이 아니다
         modes = {
             i.filename: i.external_attr >> 16
             for i in zipfile.ZipFile(wheel).infolist()
             if "/scripts/" in i.filename
+            and not i.filename.rsplit("/", 1)[1].startswith("_")
         }
         assert modes and all(m & 0o111 for m in modes.values()), modes
