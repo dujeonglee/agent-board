@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""assign-lens-area — 첫 단계의 `assign`: 새 건의 배정 글을 표준 출력에 쓴다(엔진이 건에 남긴다).
+
+관점(표의 `[assign.lens.*]`)과 구역(lab.toml `areas`)은 건 번호로 돈다(_flowlib.lens_and_area). 이미 낸 건의
+제목을 함께 적어 같은 것을 다시 내지 않게 한다 — 건을 만들 때 한 번 쓰이므로 그 뒤에 낸 제목은 없다.
+표에 `broken`(망가뜨리기 브랜치)이 있으면 그것을 보는 명령을 덧붙인다."""
+
+from _flowlib import area_text, broken_of, lens_and_area, read_facts
+
+facts = read_facts()
+name, area = lens_and_area(facts, facts["case"])
+lens = facts["table"]["assign"]["lens"][name]
+print(f"  this cycle's lens: {name}; this cycle's area: {area_text(facts, area)}")
+print(f"  look for: {lens['look']}")
+print(f"  evidence it must carry: {lens['evidence']}")
+print("Already reported (open and closed) — do not report these again:")
+for c in facts["cases"]:
+    if c["title"]:
+        print(f"  #{c['n']} {c['title']} [{c['state']}]")
+if "broken" in facts["table"]:
+    print(f"See the breaking change: git diff origin/{facts['base_branch']}...origin/{broken_of(facts)}")

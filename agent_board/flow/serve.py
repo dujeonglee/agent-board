@@ -91,8 +91,10 @@ class Instance:
         """화면과 `/api/state` 가 함께 쓰는 값 — 엔진의 view 에 배차의 한 문장을 더한다."""
         return {**self.engine("view"), "sentence": self.sentence}
 
-    def human(self, n: int, command: str, note: str) -> str | None:
-        """사람의 명령 하나 — `FORGE_ROLE=human forge <command> [FILE]` 그대로. 거절이면 그 문장.
+    def human(self, n: int, command: str, note: str, to: str = "") -> str | None:
+        """사람의 명령 하나 — `FORGE_ROLE=human forge <command> [<to>] [FILE]` 그대로. 거절이면 그 문장.
+
+        ``to`` 는 갈 곳이 여럿인 되돌림의 갈 곳(버튼마다 하나).
 
         화면의 사유 칸은 버튼들이 함께 쓴다 — 엔진이 글을 받지 않는다고 말하는 명령에는 넘기지 않는다."""
         try:
@@ -105,7 +107,7 @@ class Instance:
         if not takes.get(command, True):
             note = ""
         with tempfile.TemporaryDirectory() as tmp:
-            args = [command]
+            args = [command, *([to] if to else [])]
             if note.strip():
                 (Path(tmp) / "reason.md").write_text(note)
                 args.append(str(Path(tmp) / "reason.md"))
@@ -407,14 +409,18 @@ def note_block(e: dict) -> str:
 
 def case_page(c: dict, base: str, lab: str, error: str = "", reason: str = "") -> str:
     n = c["n"]
+    # 배정 글의 첫 줄(관점·구역이 있던 자리) — 전문은 `forge show` 에 있다
+    first = c["assignment"].strip().splitlines()[0] if c["assignment"].strip() else ""
     head = (
         f"<div class='bar'><h1>#{n} {escape(c['title'] or '(untitled)')}</h1></div>"
         f"<p class='mute' style='margin:4px 0 0'>step: <b style='color:var(--fg)'>"
-        f"{escape(c['state'])}</b> · lens: {escape(c['lens'])} · area: {escape(c['area'])}</p>"
+        f"{escape(c['state'])}</b>{' · ' + escape(first) if first else ''}</p>"
     )
     if c["commands"]:
         # 결정: 사유 칸 하나를 버튼들이 함께 쓴다. 무엇을 거절할지는 엔진이 정한다(글이 필요한데 비었으면 409)
-        needs = [cmd["name"].title() for cmd in c["commands"] if cmd["file"]]
+        needs = list(
+            dict.fromkeys(cmd["name"].title() for cmd in c["commands"] if cmd["file"])
+        )
         textarea = (
             f"<textarea name='note' placeholder='Reason (needed for {' and '.join(needs)})'>"
             f"{escape(reason)}</textarea>"
@@ -423,7 +429,8 @@ def case_page(c: dict, base: str, lab: str, error: str = "", reason: str = "") -
         )
         buttons = "".join(
             f"<button formaction='{base}/case/{n}/{escape(cmd['name'])}'"
-            f"{' class=primary' if cmd['name'] == 'accept' else ''}>"
+            + (f" name='to' value='{escape(cmd['to'])}'" if "to" in cmd else "")
+            + f"{' class=primary' if cmd['name'] == 'accept' else ''}>"
             f"{escape(cmd['label'])}</button>"
             for cmd in c["commands"]
         )
@@ -558,7 +565,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             elif m and m.group(2) in inst.engine("view")["verbs"]:
                 n, command = int(m.group(1)), m.group(2)
                 note = form.get("note", [""])[0]
-                refused = inst.human(n, command, note)
+                refused = inst.human(n, command, note, form.get("to", [""])[0])
                 if refused is None:
                     self.see_other(f"{inst.base}/case/{n}")
                     return

@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""files-in-area — 만들기의 `nothing`: "없다" 에는 본 것을 적는다.
+
+글에 적힌 파일이 이 건의 구역 안에 실제로 있어야(방의 복제본 `<workspace>/repo` 에서) 받는다. 몇 개가
+필요한지는 표의 `limits.pass_files`."""
+
+import re
+from pathlib import Path
+
+from _flowlib import area_text, fail, in_area, lens_and_area, read_facts
+
+facts = read_facts()
+settings = facts["settings"]
+src, ext, want = settings["source"], settings["ext"], facts["table"]["limits"]["pass_files"]
+_lens, area = lens_and_area(facts, facts["case"])
+repo = Path(facts["workspace"]) / "repo"
+read = {
+    p
+    for p in re.findall(rf"{re.escape(src)}/[\w./-]+{re.escape(ext)}", facts["note"])
+    if in_area(facts, p, area) and (repo / p).is_file()
+}
+if len(read) < want:
+    fail(
+        f"saying there is nothing needs at least {want} existing files of this cycle's area "
+        f"({area_text(facts, area)}) as full paths like {src}/…/name{ext}, each with why it holds "
+        f"nothing; the note names {len(read)}. Read the area, then submit or say nothing."
+    )

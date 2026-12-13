@@ -38,11 +38,12 @@ base = "scsc-mx-dev"                               # 원본의 기준 브랜치(
 
 - 흐름이 당겨 오고 변경을 보내는 원본의 브랜치다. **필수** — 없으면 엔진이 한 문장으로 거절한다(`main` 으로 짐작하지
   않는다).
-- 엔진의 모든 자리가 이 값으로 돈다: `forge init` 의 clone, 검사(브랜치가 기준 브랜치에 얹히는가, 바꾼 파일), CI 의 병합·
-  "수정 없이는 실패"·"망가뜨리면 실패", `forge show` 의 diff 안내, 건 화면의 Changes(`<건 브랜치> against <base>`), 스크립트에
-  주는 `base_branch`.
-- 역할 글(`roles/*.md`)은 `{base}` 로 쓴다 — `forge role-text` 가 `{source}`·`{ext}` 와 같은 길로 채운다
-  (`git diff origin/{base}...HEAD`).
+- 엔진의 자리가 이 값으로 돈다: `forge init` 의 clone, `run` 판정의 병합, `forge show` 의 diff 안내, 건 화면의
+  Changes(`<건 브랜치> against <base>`), 스크립트에 주는 `base_branch`(템플릿의 검사 스크립트가 이것을 쓴다).
+- 역할 글(`roles/*.md`)은 `{base}` 로 쓴다 — `forge role-text` 가 `lab.toml` 의 최상위 문자열 값을 모두 `{키}` 로
+  채운다(`{base}`, 템플릿의 `{source}`·`{ext}`; `git diff origin/{base}...HEAD`).
+- 엔진이 `lab.toml` 에서 읽는 키는 `flow`·`seed`·`base`·`open_cases`·`[rooms]` 뿐이다. 나머지(`source`·`ext`·`areas`·
+  `python`·`[ci]` …)는 흐름의 스크립트가 사실 `settings` 로 받아 읽는다.
 
 ## 흐름의 정의는 흐름마다
 
@@ -66,18 +67,109 @@ start = ["scripts/pull-merge"]   # 건을 시작하기 전에 차례로 돈다(�
 - 열린 건 상한에 걸려 어차피 시작하지 못할 때는 돌리지 않는다.
 - 표를 읽을 때 파일이 있고 실행 가능한지 본다(없으면 표 오류).
 
-### 스크립트 계약
+### 스크립트 계약 — 일을 가리키는 키 모두
 
-- **입력**: 표준 입력으로 JSON 한 덩어리 — 사실만. `flow`(흐름 이름), `template`(템플릿 이름), `flow_dir`(흐름 폴더),
-  `repo`(bare 저장소), `seed`(`lab.toml` 의 원본 주소), `base_branch`(`lab.toml` 의 `base`). 판정의 `do` 스크립트는
-  여기에 `case`(번호), `title`, `case_branch`, `description`(그 판정이 되돌리는 만들기 단계에 마지막으로 낸 글 — 변경의
-  설명)을 더 받는다.
-- **결과**: 종료 코드 0 이면 성공. 0 이 아니면 실패이고, **표준 오류의 마지막 줄이 이유**다(한 줄, 영어).
+표에서 일을 가리키는 키는 모두 **흐름 폴더 기준 스크립트 경로의 목록**이다(v1.55.0). 엔진 안에는 단계가 하는 일이
+없다 — 엔진은 순서·상태·되돌림·상한과 장부만 안다.
+
+| 키 | 어디에 | 언제 | 성공(0) | 실패 |
+|---|---|---|---|---|
+| `start` | 표 머리 | 건을 만들기 전 | 건을 만든다 | 만들지 않는다 |
+| `assign` | 첫 단계 | 건을 만들 때, `start` 뒤 | 표준 출력이 그 건의 **배정 글**로 장부에 남는다 | 건을 만들지 않는다 |
+| `check` | 만들기 단계 | `submit` 때 | 받는다 | 받지 않고 까닭을 말한다(사건을 남기지 않는다) |
+| `nothing` | 만들기 단계 | `nothing` 때(되돌림 뒤가 아니면) | 건을 닫는다 | 받지 않고 까닭을 말한다 |
+| `run` | 스크립트 판정 | 그 단계 차례 | 전부 0 이면 `accept` | 첫 실패에서 멈추고 `return` |
+| `do` | 판정 | `accept` 때 | 받아들인다, 표준 출력이 사건의 글에 붙는다 | 그 까닭으로 되돌린다 |
+
+배정 글은 `forge next`(첫 단계의 방)와 `forge show` 에 전문이, `forge status` 와 건 화면의 `step: … ·` 줄에는 첫 줄이
+보인다.
+
+- **입력**: 표준 입력으로 JSON 한 덩어리 — 사실만. 모든 키가 같은 모양을 받고, 그 키에 해당 없는 것은 빠진다.
+  - 언제나: `flow`(흐름 이름), `template`(템플릿 이름), `flow_dir`(흐름의 정의 폴더 `<이름>/flow`), `repo`(bare 저장소),
+    `seed`(원본 주소), `base_branch`(`lab.toml` 의 `base`), `settings`(`lab.toml` 전체), `table`(`flow.toml` 전체).
+    스크립트는 자기 키(`source`·`areas`·`[ci]`·`[assign.lens.*]`·`limits.pass_files`·`broken` …)를 여기서 읽는다 —
+    엔진은 그 키들을 모른다.
+  - 건이 있으면: `case`(번호), `title`, `case_branch`, `assignment`(배정 글).
+  - `assign`: `case`(만들 건의 번호), `cases`(모든 건의 `{n, title, state}`).
+  - `check`·`nothing`: `note`(방이 낸 글), `workspace`(방의 작업 폴더 — 그 안의 `repo/` 가 방의 복제본).
+  - `run`: `worktree`(엔진이 준비한 작업 복제본 — 건의 브랜치를 기준 브랜치와 병합한 상태), `log`(건의 로그 파일).
+  - `do`: `description`(그 판정이 되돌리는 만들기 단계에 마지막으로 낸 글 — 변경의 설명).
+- **결과**: 종료 코드 0 이면 성공, 0 이 아니면 실패.
+- **한 줄 계약: 표준 출력은 스크립트가 기록에 남기는 말이고, 실패하면 표준 오류의 마지막 줄이 까닭이다**(한 줄, 영어).
+  기록은 앞뒤 공백을 떼고 4000자까지(엔진의 `SCRIPT_SAID_MAX`, 넘으면 자르고 그렇게 적는다). 키마다 기록이 가는 곳:
+  `assign` 은 건의 배정 글(성공할 때), `do` 는 받아들임 사건의 글(성공할 때), `run` 은 판정 글의 결과 표 행(통과하든
+  실패하든 — 행 없이 실패하면 엔진이 그 까닭을 한 행으로 쓴다). `check`·`nothing` 은 실패하면 사건이 없으니 기록도 없고,
+  `start` 는 건이 생기기 전이라 기록할 곳이 없다.
 - **인터프리터**: 엔진은 스크립트에 주는 `PATH` 맨 앞에 자기 파이썬(`sys.executable`)의 폴더를 둔다 — `#!/usr/bin/env
   python3` 는 엔진이 도는 그 인터프리터(3.11 이상)로 잡힌다. 환경의 나머지는 그대로이고, 다른 언어의 스크립트와는 상관없다.
-- **시간 상한**: 300초(엔진의 `SCRIPT_TIMEOUT_S`). 넘으면 실패이고 이유는 `<script> timed out after 300 s`.
+- **시간 상한**: 키마다, 엔진의 한 표(`SCRIPT_TIMEOUT_S`) — `run` 2400초(CI), 나머지(`start`·`assign`·`check`·
+  `nothing`·`do`) 300초. 넘으면 실패이고 까닭은 `<script> timed out after <N> s (the <key> limit)`.
 - 스크립트는 건의 상태를 바꾸지 않는다 — 엔진이 성공·실패를 보고 자기 규칙대로 한다. 엔진은 스크립트가 무엇을
   하는지 모른다.
+
+### 옛 이름은 거절된다
+
+v1.55.0 앞의 엔진 안 이름(`check = ["branch_pushed"]` 등)이나 `assign = true` 는 표 오류다. 문장이 무엇을 쓸지
+말한다 — 템플릿에 같은 일을 하는 스크립트가 있으면 그것을 복사해 쓰라고(`copy scripts/branch-pushed from the code-improve
+template and write "scripts/branch-pushed"`). 호환층은 없다. 옮기는 법:
+
+| 옛 표 | 새 표 (스크립트는 템플릿의 `scripts/` 에서 흐름의 `flow/scripts/` 로 복사) |
+|---|---|
+| `assign = true` | `assign = ["scripts/assign-lens-area"]` |
+| `check = ["branch_pushed"]` | `check = ["scripts/branch-pushed"]` |
+| `check = ["tests_only"]`, `["broken_pushed"]` | `"scripts/tests-only"`, `"scripts/broken-pushed"` |
+| `nothing = ["files_in_area"]` | `nothing = ["scripts/files-in-area"]` |
+| `run = ["ci_steps", "fails_without_fix"]` | `run = ["scripts/ci-steps", "scripts/fails-without-fix"]` |
+| `run = [..., "fails_when_broken"]` | `"scripts/fails-when-broken"` |
+
+`scripts/_flowlib.py`(템플릿의 스크립트들이 함께 쓰는 것)도 함께 복사한다.
+
+### 옛 장부 옮기기 (v1.55.0)
+
+장부가 두 군데 바뀌었다: 건의 `lens`·`area` 열 → `assignment`(배정 글), 사건에 `back`(되돌림이 가려던 곳, 아래 "되돌림이
+갈 곳"). 옛 장부(`state/ledger.db`)를 열면 엔진이 한 문장으로 거절한다 — `… was written by an older agent-board (it has no
+cases.assignment or events.back); move it by hand (docs/FLOW.md) or start a new ledger`. 옮기는 코드는 없다. v1.54.0 의
+장부는 흐름을 멈춘 뒤 한 번에 이렇게 옮긴다(`DROP COLUMN` 은 SQLite 3.35 이상):
+
+```sql
+-- 건: 배정 글. 열린 건마다 적는다 — 화면·show 에 보이는 글일 뿐, 검사는 건 번호로 다시 계산한다
+ALTER TABLE cases ADD COLUMN assignment TEXT NOT NULL DEFAULT '';
+UPDATE cases SET assignment = 'this cycle''s lens: <lens>; this cycle''s area: <area 글>' WHERE n = <열린 건>;
+ALTER TABLE cases DROP COLUMN lens;   -- 남기면 새 건을 만들 때 NOT NULL 로 실패한다
+ALTER TABLE cases DROP COLUMN area;
+
+-- 사건: 되돌림이 가려던 곳. 만들기 단계로 간 되돌림(판정·사람·needs-human·do 실패)은 to_state 가 곧 갈 곳
+ALTER TABLE events ADD COLUMN back TEXT NOT NULL DEFAULT '';
+UPDATE events SET back = to_state
+ WHERE name LIKE '% return' AND to_state NOT IN ('needs-human', 'closed');
+
+-- 상한에 닿아 needs-human·closed 로 간 되돌림은 그 판정의 하나뿐인 back(표에서) — 흐름마다 자기 장부에서만
+-- code-improve: verify → report(back 없음 = 가장 가까운 앞의 만들기), review·ci → patch
+UPDATE events SET back = 'report' WHERE name = 'verify return' AND to_state IN ('needs-human', 'closed');
+UPDATE events SET back = 'patch' WHERE name IN ('review return', 'ci return') AND to_state IN ('needs-human', 'closed');
+-- test-reinforce: ci·review → test
+UPDATE events SET back = 'test' WHERE name IN ('ci return', 'review return') AND to_state IN ('needs-human', 'closed');
+```
+
+사람 판정의 되돌림은 상한이 없어 언제나 만들기로 가므로 두 번째 `UPDATE` 가 채운다. 되돌림이 아닌 사건의 `back` 은 빈 글
+그대로다. 표를 고쳐 쓴 흐름은 판정마다의 `back` 을 그 표에서 읽어 마지막 줄들을 맞춘다.
+
+### 템플릿의 스크립트
+
+| 스크립트 | 키 | 하는 일 |
+|---|---|---|
+| `assign-lens-area` | `assign` | 관점(표의 `[assign.lens.*]`)×구역(`lab.toml` 의 `areas`)을 건 번호로 돌려 배정 글을 쓴다 — 이미 낸 건의 제목, 표에 `broken` 이 있으면 그것을 보는 명령도. 건을 만들 때 한 번 쓰이므로 그 뒤에 낸 제목은 없다 |
+| `branch-pushed` | `check` | 건의 브랜치가 흐름의 저장소에 있다 |
+| `tests-only` | `check` | 건의 브랜치는 `[ci] test_dir` 아래만 바꾼다 |
+| `broken-pushed` | `check` | 망가뜨리기 브랜치(표의 `broken`)가 있고, 소스만 바꾸고, 기준 브랜치에 얹힌다 |
+| `files-in-area` | `nothing` | "없다" 의 글이 구역 안의 실제 파일을 `limits.pass_files` 개 이상 적었다 |
+| `ci-steps` | `run` | `lab.toml` `[ci]` 의 단계를 차례로(첫 실패에서 멈춤, 단계마다 40분 상한) |
+| `fails-without-fix` | `run` | 패치의 테스트가 기준 브랜치의 코드에서 실패한다(관점의 `keeps_behaviour` 면 건너뜀) |
+| `fails-when-broken` | `run` | 새 테스트가 기준 브랜치에서 통과하고 망가뜨리기를 얹으면 실패한다 |
+
+템플릿의 스크립트들은 `scripts/_flowlib.py` 를 함께 쓴다 — 이름의 `_`, `.py`, 실행 권한 없음이 단계의 스크립트가
+아니라는 표시다(표가 가리키지 않고, 엔진의 실행 파일 검사에도 걸리지 않는다). **관점·구역은 건 번호로 다시 계산하므로
+(`_flowlib.lens_and_area`), `areas` 나 관점을 고치면 열려 있는 건이 계산하는 관점·구역(검사가 보는 것)도 바뀐다.**
 
 ### 병합이냐 덮어쓰기냐는 흐름이 정한다
 
@@ -216,6 +308,30 @@ Stop 은 배차를 끄고(`state/started` 를 지운다), 그 흐름에서 **일
 `"model"`·`"script"`·`"human"`). 상태·차례·명령(`submit`·`nothing`·`escalate`, `accept`·`return`·`drop`)·
 되돌림·상한은 엔진이 단계에서 만들어 낸다. 마지막 단계는 사람의 판정이다. 자세한 규칙은
 `agent_board/flow/flow.py` 머리의 설명과 두 템플릿을 본다.
+
+### 되돌림이 갈 곳: `back`
+
+판정의 `back` 은 **앞의 만들기 단계 하나 또는 그 목록**이다. 없으면 가장 가까운 앞의 만들기 하나다(지금까지와 같다).
+되돌림은 앞으로만 가고, 앞으로 가는 갈림길은 없다.
+
+- **하나면** 지금과 글자까지 같다 — `forge return FILE`, 버튼 하나(`labels.return` 의 글자), 판정 글.
+- **여럿이면** 되돌리는 쪽이 언제나 갈 곳을 적는다. 고르는 기본값은 어디에도 없다.
+
+| 되돌리는 쪽 | 갈 곳을 적는 법 |
+|---|---|
+| 모델 | `forge return <step> FILE`. 이름이 없거나 허용 안 된 단계면 허용된 이름을 말하며 거절한다. `next` 의 사용법은 `forge return <step> FILE`, 역할 글의 명령 표는 갈 곳마다 한 줄 |
+| 스크립트 판정 | `run` 의 항목을 `{ script = "scripts/x", back = "patch" }` 로 — 실패한 항목의 `back` 으로 간다. 엔진의 병합 실패(건의 브랜치가 기준 브랜치에 얹히지 않음)는 판정의 `merge_back = "<step>"` 으로 간다 |
+| `do` 의 실패 | `do` 의 항목도 `{ script, back }` — `run` 과 같은 규칙 |
+| 사람 | 건 화면에 갈 곳마다 버튼 하나(`Return to <step>`). `labels.return` 은 갈 곳이 하나일 때만 쓴다 |
+
+갈 곳이 여럿인데 `back` 없는 `run`·`do` 항목, `merge_back` 없는 스크립트 판정, `labels.return` 은 표를 읽을 때 거절된다.
+적힌 곳은 언제나 그 판정의 `back` 안의 하나다.
+
+- **횟수**는 되돌아간 만들기 단계마다 따로 센다(사람의 되돌림은 세지 않는다). 상한에 닿으면 그 단계의 `over` — 그래서
+  건은 끝나거나 사람에게 온다.
+- 장부의 되돌림 사건은 **가려던 곳을 `back` 열에 적는다** — 갈 곳이 하나든 여럿이든, 상한에 닿아 needs-human·closed 로
+  간 되돌림도. 횟수와 "needs-human 에서 사람이 돌려보내는 곳" 은 이 열만 읽는다. 사건 이름은 언제나 `"<판정> return"`.
+- `do` 의 사실 `description` 은 그 판정의 `back` 단계들 가운데 어디에든 가장 최근에 낸 글이다(갈 곳이 하나면 지금과 같다).
 
 ## 건 화면의 결정
 

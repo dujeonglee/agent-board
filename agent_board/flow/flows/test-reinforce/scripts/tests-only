@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""tests-only — 만들기의 `check`: 건의 브랜치는 테스트만 더하거나 고친다(lab.toml `[ci] test_dir` 아래)."""
+
+from _flowlib import changed_in_repo, fail, read_facts
+
+facts = read_facts()
+branch, test_dir = facts["case_branch"], facts["settings"]["ci"]["test_dir"]
+files = changed_in_repo(facts, branch)
+if not files:
+    fail(f"{branch} changes nothing")
+others = [f for f in files if not f.startswith(f"{test_dir}/")]
+if others:
+    fail(f"{branch} may change only files under {test_dir}/; it also changes: {', '.join(others[:10])}")

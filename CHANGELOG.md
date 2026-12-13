@@ -1,5 +1,46 @@
 # Changelog
 
+## [1.55.0] - 2026-12-14
+
+> **실험 기능(흐름).** 이 판에서 이미 있는 흐름이 옮길 것: 표의 네 키(`assign`·`check`·`nothing`·`run`)를 스크립트
+> 경로로 바꾸고, 그 스크립트와 `scripts/_flowlib.py` 를 템플릿에서 흐름의 `flow/scripts/` 로 복사하고, 장부를 옮긴다 —
+> 건의 `lens`·`area` → `cases.assignment`, 사건에 `events.back`. 옛 장부는 엔진이 한 문장으로 거절한다(옮기는 코드는
+> 없다, 옮기는 SQL 은 docs/FLOW.md).
+
+### Changed — 단계가 하는 일은 모두 흐름의 스크립트
+
+- 표에서 일을 가리키는 키 여섯(`start`·`assign`·`check`·`nothing`·`run`·`do`)이 모두 흐름 폴더 기준 스크립트 경로의
+  목록이고 한 계약으로 돈다: 사실은 표준 입력(JSON), 종료 코드 0 이 성공, 표준 출력은 기록에 남기는 말, 실패하면
+  표준 오류의 마지막 줄이 까닭. 엔진 안의 검사 이름(`branch_pushed`·`files_in_area`·`tests_only`·`broken_pushed`·
+  `ci_steps`·`fails_without_fix`·`fails_when_broken`)과 관점×구역 배정은 없어지고, 같은 일을 하는 스크립트가 두 템플릿에
+  있다. 방이 읽는 까닭 문장과 스크립트 판정의 결과 표는 글자 그대로다.
+- `assign` 은 건을 만들 때(`start` 뒤) 한 번 돌고, 표준 출력이 건의 배정 글로 남는다(`next`·`show` 에 전문, `status`·
+  건 화면에 첫 줄). 실패하면 건을 만들지 않는다. 배정 글의 "이미 낸 것" 은 건을 만들 때까지의 제목이다.
+- 스크립트가 받는 사실에 `settings`(lab.toml)·`table`(flow.toml)·건의 `assignment` 와 키마다의 `note`·`workspace`
+  (check·nothing)·`cases`(assign)·`worktree`·`log`(run)가 더해진다. `flow_dir` 은 흐름의 정의 폴더다.
+- 시간 상한은 키마다 한 표: `run` 2400초, 나머지 300초. 시간 초과 문장이 쓰인 상한을 말한다.
+- 엔진이 `lab.toml` 에서 읽는 키는 `flow`·`seed`·`base`·`open_cases`·`[rooms]` 뿐이다. 역할 글의 `{키}` 는 `lab.toml` 의
+  최상위 문자열 값 모두로 채운다.
+- 옛 이름이나 `assign = true` 는 무엇을 쓸지 한 문장으로 거절한다. 옮기는 표는 docs/FLOW.md.
+
+### Added — 되돌림이 갈 곳 여럿
+
+- 판정의 `back` 은 앞의 만들기 단계 하나 또는 그 목록이다(없으면 지금처럼 가장 가까운 앞의 만들기). 하나면 지금과 글자까지
+  같다. 여럿이면 고르는 기본값 없이 되돌리는 쪽이 언제나 갈 곳을 적는다: 모델은 `forge return <step> FILE`(없거나 허용 안 된
+  이름은 허용된 이름을 말하며 거절, `next` 의 사용법과 역할 글의 명령 표도 그렇게), 스크립트 판정과 `do` 는 항목의
+  `{ script, back }`, 엔진의 병합 실패는 판정의 `merge_back`, 사람은 건 화면에서 갈 곳마다 버튼 `Return to <step>`
+  (`labels.return` 은 갈 곳이 하나일 때만). 갈 곳이 빠진 표는 읽을 때 거절한다.
+- 되돌림은 앞으로만 가고, 횟수는 되돌아간 만들기 단계마다 따로 센다.
+
+### Changed — 장부
+
+- 건: `lens`·`area` 열 → `assignment`(배정 글).
+- 사건: `back` 열 — 모든 되돌림이 가려던 곳을 적는다(상한에 닿아 needs-human·closed 로 가도). 되돌림 횟수와 needs-human
+  에서 사람이 돌려보내는 곳은 이 열만 읽는다. 사건 이름은 그대로 `"<판정> return"`.
+- `do` 의 사실 `description` 은 그 판정의 `back` 단계들 가운데 가장 최근에 낸 글이다(갈 곳이 하나면 지금과 같다).
+- 옛 장부는 한 검사가 거절한다: `… was written by an older agent-board (it has no cases.assignment or events.back);
+  move it by hand (docs/FLOW.md) or start a new ledger`.
+
 ## [1.54.0] - 2026-12-13
 
 > **실험 기능(흐름).** 이 판의 흐름은 `lab.toml` 에 `base` 가 있어야 뜬다 — 기존 흐름은 한 줄을 더한다.
