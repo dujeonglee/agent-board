@@ -239,6 +239,8 @@ def engine_says(folder: Path) -> str | None:
 
 def seed_says(seed: str, base: str) -> str | None:
     """원본에 기준 브랜치가 있는가(`git ls-remote`) — 입력을 기다리지 않는다(사용자의 ssh 명령은 그대로 쓴다)."""
+    if not seed or not base:
+        return "set the git address and the base branch in Flow settings"
     ssh = os.environ.get("GIT_SSH_COMMAND", "ssh")
     env = {
         **os.environ,
@@ -265,14 +267,35 @@ def seed_says(seed: str, base: str) -> str | None:
     return None
 
 
+def start(folder: Path, given: dict) -> dict:
+    """새 초안 — 입력의 `{template, name, seed, base, rooms}` 로 템플릿에서 시작하고 검사한다."""
+    if not (TEMPLATES / given["template"] / "flow.toml").is_file():
+        raise DraftError(f"there is no flow template named {given['template']!r}")
+    folder.mkdir(parents=True, exist_ok=True)
+    from_template(folder, given["template"], given)
+    return check(folder)
+
+
 def main(args: list[str]) -> None:
-    """`python -m agent_board.flow draft <초안 폴더> <동사>` — 보드가 부른다(보드는 엔진 패키지를 import 하지 않는다)."""
+    """`python -m agent_board.flow draft <초안 폴더> <동사>` — 보드가 부른다(보드는 엔진 패키지를 import 하지 않는다).
+
+    입력이 있는 동사는 표준 입력에서 JSON 을 읽는다. 결과는 표준 출력의 JSON, 못 하면 종료 코드 2 와 한 문장."""
     if len(args) != 2 or args[1] not in VERBS:
         sys.exit(
             f"usage: python -m agent_board.flow draft FOLDER {{{'|'.join(VERBS)}}}"
         )
-    folder = Path(args[0])
-    print(json.dumps(VERBS[args[1]](folder)))
+    folder, verb = Path(args[0]), VERBS[args[1]]
+    try:
+        out = (
+            verb(folder, json.load(sys.stdin))
+            if args[1] in TAKES_INPUT
+            else verb(folder)
+        )
+    except DraftError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps(out))
 
 
-VERBS = {"check": check}
+VERBS = {"check": check, "start": start}
+TAKES_INPUT = {"start"}

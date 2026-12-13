@@ -31,6 +31,7 @@ from pydantic import BaseModel
 from agent_board import (
     __version__,
     admin,
+    drafts,
     instances,
     knobs_spec,
     models_registry,
@@ -250,6 +251,16 @@ class NewPost(BaseModel):
     endpoint: str | None = None
     # 흐름의 방이면 그 소속 (v1.51.0) — 흐름 인스턴스가 방을 만들 때 준다. 일반 글은 없다.
     flow: FlowRef | None = None
+
+
+class NewDraft(BaseModel):
+    """흐름의 초안 (v1.56.0) — 보통의 새 방 폼(주제·서버·모델·노브)에 흐름의 이름과 템플릿을 더한 것."""
+
+    name: str
+    template: str
+    topic: str = ""
+    knobs: dict = {}
+    endpoint: str | None = None
 
 
 class ForceActive(BaseModel):
@@ -587,6 +598,58 @@ def create_app(
     @app.get("/api/flows")
     async def list_flows():
         return await flows.rows()
+
+    # ── 흐름의 초안 (v1.56.0) — 흐름을 만드는 방의 작업 폴더 `draft/`. 보드는 저장하지 않는다(파일에서 그린다).
+    @app.get("/api/drafts")
+    async def list_drafts():
+        return {
+            "templates": drafts.templates(),
+            "drafts": drafts.rows(config, store.list_posts()),
+        }
+
+    @app.post("/api/drafts")
+    async def new_draft(body: NewDraft):
+        """`+ New flow` — 보통의 방을 만들고 그 작업 폴더에 템플릿에서 초안을 시작한다. 못 하면 방을 되돌린다."""
+        if not drafts.NAME.fullmatch(body.name):
+            raise HTTPException(
+                status_code=400,
+                detail="A flow name is lowercase letters, digits and dashes (up to 40)",
+            )
+        if body.name in flows.names():
+            raise HTTPException(
+                status_code=409, detail=f"There is already a flow named {body.name}"
+            )
+        if body.template not in drafts.templates():
+            raise HTTPException(
+                status_code=400,
+                detail=f"There is no flow template named {body.template}",
+            )
+        post = await create_post(
+            NewPost(
+                topic=body.topic.strip() or f"New flow {body.name}",
+                knobs=body.knobs,
+                endpoint=body.endpoint,
+            )
+        )
+        given = {
+            "template": body.template,
+            "name": body.name,
+            "seed": "",
+            "base": "",
+            "rooms": {
+                "endpoint": post["endpoint"],
+                "model": post["knobs"]["model"],
+                "thinking": post["knobs"].get("thinking", "off"),
+                "roles": {},
+            },
+        }
+        folder = drafts.folder_of(config, post["post_id"])
+        try:
+            await asyncio.to_thread(drafts.run, folder, "start", given)
+        except drafts.DraftProblem as e:
+            await delete_post(post["post_id"])
+            raise HTTPException(status_code=400, detail=str(e)) from None
+        return drafts.rows(config, [store.get(post["post_id"])])[0]
 
     @app.get("/f/{name}")
     async def flow_root(name: str):

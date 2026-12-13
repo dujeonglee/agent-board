@@ -12,6 +12,10 @@
   const $newAdv = document.getElementById("new-adv");
   const $newKnobs = document.getElementById("new-knobs");
   const $sameTab = document.getElementById("same-tab");
+  const $newFlow = document.getElementById("new-flow");
+  const $flowFields = document.getElementById("new-flow-fields");
+  const $flowName = document.getElementById("new-flow-name");
+  const $flowTemplate = document.getElementById("new-flow-template");
 
   // "open in current page" preference persists across reloads (default: new tab)
   $sameTab.checked = localStorage.getItem("agentboard_same_tab") === "1";
@@ -395,11 +399,13 @@
   }
 
   async function load() {
-    const [flows, posts] = await Promise.all([
+    const [flows, posts, drafts] = await Promise.all([
       fetch("/api/flows").then((r) => r.json()),
       fetch("/api/posts").then((r) => r.json()),
+      fetch("/api/drafts").then((r) => r.json()),
     ]);
     renderFlows(flows);
+    renderDrafts(drafts);
     $flows.querySelectorAll(".flow-room-list").forEach((box) => (box.innerHTML = ""));
     $posts.innerHTML = "";
     // 흐름의 방은 그 흐름의 줄 아래로 — 건 번호·역할 순
@@ -435,7 +441,7 @@
 
   function renderFlows(flows) {
     const names = new Set(flows.map((f) => f.name));
-    $flows.querySelectorAll(".flow").forEach((row) => {
+    $flows.querySelectorAll(".flow[data-flow]").forEach((row) => {
       if (!names.has(row.dataset.flow)) row.remove();
     });
     flows.forEach((f) => {
@@ -461,6 +467,79 @@
         : `${f.sentence} · Open cases ${f.open} of ${f.open_cases}`;
     });
     countRooms();
+  }
+
+  // ── 흐름의 초안 (v1.56.0) — 흐름 줄과 같은 생김새에 점선(시안의 초안 줄): 📝 이름 · draft · from the room
+  // "<방>" · [Draft] [Open] [Create]. 줄은 저장하지 않는다 — 방의 `draft/steps.json` 이 있으면 그린다.
+  function renderDrafts(d) {
+    if (!$flowTemplate.options.length) {
+      $flowTemplate.innerHTML = d.templates.map((t) => `<option>${esc(t)}</option>`).join("");
+    }
+    $flows.querySelectorAll(".flow[data-draft]").forEach((row) => row.remove());
+    const target = $sameTab.checked ? "" : ' target="_blank"';
+    d.drafts.forEach((x) => {
+      const row = document.createElement("div");
+      row.className = "flow draft";
+      row.dataset.draft = x.room;
+      row.innerHTML =
+        `<div class="flow-top"><span class="flow-icon" aria-hidden="true">📝</span>` +
+        `<span class="flow-name">${esc(x.name)}</span>` +
+        `<span class="flow-kind">draft · from the room "${esc(x.room_title)}"</span>` +
+        `<span class="flow-spacer"></span><span class="flow-chip stop">Draft</span>` +
+        `<a class="flow-switch btn-ghost" href="${esc(x.url)}"${target}>Open</a>` +
+        (x.ok
+          ? `<a class="flow-switch btn-primary" href="${esc(x.create_url)}"${target}>Create</a>`
+          : `<button class="flow-switch btn-ghost" type="button" disabled>Create</button>`) +
+        `</div><div class="flow-sub${x.ok ? "" : " flow-bad"}"></div>`;
+      row.querySelector(".flow-sub").textContent = x.ok ? "Ready to create" : x.said;
+      $flows.appendChild(row);
+    });
+  }
+
+  let makingFlow = false;
+  async function newFlow() {
+    if ($flowFields.hidden) {
+      $flowFields.hidden = false;
+      $flowName.focus();
+      return;
+    }
+    const name = $flowName.value.trim();
+    if (!name) {
+      $flowName.focus();
+      return;
+    }
+    if (!$endpoint.value || !$model.value) {
+      toast("Pick a model server and a model for the flow-making room", true);
+      return;
+    }
+    if (makingFlow) return;
+    makingFlow = true;
+    $newFlow.disabled = true;
+    try {
+      const r = await fetch("/api/drafts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name,
+          template: $flowTemplate.value,
+          topic: $topic.value.trim(),
+          endpoint: $endpoint.value,
+          knobs: Object.assign({ model: $model.value }, readKnobForm($newKnobs)),
+        }),
+      });
+      if (!r.ok) {
+        const d = (await r.json().catch(() => ({}))).detail;
+        toast("New flow failed: " + (modelProblemText(d) || d || r.status), true);
+        return;
+      }
+    } finally {
+      makingFlow = false;
+      $newFlow.disabled = false;
+    }
+    $flowName.value = "";
+    $topic.value = "";
+    $flowFields.hidden = true;
+    load();
   }
 
   function roomBox(p) {
@@ -976,6 +1055,7 @@
   }
 
   $create.addEventListener("click", create);
+  $newFlow.addEventListener("click", newFlow);
   wireAdvToggle($newAdv, $newKnobs);
 
   // ── 대화방 복제 모달 (v1.21.0) ─────────────────────────

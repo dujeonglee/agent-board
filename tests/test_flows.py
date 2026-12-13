@@ -211,7 +211,50 @@ def test_f_goes_through_the_board_under_the_caddy_gateway_too(tmp_path, lab):
 # ── 흐름 만들기 (4b-1) ───────────────────────────────────────────────────
 
 
-def test_there_are_no_drafts_today(tmp_path, lab):
+def new_draft(c: TestClient, **more):
+    body = {"name": "wifi", "template": "code-improve", "knobs": {"model": "m"}, **more}
+    return c.post("/api/drafts", json=body)
+
+
+def test_new_flow_makes_a_room_with_a_draft_from_the_template(tmp_path, lab):
     c = TestClient(_app(tmp_path), base_url=BOARD_URL)
-    assert c.get("/draft/p1/").status_code == 404
-    assert c.get("/api/drafts").status_code == 404
+    assert c.get("/draft/p1/").status_code == 404  # 화면은 다음 커밋
+    r = new_draft(c, topic="")
+    assert r.status_code == 200, r.text
+    row = r.json()
+    room = row["room"]
+    assert row == {
+        "room": room,
+        "room_title": "New flow wifi",
+        "name": "wifi",
+        "template": "code-improve",
+        "ok": False,
+        "said": "set the git address and the base branch in Flow settings",
+        "url": f"/draft/{room}/",
+        "create_url": f"/draft/{room}/create",
+    }
+    folder = tmp_path / "ws" / room / "draft"
+    assert (folder / "steps.json").is_file() and (
+        folder / "flow" / "flow.toml"
+    ).is_file()
+    lab_toml = (folder / "lab.toml").read_text()
+    assert 'model = "m"' in lab_toml and 'endpoint = "home"' in lab_toml
+    got = c.get("/api/drafts").json()
+    assert got["templates"] == ["code-improve", "test-reinforce"]
+    assert got["drafts"] == [row]
+    assert room in [p["post_id"] for p in c.get("/api/posts").json()]  # 보통의 방
+
+
+@pytest.mark.parametrize(
+    ("more", "code", "said"),
+    [
+        ({"name": "Bad Name"}, 400, "lowercase letters, digits and dashes"),
+        ({"name": "t"}, 409, "There is already a flow named t"),
+        ({"template": "nope"}, 400, "There is no flow template named nope"),
+    ],
+)
+def test_new_flow_refuses_a_bad_name_or_template(tmp_path, lab, more, code, said):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    r = new_draft(c, **more)
+    assert r.status_code == code and said in r.text
+    assert c.get("/api/posts").json() == []  # 방을 만들지 않는다
