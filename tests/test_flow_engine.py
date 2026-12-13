@@ -33,8 +33,6 @@ flow = {flow}
 seed = {seed}
 open_cases = 3
 python = {python}
-port = 0
-board = "http://127.0.0.1:9"
 source = "pkg"
 ext = ".py"
 areas = [".", "sub"]
@@ -132,6 +130,9 @@ class Lab:
         (lab / "house-rules.md").write_text("## House rules\n\n- none\n")
         self.root, self.dir = root, lab
         self.pkg = pkg
+        self.board_url = (
+            "http://127.0.0.1:9"  # 흐름 인스턴스에 줄 보드 주소 — 닿지 않는 곳
+        )
         self.table = (
             lab / "flow" / "flow.toml"
         )  # init 이 템플릿에서 복사한 이 흐름의 정의
@@ -932,3 +933,9 @@ def test_a_start_script_that_is_not_there_is_a_table_error(lab: Lab) -> None:
     lab.edit_table('start = ["scripts/pull-merge"]', 'start = ["scripts/nope"]')
     why = lab.refused("status")
     assert "start names 'scripts/nope', which is not an executable file" in why
+
+
+def test_port_and_board_in_lab_toml_are_refused(lab: Lab) -> None:
+    toml = lab.dir / "lab.toml"
+    toml.write_text('port = 8791\nboard = "http://127.0.0.1:8790"\n' + toml.read_text())
+    assert "`port` and `board` are given by the board now" in lab.refused("status")

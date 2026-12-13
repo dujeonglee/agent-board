@@ -18,11 +18,14 @@ from pathlib import Path
 import pytest
 from test_flow_engine import FIX, TEST_FAILS_ON_MAIN, Lab
 
+BASE = "/f/t"  # 보드가 흐름 t 를 넘기는 길 — 화면의 링크·폼 주소가 단다
+
 
 class Serve:
     def __init__(self, lab: Lab) -> None:
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "agent_board.flow", "serve", "t"],
+            [sys.executable, "-m", "agent_board.flow", "serve", "t"]
+            + ["--port", "0", "--board", lab.board_url, "--base-path", BASE],
             cwd=lab.tmp,
             env=lab.env,
             stdout=subprocess.PIPE,
@@ -107,7 +110,8 @@ class RoomBoard:
     def __init__(self, workspaces: Path) -> None:
         self.requests: list[str] = []
         self.created: list[dict] = []
-        seen, created = self.requests, self.created
+        self.bodies: dict[str, object] = {}  # 경로 → 마지막으로 받은 본문
+        seen, created, bodies = self.requests, self.created, self.bodies
 
         class Handler(BaseHTTPRequestHandler):
             def reply(self, body) -> None:
@@ -128,6 +132,7 @@ class RoomBoard:
                 seen.append(f"POST {self.path}")
                 size = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(size) or b"null")
+                bodies[self.path] = body
                 if self.path == "/api/posts":
                     post_id = f"p{len(created) + 1}"
                     ws = workspaces / post_id
@@ -162,10 +167,7 @@ def lab(tmp_path: Path) -> Lab:
 @pytest.fixture
 def fake_board(lab: Lab):
     fb = FakeBoard()
-    toml = lab.dir / "lab.toml"
-    toml.write_text(
-        toml.read_text().replace('"http://127.0.0.1:9"', json.dumps(fb.url))
-    )
+    lab.board_url = fb.url
     yield fb
     fb.close()
 
@@ -227,11 +229,11 @@ def test_case_buttons_follow_the_state(lab: Lab, serve: Serve) -> None:
     lab.start()
     lab.to_review(1, FIX)
     html = serve.get("/case/1")
-    assert "Your decision" not in html and "formaction='/case/1/" not in html
+    assert "Your decision" not in html and "formaction='/f/t/case/1/" not in html
     lab.to_approve(1)
     html = serve.get("/case/1")
     for cmd in ("accept", "return", "drop"):
-        assert f"formaction='/case/1/{cmd}'" in html
+        assert f"formaction='/f/t/case/1/{cmd}'" in html
     assert "Checked by script" in html and "<span class='tag'>script</span>" in html
     assert "<span class='tag'>model · reviewer</span>" in html
     assert "+1" in html and "pkg/a.py" in html  # Changes
@@ -358,10 +360,7 @@ def test_a_start_failing_for_another_reason_says_that_reason(
 def test_a_new_room_is_created_with_its_flow_and_prepared(lab: Lab) -> None:
     """옛 `bin/new-room` 의 일: 글을 소속과 함께 만들고, 그 작업 폴더에 ROLE.md·repo/·tmp/ 를 준비하고, 깨운다."""
     rb = RoomBoard(lab.tmp / "ws")
-    toml = lab.dir / "lab.toml"
-    toml.write_text(
-        toml.read_text().replace('"http://127.0.0.1:9"', json.dumps(rb.url))
-    )
+    lab.board_url = rb.url
     serve = Serve(lab)
     try:
         serve.call("POST", "/start")
@@ -396,8 +395,10 @@ def test_one_form_carries_the_reason_for_all_commands(lab: Lab, serve: Serve) ->
         )
     ]
     for cmd in ("accept", "return", "drop"):
-        assert f"formaction='/case/1/{cmd}'" in form
-    assert "<button formaction='/case/1/accept' class=primary>Accept</button>" in form
+        assert f"formaction='/f/t/case/1/{cmd}'" in form
+    assert (
+        "<button formaction='/f/t/case/1/accept' class=primary>Accept</button>" in form
+    )
     # 왼쪽 열: Checked by script·Changes, 오른쪽 열: Written by models, 그 아래 History
     order = [
         "<div class='two'><div>",
@@ -483,19 +484,78 @@ class WorkingBoard(RoomBoard):
         )
 
 
-def test_stop_leaves_the_working_room_running_today(lab: Lab) -> None:
+def test_stop_stops_the_working_room_and_start_wakes_it_again(lab: Lab) -> None:
     wb = WorkingBoard(lab.tmp / "ws")
-    toml = lab.dir / "lab.toml"
-    toml.write_text(
-        toml.read_text().replace('"http://127.0.0.1:9"', json.dumps(wb.url))
-    )
+    lab.board_url = wb.url
     lab.start()
     serve = Serve(lab)
     try:
         serve.call("POST", "/start")
         serve.wait_for("A room is working: #1 finder")
         assert serve.call("POST", "/stop")[0] == 303  # 멈춤 요청은 응답 전에 끝난다
+        assert "POST /s/p9/api/stop" in wb.requests  # 방 화면의 ■ 와 같은 요청
+        assert wb.bodies["/s/p9/api/stop"] == {"scope": "main"}
+        serve.wait_for("Stopped")
+        wb.created[-1]["status"] = "running"  # 턴이 멈춘 방
+        serve.call("POST", "/start")
+        serve.wait_for("Woke #1 finder")  # 같은 방을 다시 깨워 잇는다
+        assert "POST /s/p9/api/input" in wb.requests
     finally:
         serve.close()
         wb.close()
-    assert not [r for r in wb.requests if r.endswith("/api/stop")]
+    assert lab.state(1) == "report"  # 장부는 그 단계에 그대로
+
+
+def test_a_room_stop_that_fails_is_said(lab: Lab, serve: Serve) -> None:
+    serve.call("POST", "/stop")  # 보드(127.0.0.1:9)에 닿지 못한다
+    serve.wait_for("Stopped — the board was not reachable to stop the rooms")
+
+
+def test_stop_ends_a_running_script_without_a_verdict(lab: Lab) -> None:
+    toml = lab.dir / "lab.toml"
+    toml.write_text(
+        toml.read_text()
+        + '\n[[ci.step]]\nname = "slow"\nwhen = ["pkg/slow"]\ncmd = ["sleep", "60"]\n'
+    )
+    lab.start()
+    lab.to_review(1, {**FIX, "pkg/slow.py": "S = 1\n"})
+    lab.act("reviewer", 1, "accept", note="ok")
+    assert lab.state(1) == "ci"
+    rb = RoomBoard(lab.tmp / "ws")  # 닿는 보드, 방은 없다
+    lab.board_url = rb.url
+    serve = Serve(lab)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_for("Script step is running: #1 ci")
+        serve.call("POST", "/stop")
+        serve.wait_for("Stopped")
+        assert lab.state(1) == "ci"
+        assert not [e for e in lab.events(1) if e["name"].startswith("ci ")]
+        serve.call("POST", "/start")
+        serve.wait_for(
+            "Script step is running: #1 ci"
+        )  # 끊긴 판정은 다음 바퀴에 다시 돈다
+        serve.call("POST", "/stop")
+    finally:
+        serve.close()
+        rb.close()
+    assert not [e for e in lab.events(1) if e["name"].startswith("ci ")]
+
+
+def test_the_instance_writes_serve_json_and_removes_it_on_sigterm(lab: Lab) -> None:
+    serve = Serve(lab)
+    marker = lab.dir / "serve.json"
+    assert json.loads(marker.read_text()) == {"pid": serve.proc.pid, "port": serve.port}
+    serve.close()  # SIGTERM
+    assert not marker.exists()
+
+
+def test_the_screens_carry_the_base_path(lab: Lab, serve: Serve) -> None:
+    lab.start()
+    lab.report(1)
+    html = serve.get("/")
+    assert "action='/f/t/stop'" not in html and "action='/f/t/start'" in html
+    assert "href='/f/t/case/1'" in html
+    assert "href='/f/t/'" in serve.get("/case/1")
+    code, _ = serve.call("POST", "/start")
+    assert code == 303

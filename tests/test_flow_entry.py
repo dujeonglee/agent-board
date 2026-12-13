@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from agent_board.flow import python_problem
+from agent_board.flow_env import python_problem
 
 SENTENCE_310 = "Flows need Python 3.11 or newer; this is Python 3.10."
 # 하위 프로세스는 설치된 agent_board 가 아니라 시험하는 이 트리를 import 한다

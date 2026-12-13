@@ -1,15 +1,20 @@
-"""serve — 흐름 인스턴스. 흐름 하나 = 프로세스 하나: `python -m agent_board.flow serve <이름>`.
+"""serve — 흐름 인스턴스. 흐름 하나 = 프로세스 하나:
+`python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>` — 보드가 띄운다.
 
 한 프로세스가 셋을 함께 돈다.
 - 배차 바퀴(1분마다, Start 때는 곧바로): 닫힌 건의 방을 지우고, 방이 일하는 중이면 기다리고, 아니면
   `forge todo` 의 첫 줄(가장 오래된 건)의 방을 (없으면 만들어) 깨운다. 할 일도 도는 스크립트도 없을 때만
   `forge start` 로 새 건을 시작한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - 스크립트 판정: 스크립트 단계를 기다리는 건이 있으면 `forge ci-run` 을 하위 프로세스로 돌린다.
-- HTTP(`lab.toml` 의 `port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`,
+- HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`,
   사람의 명령 `POST /case/<n>/<command>`, `POST /start`·`POST /stop`. 상태를 바꾸는 것은 POST 뿐이다.
+  보드가 `/f/<이름>/…` 를 이리로 넘긴다(앞을 떼고) — 화면의 링크·폼 주소는 `--base-path` 를 단다.
+- 뜨면 흐름 폴더에 `serve.json` `{pid, port}` 을 쓰고, 정상 종료(SIGTERM 포함) 때 지운다 — 보드가 이것으로
+  살아 있는 인스턴스를 잇는다.
 
 `state/started` 가 "배차를 도는가" 의 스위치다. 없으면(Stopped) 방을 깨우지도, 새 건을 시작하지도,
-스크립트를 돌리지도 않는다 — 화면과 사람의 명령은 된다.
+스크립트를 돌리지도 않는다 — 화면과 사람의 명령은 된다. Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을
+멈추고(방 화면의 ■ 와 같은 `POST /s/<id>/api/stop`), 도는 스크립트 판정을 끝낸다(판정 사건은 적히지 않는다).
 
 화면의 값은 모두 엔진의 `forge view`·`forge view-case`(JSON)에서 오고, 사람의 명령은 `forge` 의 사람
 명령을 그대로 부른다 — 이 파일에는 판정 규칙이 없다.
@@ -17,9 +22,11 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -39,7 +46,6 @@ from agent_board.flow.dispatch import (
     forge,
     forge_cmd,
     forge_env,
-    lab_config,
     new_room,
     rooms,
 )
@@ -59,11 +65,14 @@ class EngineError(Exception):
 
 
 class Instance:
-    def __init__(self, lab: str) -> None:
-        cfg = lab_config(lab)
+    def __init__(self, lab: str, board_url: str, base: str) -> None:
         self.lab, self.dir = lab, flow_dir(lab)
-        self.board, self.port = cfg["board"], cfg["port"]
+        self.board = board_url
+        self.base = base.rstrip(
+            "/"
+        )  # 화면의 링크·폼 주소 앞에 붙는다("" 이면 `/` 기준)
         self.sentence = "Starting"
+        self.stop_note = ""  # Stop 이 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
         self.script: subprocess.Popen | None = None
         self.script_what = ""
         self.wake = threading.Event()
@@ -111,9 +120,42 @@ class Instance:
         if on:
             started.parent.mkdir(parents=True, exist_ok=True)
             started.touch()
-            self.wake.set()
+            self.stop_note = ""
         else:
             started.unlink(missing_ok=True)
+        self.wake.set()
+
+    def end_script(self) -> None:
+        """도는 스크립트 판정을 끝낸다 — ci-run 과 그 아래(시험 등)를 함께. 판정 사건은 적히지 않는다."""
+        if self.script is not None and self.script.poll() is None:
+            try:
+                os.killpg(self.script.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass  # 그 사이 끝났다
+            self.script.wait()
+        self.script = None
+
+    def stop(self) -> None:
+        """배차를 끄고 지금 하던 일도 멈춘다 — 도는 스크립트 판정을 끝내고(판정은 적히지 않는다), 일하는 방의
+        턴을 멈춘다(방 화면의 ■ 와 같은 요청). 방·장부·저장소는 남는다. 멈추지 못한 것은 한 문장에 남긴다."""
+        self.switch(False)
+        self.end_script()
+        failed = []
+        try:
+            working = [
+                r for r in rooms(self.board, self.lab) if r["status"] == "working"
+            ]
+        except OSError:
+            failed.append("the board was not reachable to stop the rooms")
+            working = []
+        for r in working:
+            try:
+                board(
+                    self.board, "POST", f"/s/{r['post_id']}/api/stop", {"scope": "main"}
+                )
+            except OSError as e:
+                failed.append(f"could not stop the room #{r['case']} {r['role']}: {e}")
+        self.stop_note = "; ".join(failed)
 
     # ── 배차 바퀴 ──
     def run_script(self, view: dict) -> str:
@@ -134,6 +176,7 @@ class Instance:
                 cwd=self.dir,
                 stdout=log,
                 stderr=subprocess.STDOUT,
+                start_new_session=True,  # Stop 이 그 아래 프로세스까지 끝낼 수 있게
             )
         self.script_what = f"Script step is running: #{oldest['n']} {oldest['state']}"
         return self.script_what
@@ -141,7 +184,7 @@ class Instance:
     def lap(self) -> str:
         view = self.engine("view")
         if not view["running"]:
-            return "Stopped"
+            return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
         script = self.run_script(view)
         open_cases = {c["n"] for col in view["steps"] for c in col["cases"]}
         try:
@@ -276,20 +319,20 @@ def age(since: str) -> str:
     return f"{secs}s"
 
 
-def flow_page(s: dict) -> str:
+def flow_page(s: dict, base: str) -> str:
     run = "Running" if s["running"] else "Stopped"
     switch = "stop" if s["running"] else "start"
     head = (
         f"<header><h1>{escape(s['lab'])}</h1><span class='muted'>{escape(s['flow'])}</span>"
         f"<strong>{run}</strong><span>Needs you: {s['needs_you']}</span>"
-        f"<form method='post' action='/{switch}'><button>{switch.title()}</button></form>"
+        f"<form method='post' action='{base}/{switch}'><button>{switch.title()}</button></form>"
         "</header>"
         f"<p>{escape(s['sentence'])}</p>"
     )
     cols = []
     for col in s["steps"]:
         items = "".join(
-            f"<li><a href='/case/{c['n']}'>#{c['n']} {escape(c['title'] or '(untitled)')}</a>"
+            f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(c['title'] or '(untitled)')}</a>"
             f" <span class='muted'>{age(c['since'])}</span></li>"
             for c in col["cases"]
         )
@@ -315,10 +358,10 @@ def note_block(e: dict) -> str:
     )
 
 
-def case_page(c: dict) -> str:
+def case_page(c: dict, base: str) -> str:
     n = c["n"]
     head = (
-        f"<p><a href='/'>← flow</a></p><h1>#{n} {escape(c['title'] or '(untitled)')}</h1>"
+        f"<p><a href='{base}/'>← flow</a></p><h1>#{n} {escape(c['title'] or '(untitled)')}</h1>"
         f"<p>step: <strong>{escape(c['state'])}</strong> · lens: {escape(c['lens'])}"
         f" · area: {escape(c['area'])}</p>"
     )
@@ -331,7 +374,7 @@ def case_page(c: dict) -> str:
         else ""
     )
     buttons = "".join(
-        f"<button formaction='/case/{n}/{escape(cmd['name'])}'"
+        f"<button formaction='{base}/case/{n}/{escape(cmd['name'])}'"
         f"{' class=primary' if cmd['name'] == 'accept' else ''}>"
         f"{escape(cmd['name'].title())}</button>"
         for cmd in c["commands"]
@@ -415,7 +458,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 inst.allowed,
             )
             if why is not None:
-                self.send(403, message_page("Refused", why, "/"))
+                self.send(403, message_page("Refused", why, f"{inst.base}/"))
             return why is not None
 
         def do_GET(self) -> None:
@@ -423,19 +466,22 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 return
             path = urllib.parse.urlsplit(self.path).path
             m = re.fullmatch(r"/case/(\d+)", path)
+            home = f"{inst.base}/"
             try:
                 if path == "/":
-                    self.send(200, flow_page(inst.state()))
+                    self.send(200, flow_page(inst.state(), inst.base))
                 elif path == "/api/state":
                     self.send(200, json.dumps(inst.state()), "application/json")
                 elif m:
-                    self.send(
-                        200, case_page(inst.engine("view-case", case=int(m.group(1))))
-                    )
+                    view = inst.engine("view-case", case=int(m.group(1)))
+                    self.send(200, case_page(view, inst.base))
                 else:
-                    self.send(404, message_page("Not found", path, "/"))
+                    self.send(404, message_page("Not found", path, home))
             except EngineError as e:
-                self.send(404 if m else 500, message_page("Engine", str(e), "/"))
+                if path == "/api/state":  # 보드가 읽어 목록의 줄에 그 문장을 보인다
+                    self.send(500, json.dumps({"error": str(e)}), "application/json")
+                else:
+                    self.send(404 if m else 500, message_page("Engine", str(e), home))
 
         def do_POST(self) -> None:
             if self.refused():
@@ -444,18 +490,22 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             size = int(self.headers.get("Content-Length") or 0)
             form = urllib.parse.parse_qs(self.rfile.read(size).decode())
             m = re.fullmatch(r"/case/(\d+)/([a-z-]+)", path)
-            if path in ("/start", "/stop"):
-                inst.switch(path == "/start")
-                self.see_other("/")
+            if path == "/start":
+                inst.switch(True)
+                self.see_other(f"{inst.base}/")
+            elif path == "/stop":
+                inst.stop()
+                self.see_other(f"{inst.base}/")
             elif m and m.group(2) in inst.engine("view")["verbs"]:
                 n, command = int(m.group(1)), m.group(2)
                 refused = inst.human(n, command, form.get("note", [""])[0])
+                case_url = f"{inst.base}/case/{n}"
                 if refused is None:
-                    self.see_other(f"/case/{n}")
+                    self.see_other(case_url)
                 else:
-                    self.send(409, message_page("Not done", refused, f"/case/{n}"))
+                    self.send(409, message_page("Not done", refused, case_url))
             else:
-                self.send(404, message_page("Not found", path, "/"))
+                self.send(404, message_page("Not found", path, f"{inst.base}/"))
 
         def log_message(self, fmt: str, *args) -> None:  # 요청마다 찍지 않는다
             return
@@ -464,13 +514,23 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
 
 
 def main(args: list[str]) -> None:
-    if len(args) != 1:
-        sys.exit("usage: python -m agent_board.flow serve NAME")
-    inst = Instance(args[0])
-    server = ThreadingHTTPServer(("127.0.0.1", inst.port), handler_for(inst))
-    print(
-        f"{inst.lab}: listening on http://127.0.0.1:{server.server_address[1]}",
-        flush=True,
-    )
+    parser = argparse.ArgumentParser(prog="python -m agent_board.flow serve")
+    parser.add_argument("name")
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--board", required=True, help="the board's address")
+    parser.add_argument("--base-path", default="", help="e.g. /f/<name>")
+    opts = parser.parse_args(args)
+    inst = Instance(opts.name, opts.board, opts.base_path)
+    server = ThreadingHTTPServer(("127.0.0.1", opts.port), handler_for(inst))
+    port = server.server_address[1]
+    marker = inst.dir / "serve.json"
+    marker.write_text(json.dumps({"pid": os.getpid(), "port": port}))
+    # SIGTERM 도 정상 종료로 — serve.json 을 지우고 끝난다
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    print(f"{inst.lab}: listening on http://127.0.0.1:{port}", flush=True)
     threading.Thread(target=inst.loop, daemon=True).start()
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        inst.end_script()  # 인스턴스가 끝나면 그 판정도 — 홀로 남은 판정이 장부에 적지 않게
+        marker.unlink(missing_ok=True)

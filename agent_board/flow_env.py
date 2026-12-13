@@ -11,12 +11,21 @@ import os
 import sys
 from pathlib import Path
 
+MIN_PYTHON = (3, 11)  # 흐름 엔진은 tomllib 를 쓴다
 FLOWS_ENV = (
     "AGENT_BOARD_FLOWS"  # 흐름 데이터의 뿌리(절대 경로) — 보드는 `<data_dir>/flows`
 )
 FLOW_ENV = "FORGE_FLOW"  # 흐름의 이름 — `<뿌리>/<이름>/`
 ROLE_ENV = "FORGE_ROLE"
 CASE_ENV = "FORGE_CASE"
+
+
+def python_problem(version: tuple[int, ...]) -> str | None:
+    """이 파이썬으로 흐름 엔진을 돌릴 수 없으면 그 까닭 한 문장(없으면 None)."""
+    if tuple(version[:2]) >= MIN_PYTHON:
+        return None
+    have = ".".join(str(v) for v in version[:2])
+    return f"Flows need Python 3.11 or newer; this is Python {have}."
 
 
 def write_forge(bin_dir: Path) -> Path:

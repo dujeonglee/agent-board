@@ -53,6 +53,13 @@ LAB_DIR = FLOWS_ROOT / LAB_NAME
 if not LAB_NAME or not (LAB_DIR / "lab.toml").is_file():
     die(f"no flow named {LAB_NAME!r} ({FLOW_ENV}); flows are in {FLOWS_ROOT}")
 LAB = tomllib.loads((LAB_DIR / "lab.toml").read_text())
+if (
+    "port" in LAB or "board" in LAB
+):  # 흐름 인스턴스의 포트·보드 주소는 보드가 띄울 때 준다
+    die(
+        f"{LAB_DIR / 'lab.toml'}: `port` and `board` are given by the board now; "
+        "remove them from lab.toml"
+    )
 # 이 흐름이 도는 정의(flow.toml, roles/, scripts/) — 흐름마다 고쳐 쓸 수 있게 흐름의 폴더에 있다.
 # `forge init` 이 패키지의 템플릿(lab.toml 의 `flow`)에서 한 번만 복사한다. 엔진은 여기서만 읽는다.
 FLOW_DIR = LAB_DIR / "flow"
@@ -958,6 +965,9 @@ def cmd_ci_run(_args) -> None:
         git("config", "user.name", SCRIPT)
         git("config", "user.email", f"{SCRIPT}@localhost.invalid")
     git("fetch", "-q", "--prune", "origin")
+    git(
+        "merge", "--abort", check=False
+    )  # Stop 이 끊은 지난 판정의 병합이 남아 있을 수 있다
     git("checkout", "-q", "-f", "--detach", f"origin/{branch}")
     git("clean", "-qfdx")
     head = git("rev-parse", "--short", "HEAD").stdout.strip()
