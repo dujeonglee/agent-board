@@ -283,6 +283,8 @@ button { font:inherit; color:inherit; background:var(--panel); border:1px solid 
   border-radius:6px; padding:3px 10px; cursor:pointer; }
 button:hover { border-color:var(--accent); }
 button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button:disabled, button.primary:disabled { background:var(--panel); border-color:var(--line); color:var(--fg);
+  opacity:.45; cursor:default; }
 a { color:var(--accent); text-decoration:none; }
 a:hover { text-decoration:underline; }
 .mute { color:var(--mute); }

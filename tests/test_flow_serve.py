@@ -718,7 +718,9 @@ def test_an_instance_ends_when_its_lab_toml_is_gone(lab: Lab, serve: Serve) -> N
     assert not (lab.dir / "serve.json").exists()
 
 
-def test_a_disabled_primary_button_looks_enabled_today(lab: Lab, serve: Serve) -> None:
-    assert "button:disabled" not in serve.get(
-        "/"
-    )  # 흐름 화면의 판 스타일(초안 화면도 같은 것)
+def test_a_disabled_button_looks_disabled_even_when_primary(
+    lab: Lab, serve: Serve
+) -> None:
+    """꺼진 버튼은 시안의 꺼진 버튼처럼(흐린 보통 버튼) — `primary` 여도 파랗지 않다(초안 화면도 같은 판 스타일)."""
+    style = "button:disabled, button.primary:disabled { background:var(--panel)"
+    assert style in serve.get("/")

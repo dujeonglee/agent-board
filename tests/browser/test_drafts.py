@@ -69,6 +69,24 @@ def test_new_flow_draws_a_draft_row(board, browser):
         in row.locator(".flow-sub").inner_text()
     )
     assert row.evaluate("r => getComputedStyle(r).borderLeftStyle") == "dashed"
+    create = row.locator("button", has_text="Create")
+    assert create.evaluate("b => getComputedStyle(b).opacity") == "0.45"  # 꺼진 버튼
+
+
+def test_a_disabled_primary_button_is_not_blue(board, browser):
+    page = browser.new_context().new_page()
+    room = _new_flow(page, board)
+    page.goto(f"{board.url}draft/{room}/", wait_until="load")
+    write = page.locator(
+        "button.primary:disabled"
+    )  # Write again — 4b-2 의 자리, 꺼져 있다
+    look = write.evaluate(
+        "b => [getComputedStyle(b).opacity, getComputedStyle(b).backgroundColor,"
+        " getComputedStyle(document.querySelector('.frame')).backgroundColor]"
+    )
+    assert (
+        look[0] == "0.45" and look[1] == look[2]
+    )  # 흐린 보통 버튼(판의 바탕색), 파랗지 않다
 
 
 def test_the_draft_screen_edits_steps_returns_and_text(board, browser, tmp_path):
