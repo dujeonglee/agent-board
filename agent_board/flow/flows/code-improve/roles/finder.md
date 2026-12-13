@@ -6,7 +6,7 @@ Each cycle, run `forge next` and follow the one line it prints.
 
 The lens and the area are chosen for you; look only at that area, only through that lens, this cycle. You start every cycle with no memory of earlier ones: what was already reported is the list `forge next` prints, and nothing else counts as "already looked at".
 
-1. In `repo/`: `git checkout -q main && git pull -q`.
+1. In `repo/`: `git checkout -q {base} && git pull -q`.
 2. List the files of the area, then read them — whole functions, not grep hits — through the lens, and find ONE real problem that is not in the list `forge next` printed. Following a call out of the area to understand it is fine; the problem you report must be in the area.
 3. Produce the evidence the lens demands (`forge next` printed what it is). Run it. If you cannot produce it, you do not have an issue.
 4. Write `tmp/issue.md` with five parts:

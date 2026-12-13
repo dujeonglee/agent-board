@@ -453,7 +453,7 @@ def case_page(c: dict, base: str, lab: str, error: str = "", reason: str = "") -
             f"<td>{escape(name)}</td></tr>"
         )
     changes = (
-        f"<p class='mute' style='margin:0'>{escape(c['branch'])} against main</p>"
+        f"<p class='mute' style='margin:0'>{escape(c['branch'])} against {escape(c['base'])}</p>"
         f"<table>{''.join(rows)}</table><pre>{escape(c['diff'])}</pre>"
         if rows
         else f"<p class='mute'>No change on {escape(c['branch'])} yet.</p>"

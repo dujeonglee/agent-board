@@ -44,14 +44,14 @@ def last_line(text: str) -> str:
 fetched = git("fetch", "-q", "--no-tags", seed, f"+refs/heads/{base}:{upstream}")
 if fetched.returncode != 0:
     fail(f"could not fetch {base} from the seed: {last_line(fetched.stderr)}")
-main = git("rev-parse", f"refs/heads/{base}").stdout.strip()
+ours = git("rev-parse", f"refs/heads/{base}").stdout.strip()
 up = git("rev-parse", upstream).stdout.strip()
-if git("merge-base", "--is-ancestor", up, main).returncode == 0:
+if git("merge-base", "--is-ancestor", up, ours).returncode == 0:
     sys.exit(0)  # 이미 원본을 품고 있다
-if git("merge-base", "--is-ancestor", main, up).returncode == 0:
+if git("merge-base", "--is-ancestor", ours, up).returncode == 0:
     new = up  # 실험실에만 있는 커밋이 없다 — 앞으로 감기
 else:
-    tree = git("merge-tree", "--write-tree", "--name-only", main, up)
+    tree = git("merge-tree", "--write-tree", "--name-only", ours, up)
     if tree.returncode != 0:
         files = []  # 첫 줄(트리) 뒤, 빈 줄 전까지가 충돌한 파일 이름이다
         for line in tree.stdout.splitlines()[1:]:
@@ -61,11 +61,11 @@ else:
         conflicts = ", ".join(files)
         fail(f"the seed's {base} does not merge cleanly into the lab's {base}: {conflicts}")
     commit = git(
-        "commit-tree", tree.stdout.split()[0], "-p", main, "-p", up, "-m", f"Merge the seed's {base}"
+        "commit-tree", tree.stdout.split()[0], "-p", ours, "-p", up, "-m", f"Merge the seed's {base}"
     )
     if commit.returncode != 0:
         fail(f"could not write the merge commit: {last_line(commit.stderr)}")
     new = commit.stdout.strip()
-moved = git("update-ref", f"refs/heads/{base}", new, main)
+moved = git("update-ref", f"refs/heads/{base}", new, ours)
 if moved.returncode != 0:
     fail(f"could not move the lab's {base}: {last_line(moved.stderr)}")

@@ -31,6 +31,7 @@ PACKAGE = SRC / "agent_board"
 LAB_TOML = """
 flow = {flow}
 seed = {seed}
+base = {base}
 open_cases = 3
 python = {python}
 source = "pkg"
@@ -102,8 +103,10 @@ def git(cwd: Path, *args: str) -> str:
 
 
 class Lab:
-    def __init__(self, tmp: Path, flow: str = "code-improve") -> None:
-        self.tmp = tmp
+    def __init__(
+        self, tmp: Path, flow: str = "code-improve", base: str = "main"
+    ) -> None:
+        self.tmp, self.base = tmp, base
         # 패키지 전체를 복사한다 — 일부만 두면 빠진 모듈을 설치된(editable) 트리에서 찾아와, 시험하는 트리가
         # 아닌 것을 부른다(요청 출처 규칙 `request_origin` 으로 실제로 겪었다)
         pkg = tmp / "pkg" / "agent_board"
@@ -116,7 +119,7 @@ class Lab:
         }
         seed = tmp / "seed"
         self.write(seed, SEED)
-        git(seed, "init", "-q", "-b", "main")
+        git(seed, "init", "-q", "-b", base)
         self.commit(seed, "seed")
         lab = root / "t"
         lab.mkdir(parents=True)
@@ -124,6 +127,7 @@ class Lab:
             LAB_TOML.format(
                 flow=json.dumps(flow),
                 seed=json.dumps(str(seed)),
+                base=json.dumps(base),
                 python=json.dumps(sys.executable),
             )
         )
@@ -219,7 +223,7 @@ class Lab:
         return self.events(n)[-1]
 
     def main_log(self) -> str:
-        return git(self.dir / "repo.git", "log", "--format=%s", "main")
+        return git(self.dir / "repo.git", "log", "--format=%s", self.base)
 
     def edit_table(self, old: str, new: str) -> None:
         text = self.table.read_text()
@@ -238,13 +242,13 @@ class Lab:
         git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg)
 
     def push(self, role: str, n: int, branch: str, files: dict[str, str]) -> None:
-        """그 방이 ``branch`` 에 파일을 커밋해 올린다(처음이면 main 에서 만든다)."""
+        """그 방이 ``branch`` 에 파일을 커밋해 올린다(처음이면 기준 브랜치에서 만든다)."""
         repo = self.room(role, n) / "repo"
         git(repo, "fetch", "-q", "origin")
         if branch in git(repo, "branch", "--list", branch):
             git(repo, "checkout", "-q", branch)
         else:
-            git(repo, "checkout", "-q", "-b", branch, "origin/main")
+            git(repo, "checkout", "-q", "-b", branch, f"origin/{self.base}")
         self.write(repo, files)
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", f"case {n}")
@@ -833,14 +837,15 @@ def seed_commit(lab: Lab, files: dict[str, str], msg: str) -> None:
 
 
 def lab_commit(lab: Lab, files: dict[str, str], msg: str) -> None:
-    """실험실 저장소의 main 에만 있는 커밋 하나."""
+    """실험실 저장소의 기준 브랜치에만 있는 커밋 하나."""
     other = lab.tmp / "lab-main"
     if not other.exists():
         git(lab.tmp, "clone", "-q", str(lab.dir / "repo.git"), str(other))
-    git(other, "pull", "-q", "origin", "main")
+    git(other, "checkout", "-q", lab.base)
+    git(other, "pull", "-q", "origin", lab.base)
     lab.write(other, files)
     lab.commit(other, msg)
-    git(other, "push", "-q", "origin", "main")
+    git(other, "push", "-q", "origin", lab.base)
 
 
 def test_init_copies_the_template_once_and_the_engine_reads_the_copy(lab: Lab) -> None:
@@ -953,13 +958,37 @@ def test_a_label_for_a_command_the_step_does_not_have_is_refused(lab: Lab) -> No
 # ── 기준 브랜치와 승인 때의 스크립트 (2d) ────────────────────────────────
 
 
-def test_lab_toml_needs_no_base_today(lab: Lab) -> None:
-    assert not [
-        x
-        for x in (lab.dir / "lab.toml").read_text().splitlines()
-        if x.startswith("base")
-    ]
-    assert lab.forge("status").returncode == 0
+def test_a_lab_without_base_is_refused(lab: Lab) -> None:
+    toml = lab.dir / "lab.toml"
+    toml.write_text(toml.read_text().replace('base = "main"\n', ""))
+    assert "set `base` to the seed's branch this flow starts from" in lab.refused(
+        "status"
+    )
+
+
+def test_a_base_other_than_main_is_used_everywhere(tmp_path: Path) -> None:
+    """init·당기기·역할 글·검사·병합이 lab.toml 의 `base` 로 돈다 — main 은 원본에 없다."""
+    lab = Lab(tmp_path, base="scsc-mx-dev")
+    seed = lab.tmp / "seed"
+    assert git(seed, "branch", "--list", "main") == ""
+    seed_commit(lab, {"pkg/new.py": "N = 1\n"}, "upstream change")
+    lab.start()
+    assert lab.main_log().splitlines()[0] == "upstream change"
+    lab.say_nothing(1)
+    n = lab.start()  # 관점 security — "수정 없이는 실패" 검사가 돈다
+    text = lab.ok("role-text", role="patcher", case=n)
+    assert "origin/scsc-mx-dev" in text and "main" not in text
+    lab.to_review(n, {**FIX, **TEST_FAILS_ON_MAIN})
+    lab.act("reviewer", n, "accept", note="ok")
+    assert "— now summary" in lab.ci()
+    note = lab.last(n)["note"]
+    assert "merged with `scsc-mx-dev`" in note and "on scsc-mx-dev: " in note
+    assert "git diff origin/scsc-mx-dev...origin/fix/case-2" in lab.ok("show", case=n)
+    view = json.loads(lab.ok("view-case", case=n))
+    assert view["base"] == "scsc-mx-dev" and "pkg/a.py" in view["numstat"]
+    lab.act("approver", n, "submit", note="summary")
+    lab.human(n, "accept")
+    assert lab.main_log().splitlines()[0] == "Merge case #2: problem 2"
 
 
 def test_do_names_an_engine_function_today(lab: Lab) -> None:

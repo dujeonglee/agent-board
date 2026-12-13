@@ -60,6 +60,12 @@ if (
         f"{LAB_DIR / 'lab.toml'}: `port` and `board` are given by the board now; "
         "remove them from lab.toml"
     )
+if "base" not in LAB:  # 원본의 기준 브랜치 — 조용히 "main" 으로 가지 않는다
+    die(
+        f"{LAB_DIR / 'lab.toml'}: set `base` to the seed's branch this flow starts from "
+        'and sends its changes to, e.g. base = "main"'
+    )
+BASE = LAB["base"]
 # 이 흐름이 도는 정의(flow.toml, roles/, scripts/) — 흐름마다 고쳐 쓸 수 있게 흐름의 폴더에 있다.
 # `forge init` 이 패키지의 템플릿(lab.toml 의 `flow`)에서 한 번만 복사한다. 엔진은 여기서만 읽는다.
 FLOW_DIR = LAB_DIR / "flow"
@@ -77,7 +83,6 @@ STEPS = FLOW["step"]
 STEP = {s["name"]: s for s in STEPS}
 LIMITS = FLOW["limits"]
 REPO = LAB_DIR / "repo.git"  # 실험실의 코드 저장소(bare). 방은 이것을 복제한다
-BASE = "main"  # 그 저장소의 기준 브랜치
 SCRIPT_TIMEOUT_S = 300  # 흐름의 스크립트 하나의 시간 상한 — 넘으면 실패
 WORK = LAB_DIR / "work"  # 엔진 소유의 작업 복제본 — 스크립트 판정이 쓴다
 
@@ -104,14 +109,16 @@ def git_repo(*args: str, env: dict | None = None) -> subprocess.CompletedProcess
 
 
 def changed_in_repo(branch: str) -> list[str]:
-    """main 에서 갈라진 뒤 ``branch`` 가 바꾼 파일들(실험실 저장소에서)."""
-    return git_repo("diff", "--name-only", f"main...refs/heads/{branch}").stdout.split()
+    """기준 브랜치에서 갈라진 뒤 ``branch`` 가 바꾼 파일들(실험실 저장소에서)."""
+    return git_repo(
+        "diff", "--name-only", f"{BASE}...refs/heads/{branch}"
+    ).stdout.split()
 
 
 def merges_cleanly(branch: str) -> subprocess.CompletedProcess:
-    """``branch`` 를 main 에 합친 트리 — 충돌이면 종료 코드가 0 이 아니다."""
+    """``branch`` 를 기준 브랜치에 합친 트리 — 충돌이면 종료 코드가 0 이 아니다."""
     return git_repo(
-        "merge-tree", "--write-tree", "--name-only", "main", f"refs/heads/{branch}"
+        "merge-tree", "--write-tree", "--name-only", BASE, f"refs/heads/{branch}"
     )
 
 
@@ -177,7 +184,7 @@ def _check_tests_only(ctx: dict) -> str | None:
 
 
 def _check_broken_pushed(ctx: dict) -> str | None:
-    """망가뜨리기 브랜치(표의 `broken`): 있고, 소스만 바꾸고, main 에 얹힌다."""
+    """망가뜨리기 브랜치(표의 `broken`): 있고, 소스만 바꾸고, 기준 브랜치에 얹힌다."""
     broken, src = FLOW["broken"].format(n=ctx["n"]), LAB["source"]
     if git_repo("rev-parse", "--verify", "-q", f"refs/heads/{broken}").returncode != 0:
         return (
@@ -194,7 +201,7 @@ def _check_broken_pushed(ctx: dict) -> str | None:
             f"it also changes: {', '.join(others[:10])}"
         )
     if merges_cleanly(broken).returncode != 0:
-        return f"{broken} does not apply cleanly on main — rebase it onto main and push again"
+        return f"{broken} does not apply cleanly on {BASE} — rebase it onto {BASE} and push again"
     return None
 
 
@@ -210,13 +217,13 @@ CHECKS = {
 
 
 def _do_merge(ctx: dict) -> str | None:
-    """건의 브랜치를 실험실 저장소의 main 에 병합 커밋으로 얹는다(작업 트리 없이)."""
+    """건의 브랜치를 실험실 저장소의 기준 브랜치에 병합 커밋으로 얹는다(작업 트리 없이)."""
     branch = branch_of(ctx["n"])
-    main = git_repo("rev-parse", "refs/heads/main").stdout.strip()
+    main = git_repo("rev-parse", f"refs/heads/{BASE}").stdout.strip()
     tree = merges_cleanly(branch)
     if tree.returncode != 0:
         detail = "\n".join(tree.stdout.strip().splitlines()[1:]) or tree.stderr.strip()
-        return f"accept did not merge {branch} into main — it does not apply cleanly:\n\n{detail}"
+        return f"accept did not merge {branch} into {BASE} — it does not apply cleanly:\n\n{detail}"
     who = {"GIT_AUTHOR_NAME": ROLE, "GIT_AUTHOR_EMAIL": f"{ROLE}@localhost.invalid"}
     env = {
         **os.environ,
@@ -236,9 +243,9 @@ def _do_merge(ctx: dict) -> str | None:
         message,
         env=env,
     )
-    moved = git_repo("update-ref", "refs/heads/main", commit.stdout.strip(), main)
+    moved = git_repo("update-ref", f"refs/heads/{BASE}", commit.stdout.strip(), main)
     if commit.returncode != 0 or moved.returncode != 0:
-        return f"accept did not merge {branch} into main: {commit.stderr}{moved.stderr}".strip()
+        return f"accept did not merge {branch} into {BASE}: {commit.stderr}{moved.stderr}".strip()
     return None
 
 
@@ -282,7 +289,7 @@ def _changed_tests(run: dict) -> list[str]:
         "diff",
         "--name-only",
         "--diff-filter=AM",
-        "origin/main...HEAD",
+        f"origin/{BASE}...HEAD",
         "--",
         ci["test_dir"],
     ).stdout.split()
@@ -295,12 +302,12 @@ def _changed_tests(run: dict) -> list[str]:
     ]
 
 
-def _tests_on_main(run: dict, tests: list[str], label: str, patch: str = "") -> tuple:
-    """``tests`` 를 main 의 소스(``patch`` 가 있으면 그것을 얹은)에서 돌린다 → (통과, 마지막 줄).
+def _tests_on_base(run: dict, tests: list[str], label: str, patch: str = "") -> tuple:
+    """``tests`` 를 기준 브랜치의 소스(``patch`` 가 있으면 그것을 얹은)에서 돌린다 → (통과, 마지막 줄).
 
     패치가 얹히지 않으면 통과 자리에 None."""
     git, src = run["git"], LAB["source"]
-    git("checkout", "-q", "origin/main", "--", src)
+    git("checkout", "-q", f"origin/{BASE}", "--", src)
     try:
         if patch:
             applied = subprocess.run(
@@ -322,7 +329,7 @@ def _tests_on_main(run: dict, tests: list[str], label: str, patch: str = "") -> 
 
 def _run_ci_steps(run: dict) -> list[tuple[str, bool, str]]:
     """실험실의 CI 단계(`lab.toml` [ci]) — 첫 실패에서 멈추고, 뒤 단계는 돌리지 않았다고 남긴다."""
-    changed = run["git"]("diff", "--name-only", "origin/main...HEAD").stdout.split()
+    changed = run["git"]("diff", "--name-only", f"origin/{BASE}...HEAD").stdout.split()
     steps = [
         s
         for s in LAB["ci"]["step"]
@@ -339,7 +346,7 @@ def _run_ci_steps(run: dict) -> list[tuple[str, bool, str]]:
 
 
 def _run_fails_without_fix(run: dict) -> list[tuple[str, bool, str]]:
-    """버그 수정의 테스트는 수정 없이는 실패해야 한다 — 패치의 테스트를 main 의 코드에 올려 돌린다.
+    """버그 수정의 테스트는 수정 없이는 실패해야 한다 — 패치의 테스트를 기준 브랜치의 코드에 올려 돌린다.
 
     동작을 바꾸지 않는 관점(`keeps_behaviour`)은 뺀다. 모델에게 맡기면 형식만 지킨다."""
     if FLOW["assign"]["lens"][run["case"]["lens"]].get("keeps_behaviour"):
@@ -347,37 +354,37 @@ def _run_fails_without_fix(run: dict) -> list[tuple[str, bool, str]]:
     name, src = "tests fail without the fix", LAB["source"]
     tests = _changed_tests(run)
     if not tests:
-        why = (
-            "the patch adds or changes no test — a bug fix needs one that fails on main"
-        )
+        why = f"the patch adds or changes no test — a bug fix needs one that fails on {BASE}"
         return [(name, False, why)]
-    passed, last = _tests_on_main(run, tests, f"{name} (patch tests on main's {src})")
+    passed, last = _tests_on_base(run, tests, f"{name} (patch tests on {BASE}'s {src})")
     if passed:
-        why = f"every test in {' '.join(tests)} passes on main — none shows the bug"
+        why = f"every test in {' '.join(tests)} passes on {BASE} — none shows the bug"
         return [(name, False, why)]
-    return [(name, True, f"on main: {last}")]
+    return [(name, True, f"on {BASE}: {last}")]
 
 
 def _run_fails_when_broken(run: dict) -> list[tuple[str, bool, str]]:
-    """새 테스트는 main 의 코드에서 통과하고, 망가뜨리기 브랜치(표의 `broken`)를 얹으면 실패해야 한다."""
-    name, src = "tests pass on main and fail when broken", LAB["source"]
+    """새 테스트는 기준 브랜치의 코드에서 통과하고, 망가뜨리기 브랜치(표의 `broken`)를 얹으면 실패해야 한다."""
+    name, src = f"tests pass on {BASE} and fail when broken", LAB["source"]
     tests = _changed_tests(run)
     if not tests:
         return [(name, False, "the branch adds or changes no test")]
-    passed, last = _tests_on_main(run, tests, f"{name} (new tests on main's {src})")
+    passed, last = _tests_on_base(run, tests, f"{name} (new tests on {BASE}'s {src})")
     if not passed:
-        return [(name, False, f"the new tests fail on main's code: {last}")]
+        return [(name, False, f"the new tests fail on {BASE}'s code: {last}")]
     broken = FLOW["broken"].format(n=run["case"]["n"])
-    diff = run["git"]("diff", f"origin/main...origin/{broken}", "--", src, check=False)
+    diff = run["git"](
+        "diff", f"origin/{BASE}...origin/{broken}", "--", src, check=False
+    )
     if diff.returncode != 0 or not diff.stdout:
         return [(name, False, f"the breaking change {broken} is missing")]
-    passed, last = _tests_on_main(run, tests, f"{name} (with {broken})", diff.stdout)
+    passed, last = _tests_on_base(run, tests, f"{name} (with {broken})", diff.stdout)
     if passed is None:
         return [
             (
                 name,
                 False,
-                f"the breaking change {broken} no longer applies on main: {last}",
+                f"the breaking change {broken} no longer applies on {BASE}: {last}",
             )
         ]
     if passed:
@@ -770,11 +777,11 @@ def cmd_show(_args) -> None:
             f"({e['from_state']} → {e['to_state']})\n{note}".rstrip()
         )
     print(
-        f"\nSee the change: git fetch origin && git diff origin/main...origin/{branch_of(n)}"
+        f"\nSee the change: git fetch origin && git diff origin/{BASE}...origin/{branch_of(n)}"
     )
     if "broken" in FLOW:
         broken = FLOW["broken"].format(n=n)
-        print(f"See the breaking change: git diff origin/main...origin/{broken}")
+        print(f"See the breaking change: git diff origin/{BASE}...origin/{broken}")
 
 
 def facts() -> dict:
@@ -821,7 +828,7 @@ def cmd_init(_args) -> None:
     Does nothing for what exists — an edited definition is never overwritten."""
     if not REPO.exists():
         subprocess.run(
-            ["git", "clone", "-q", "--bare", "--single-branch", "--branch", "main"]
+            ["git", "clone", "-q", "--bare", "--single-branch", "--branch", BASE]
             + [LAB["seed"], str(REPO)],
             check=True,
         )
@@ -883,13 +890,16 @@ def cmd_view_case(_args) -> None:
         **case,
         "area": area_text(case["area"]),
         "branch": branch,
+        "base": BASE,
         "commands": [
             {"name": c, "file": takes_file(state, c), "label": labels.get(c, c.title())}
             for c in (commands_now(state, events) if human else [])
         ],
         "events": [{**e, "kind": event_kind(e["role"])} for e in events],
-        "numstat": git_repo("diff", "--numstat", f"main...refs/heads/{branch}").stdout,
-        "diff": git_repo("diff", f"main...refs/heads/{branch}").stdout,
+        "numstat": git_repo(
+            "diff", "--numstat", f"{BASE}...refs/heads/{branch}"
+        ).stdout,
+        "diff": git_repo("diff", f"{BASE}...refs/heads/{branch}").stdout,
     }
     print(json.dumps(view))
 
@@ -922,7 +932,7 @@ def cmd_setup(_args) -> None:
 def cmd_role_text(_args) -> None:
     """이 방의 ROLE.md — 판단 기준(사람이 쓴 글) + 명령 표(단계에서 찍는다) + 집안 규칙."""
     need_role()
-    fill = {"{source}": LAB["source"], "{ext}": LAB["ext"]}
+    fill = {"{source}": LAB["source"], "{ext}": LAB["ext"], "{base}": BASE}
     parts = [(FLOW_DIR / "roles" / f"{ROLE}.md").read_text().rstrip()]
     rows = []
     for s in STEPS:
@@ -958,7 +968,7 @@ def cmd_role_text(_args) -> None:
 
 
 def cmd_ci_run(_args) -> None:
-    """Run the oldest case waiting for a script step: its checks, on the branch merged with main."""
+    """Run the oldest case waiting for a script step: its checks, on the branch merged with the base branch."""
     scripted = [s["name"] for s in STEPS if s["kind"] == "judge" and s["by"] == SCRIPT]
     pend = [c for c in LEDGER.cases() if c["state"] in scripted]
     if not pend:
@@ -988,11 +998,11 @@ def cmd_ci_run(_args) -> None:
     git("clean", "-qfdx")
     head = git("rev-parse", "--short", "HEAD").stdout.strip()
     results: list[tuple[str, bool, str]] = []
-    merged = git("merge", "-q", "--no-edit", "origin/main", check=False)
+    merged = git("merge", "-q", "--no-edit", f"origin/{BASE}", check=False)
     if merged.returncode != 0:
         git("merge", "--abort", check=False)
         results.append(
-            ("merge with main", False, "conflicts — rebase the branch onto main")
+            (f"merge with {BASE}", False, f"conflicts — rebase the branch onto {BASE}")
         )
     else:
         env = {**os.environ, "HOME": str(home), "PYTHONPATH": str(repo)}
@@ -1008,7 +1018,7 @@ def cmd_ci_run(_args) -> None:
     )
     text = (
         f"**{step['name']} result (script): {'PASS' if ok else 'FAIL'}** — "
-        f"`{branch}` at `{head}`, merged with `main`\n\n"
+        f"`{branch}` at `{head}`, merged with `{BASE}`\n\n"
         f"| check | result | last line |\n|---|---|---|\n{table}\n"
     )
     if not ok:
