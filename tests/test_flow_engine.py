@@ -821,3 +821,21 @@ def test_marker_files_are_not_read(lab: Lab) -> None:
         check=False,
     )
     assert no_flow.returncode == 2 and "no flow named ''" in no_flow.stderr
+
+
+# ── 흐름 폴더의 정의와 `start` 스크립트 ────────────────────────────────
+
+
+def seed_commit(lab: Lab, files: dict[str, str], msg: str) -> None:
+    lab.write(lab.tmp / "seed", files)
+    lab.commit(lab.tmp / "seed", msg)
+
+
+def test_init_does_not_copy_a_definition_today(lab: Lab) -> None:
+    assert not (lab.dir / "flow").exists()
+
+
+def test_start_does_not_pull_the_seed_today(lab: Lab) -> None:
+    seed_commit(lab, {"pkg/new.py": "N = 1\n"}, "upstream change")
+    lab.start()
+    assert "upstream change" not in lab.main_log()
