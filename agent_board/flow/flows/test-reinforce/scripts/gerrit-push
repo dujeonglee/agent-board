@@ -31,7 +31,7 @@ branch = facts["case_branch"]
 upstream = f"refs/seed/{base}"
 
 
-def git(*args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+def git(*args: str, env=None) -> subprocess.CompletedProcess:  # 3.10 앞의 python3 로도 돈다
     return subprocess.run(
         ["git", "-C", repo, *args],
         capture_output=True,
