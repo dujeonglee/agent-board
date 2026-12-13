@@ -1821,3 +1821,41 @@ class TestModelGate:
         )  # ⚙ 설정 딥링크 (서버별, v1.48.0)
         assert "dialect_unbound" in js and "model_required" in js  # 서버 사유 → 문장
         assert ".model-warn" in css
+
+
+FLOW_REF = {"name": "agent-cli", "role": "reviewer", "case": 3}
+
+
+class TestFlowField:
+    """흐름의 방은 글에 소속(`flow` = 이름·역할·건 번호)을 기록한다."""
+
+    def test_create_stores_and_returns_the_flow(self, tmp_path):
+        _, store, c = _client(tmp_path)
+        body = {"knobs": {"model": "m"}, "topic": "t", "flow": FLOW_REF}
+        r = c.post("/api/posts", json=body)
+        assert r.status_code == 200
+        assert r.json()["flow"] == FLOW_REF
+        assert c.get("/api/posts").json()[0]["flow"] == FLOW_REF
+        assert store.get(r.json()["post_id"]).flow == FLOW_REF
+
+    def test_a_plain_post_has_no_flow(self, tmp_path):
+        _, _, c = _client(tmp_path)
+        r = c.post("/api/posts", json={"knobs": {"model": "m"}, "topic": "t"})
+        assert "flow" not in r.json()
+        assert "flow" not in c.get("/api/posts").json()[0]
+
+    def test_a_flow_without_a_case_number_is_refused(self, tmp_path):
+        _, _, c = _client(tmp_path)
+        flow = {**FLOW_REF, "case": "three"}
+        body = {"knobs": {"model": "m"}, "topic": "t", "flow": flow}
+        assert c.post("/api/posts", json=body).status_code == 422
+
+
+class TestWorkspaceField:
+    def test_every_post_says_its_workspace(self, tmp_path):
+        """글의 JSON 은 작업 폴더의 절대 경로를 싣는다(v1.51.0) — 흐름 인스턴스가 새 방을 거기서 준비한다."""
+        cfg, _, c = _client(tmp_path)
+        r = c.post("/api/posts", json={"knobs": {"model": "m"}, "topic": "t"})
+        ws = str(cfg.workspace_for(r.json()["post_id"]))
+        assert r.json()["workspace"] == ws
+        assert c.get("/api/posts").json()[0]["workspace"] == ws

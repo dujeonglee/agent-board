@@ -20,6 +20,7 @@ import httpx
 
 from agent_board import knobs_spec
 from agent_board.config import Config
+from agent_board.flow_env import room_env
 from agent_board.models import Post
 
 #: 읽은 버전 — bin 경로 → x.y.z. **읽힌 것만** 적는다: 실패는 다음 호출이 다시 읽는다.
@@ -319,11 +320,16 @@ def spawn(config: Config, post: Post, *, port: int, token: str) -> subprocess.Po
     # board's terminal. Kept on disk so it's still there to debug.
     log_path = workspace / ".agent-cli" / "instance.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    # 흐름의 방(v1.51.0)은 흐름 이름·역할·건 번호와 `forge` 폴더를 환경으로 받는다 — 일반 방은 보드의 환경 그대로.
+    env = None
+    if post.flow:
+        env = room_env(config.flows_root, config.flow_bin, post.flow)
     logf = log_path.open("a", encoding="utf-8")
     try:
         return subprocess.Popen(
             cmd,
             cwd=str(workspace),
+            env=env,
             start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=logf,

@@ -1,0 +1,76 @@
+# 코드 개선 흐름 — 단계의 한 줄. 상태·차례·명령·되돌림·상한은 엔진(agent_board/flow/flow.py)이 만든다.
+# 건(case) 하나 = 제보 하나 = 패치 하나 = 승인 하나.
+name = "code-improve"
+branch = "fix/case-{n}"   # 건 n 의 패치 브랜치
+# 건을 시작하기 전에 차례로 도는 이 흐름의 스크립트(이 폴더 기준). 원본을 병합해 당긴다 —
+# 덮어쓰려면 "scripts/pull-reset", 당기지 않으려면 이 줄을 지운다.
+start = ["scripts/pull-merge"]
+
+[limits]
+returns = 3      # 한 만들기 단계가 이만큼 되돌려지면 끝난다(사람의 되돌림은 세지 않는다)
+pass_files = 3   # "없다" 에 적어야 하는 구역의 파일 수 (files_in_area)
+
+# ── 관점 — 배정이 건의 순번으로 구역(lab.toml 의 areas)과 함께 돈다 ──
+# keeps_behaviour: 동작을 바꾸지 않는 관점 — "수정 없이는 실패" 검사(fails_without_fix)를 뺀다
+[assign.lens.refactor]
+look = "duplicated logic, dead code, a function doing two jobs, a misleading name"
+evidence = "the number of lines or copies the change removes"
+keeps_behaviour = true
+[assign.lens.security]
+look = "path escapes, injection into a shell or a URL, secrets in logs or output, missing checks on values that come from outside"
+evidence = "a command or test snippet that shows the unwanted access or output"
+[assign.lens.performance]
+look = "repeated work, needless subprocess or file scans, quadratic loops, work done on every call that could be done once"
+evidence = "a measurement (time or call count) before the change, and how to repeat it"
+keeps_behaviour = true
+[assign.lens.corner-case]
+look = "empty, huge, non-UTF-8 or wrongly typed input; missing files; boundaries the code does not handle"
+evidence = "a command or test snippet that fails or misbehaves today"
+[assign.lens.race]
+look = "shared state touched from threads or async tasks, check-then-act on files, ordering between processes, signals and shutdown"
+evidence = "the two code paths and the interleaving, plus a test or script that shows it (or why it cannot be shown and what in the code proves it)"
+
+# ── 단계 ──
+[[step]]
+name = "report"
+kind = "make"
+role = "finder"
+assign = true                 # 관점×구역 배정을 next 가 함께 말한다
+nothing = ["files_in_area"]   # "만들 것이 없다" 로 건을 닫을 수 있다 — 그때 엔진이 보는 검사
+over = "close"                # 되돌림 상한에 닿으면 닫는다(없으면 needs-human)
+
+[[step]]
+name = "verify"
+kind = "judge"
+by = "model"
+role = "patcher"
+
+[[step]]
+name = "patch"
+kind = "make"
+role = "patcher"
+check = ["branch_pushed"]
+
+[[step]]
+name = "review"
+kind = "judge"
+by = "model"
+role = "reviewer"
+
+[[step]]
+name = "ci"
+kind = "judge"
+by = "script"
+run = ["ci_steps", "fails_without_fix"]
+
+[[step]]
+name = "summary"
+kind = "make"
+role = "approver"
+
+[[step]]
+name = "approve"
+kind = "judge"
+by = "human"
+back = "patch"   # 되돌림의 목적지. 없으면 가장 가까운 앞의 만들기
+do = ["merge"]   # 받아들일 때 하는 일. 못 하면 받아들이지 않고 그 까닭으로 되돌린다

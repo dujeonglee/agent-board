@@ -6,6 +6,8 @@ the workspace is derived from it (not stored). session_id is UNIQUE + nullable.
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from agent_board.models import Post
@@ -200,4 +202,35 @@ class TestKnobs:
         s.close()
         s = Store(db)  # 다시 열어도 새 값이 옛 model_id 로 되돌아가지 않는다
         assert s.get("aaaaaa").model == "Qwen-new"
+        s.close()
+
+
+class TestFlowColumn:
+    def test_a_db_from_before_the_flow_column_reads_as_plain_posts(self, tmp_path):
+        """v1.51.0 전의 DB(flow 컬럼 없음)는 그대로 열리고, 그 글들은 흐름의 방이 아니다."""
+        db = tmp_path / "board.db"
+        conn = sqlite3.connect(db)
+        conn.executescript(
+            """
+            CREATE TABLE posts (
+              post_id TEXT PRIMARY KEY, topic TEXT NOT NULL, session_id TEXT UNIQUE,
+              knobs TEXT, endpoint TEXT NOT NULL DEFAULT '',
+              force_active INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL, last_opened_at TEXT);
+            INSERT INTO posts (post_id, topic, knobs, endpoint, created_at)
+              VALUES ('aaaaaa', 'old', '{"model": "m"}', 'home', 'now');
+            """
+        )
+        conn.commit()
+        conn.close()
+        s = Store(db)
+        old = s.get("aaaaaa")
+        assert (old.topic, old.knobs, old.endpoint, old.flow) == (
+            "old",
+            {"model": "m"},
+            "home",
+            None,
+        )
+        new = s.create_post(topic="t", flow={"name": "f", "role": "r", "case": 1})
+        assert s.get(new.post_id).flow == {"name": "f", "role": "r", "case": 1}
         s.close()

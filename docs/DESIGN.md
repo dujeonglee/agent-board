@@ -79,6 +79,7 @@ CREATE TABLE posts (
   knobs           TEXT,                  -- 노브 {이름: 값} (모델 포함, §16)
   endpoint        TEXT NOT NULL DEFAULT '', -- 모델 서버 이름 (v1.48.0) — '' = 기록 없음(옛 글)
   force_active    INTEGER NOT NULL DEFAULT 0,
+  flow            TEXT,                  -- 흐름의 방이면 소속 {"name","role","case"} JSON (v1.51.0) — 일반 글은 NULL
   created_at      TEXT NOT NULL,
   last_opened_at  TEXT                   -- 목록 최근순 정렬 키
 );
@@ -101,7 +102,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | 메서드 | 경로 | 동작 |
 |---|---|---|
 | GET | `/` | 보드 UI(글 목록) |
-| GET | `/api/posts` | 글 목록 — 각 글에 `last_query`·`status`·`force_active`·`viewers`·`knobs`·`model`·`model_bound`·`open_items`·`stuck`·`jobs` 유도 포함 (§16 거울) |
+| GET | `/api/posts` | 글 목록 — 각 글에 `last_query`·`status`·`force_active`·`viewers`·`knobs`·`model`·`model_bound`·`open_items`·`stuck`·`jobs` 유도 포함 (§16 거울), 작업 폴더의 절대 경로 `workspace`, 흐름의 방이면 `flow` (v1.51.0, [FLOW.md](FLOW.md)) |
 | GET | `/api/endpoints` | 새 글 폼의 서버 선택지 (v1.48.0) `{default, servers: [{name, host, default, default_model}]}` — 키·헤더·주소의 경로·쿼리 없음 |
 | GET | `/api/models?endpoint=<이름>` | 그 서버의 모델 표 `[{id, provider, context_window, dialect}]` (생략하면 기본 서버) |
 | GET | `/api/admin/endpoints` | admin 뷰 `{path, legacy, unreadable, default, default_missing, cli: {version, supports_endpoints, required}, servers: [{name, default, provider, base_url, api_key: "***"·"", default_model, extra_headers(값 ***), models, rooms}]}` |
@@ -119,7 +120,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | POST | `/api/posts/{id}/restart` | 강제 재시작 = stop + respawn → `{url}` 반환. **게이트 없음**(busy/viewer 무시 — 새로 설치한 agent-cli 반영 목적). **토큰 재사용**(열려 있던 뷰어 자동 재연결) + `--resume` 로 같은 세션 유지 |
 | POST | `/api/posts/{id}/force_active` | `{enabled}` 토글 |
 
-## 4. 새 글 생성 흐름 (`POST /api/posts {topic, knobs, clone_from?, clone_paths?}`)
+## 4. 새 글 생성 흐름 (`POST /api/posts {topic, knobs, clone_from?, clone_paths?, flow?}`)
 1. `post_id` 발급 → `posts` 행 삽입(`session_id=NULL`).
 2. `mkdir <WORKSPACES_ROOT>/<post_id>/` (보드 소유 빈 워크스페이스). 실패 시 row 롤백.
    *(agent-cli 세션은 아직 안 만듦 — 첫 open 에 생성.)*

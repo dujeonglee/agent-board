@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.51.0] - 2026-12-13
+
+> **실험 기능.** 흐름은 아직 보드 화면에 나오지 않고 명령으로 띄운다. 흐름 엔진은 **Python 3.11 이상**이 필요하다 —
+> 보드 자체는 종전처럼 3.10 에서도 돈다(보드는 엔진을 import 하지 않는다).
+
+### Added — 흐름 엔진 `agent_board.flow`
+
+- 여러 방(역할)이 단계마다 일을 넘겨받는 흐름의 엔진을 보드 패키지에 싣는다. `python -m agent_board.flow <명령>` 이
+  엔진 명령, `python -m agent_board.flow serve <이름>` 이 흐름 인스턴스(배차·스크립트 판정·자기 화면)다.
+  내장 흐름 정의 둘(`code-improve`, `test-reinforce`)이 wheel 에 들어 있다. 사용법은 [docs/FLOW.md](docs/FLOW.md).
+- 흐름 하나의 데이터는 `<데이터 폴더>/flows/<이름>/` 이다. 엔진은 그 뿌리를 `AGENT_BOARD_FLOWS` 로, 흐름 이름·역할·
+  건 번호를 `FORGE_FLOW`·`FORGE_ROLE`·`FORGE_CASE` 로 받는다. 전역 명령 `forge` 는 설치하지 않는다.
+- Python 3.10 에서 `python -m agent_board.flow` 는 `Flows need Python 3.11 or newer; this is Python 3.10.` 한 문장으로 끝난다.
+- 흐름이 도는 정의(`flow.toml`, `roles/`, `scripts/`)는 그 흐름의 폴더 `<이름>/flow/` 에 있다. 패키지의 정의는
+  템플릿이다 — `forge init` 이 `lab.toml` 의 `flow` 가 가리키는 템플릿을 한 번 복사하고, 이미 있으면 덮어쓰지 않는다.
+- 표의 `start = [...]`: 새 건을 만들기 전에 차례로 도는 그 흐름의 스크립트. 표준 입력으로 사실(JSON)을 받고,
+  실패하면(0 이 아닌 종료 — 표준 오류의 마지막 줄이 이유, 또는 시간 상한 300초) 건을 만들지 않고 그 이유로 거절한다.
+  두 템플릿은 `scripts/pull-merge`(원본을 병합해 당긴다)를 가리키고, `scripts/pull-reset`(원본으로 덮어쓴다)도 들어 있다.
+  병합이냐 덮어쓰기냐는 흐름이 정한다.
+- 흐름 인스턴스의 건 화면: 사유 칸 하나를 결정 버튼들이 함께 쓰고(`Accept` 가 주 버튼), 본문은 두 열이다.
+
+### Added — 글의 `flow`·`workspace`
+
+- `POST /api/posts` 가 선택 필드 `flow` = `{"name", "role", "case"}`(흐름의 방의 소속)를 받아 저장하고, 목록이
+  돌려준다. 일반 글에는 없다. 옛 데이터는 그대로 읽힌다(컬럼을 더할 뿐, 그 글들은 흐름의 방이 아니다).
+- 모든 글의 JSON 에 작업 폴더의 절대 경로 `workspace` 가 실린다.
+- 흐름의 방을 띄울 때만 환경에 위 네 값을 넣고 `PATH` 앞에 `<데이터 폴더>/flow-bin`(`forge` 하나 — 보드를 돌리는
+  파이썬으로 `python -m agent_board.flow` 를 부른다)을 둔다. 일반 방의 환경은 종전 그대로다.
+- 화면은 바뀌지 않았다.
+
 ## [1.50.4] - 2026-12-13
 
 ### Fixed — 브라우저 탭이 열려 있어도 보드가 끝난다

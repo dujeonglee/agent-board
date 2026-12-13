@@ -236,6 +236,9 @@ board-proxy 게이트웨이에서는 모든 방이 한 origin 으로 프록시�
 | `AGENT_BOARD_GATEWAY` | `board-proxy` | 라우팅 데이터 플레인: `board-proxy`(보드 in-process 프록시) 또는 `caddy`(외부 Caddy). [DEPLOY.md](DEPLOY.md) |
 | `AGENT_BOARD_CADDY_ADMIN` | `http://127.0.0.1:2019` | Caddy admin API (`gateway=caddy` 일 때만) |
 | `AGENT_BOARD_CADDY_BASIC_AUTH` | `""` | Caddy 라우트 basic-auth `user:bcrypt` (`gateway=caddy` 일 때만) |
+| **─ 흐름 (실험 기능, [FLOW.md](FLOW.md)) ─** | | |
+| `AGENT_BOARD_FLOWS` | (없음) | 흐름 엔진이 읽는 흐름 데이터의 뿌리. 보드는 흐름의 방에 `<data_dir>/flows` 를 넣는다 — 명령줄에서는 직접 준다 |
+| `FORGE_FLOW`·`FORGE_ROLE`·`FORGE_CASE` | (없음) | 흐름 이름·역할·건 번호. 보드가 흐름의 방(글에 `flow` 가 있는 방)을 띄울 때 넣는다 |
 
 > **한 `data_dir` = 보드 1개.** 같은 data_dir 에서 보드를 두 번 띄우면 둘째는
 > `board.lock`(flock) 에 걸려 즉시 거부된다(공유 `board.db` 경쟁 + 인스턴스 이중 spawn

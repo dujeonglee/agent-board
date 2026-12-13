@@ -45,6 +45,16 @@ class Config:
     def log_file(self) -> Path:
         return self.data_dir / "board.log"
 
+    @property
+    def flows_root(self) -> Path:
+        """흐름 하나의 데이터 ``<flows_root>/<이름>/`` (v1.51.0, 실험 기능) — 방이 ``ws/<id>/`` 인 것과 같은 규칙."""
+        return self.data_dir / "flows"
+
+    @property
+    def flow_bin(self) -> Path:
+        """흐름의 방이 ``PATH`` 앞에 받는 폴더 — ``forge`` 실행 파일 하나만 든다."""
+        return self.data_dir / "flow-bin"
+
     def workspace_for(self, post_id: str) -> Path:
         """The (derived) workspace directory for a post. Always under
         ``workspaces_root`` — the board owns it, so creation/deletion is safe

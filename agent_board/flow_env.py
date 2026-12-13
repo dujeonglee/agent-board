@@ -1,0 +1,43 @@
+"""흐름의 방의 환경 (v1.51.0, 실험 기능) — 보드와 흐름 엔진(`agent_board.flow`)이 함께 쓰는 이름.
+
+보드는 흐름의 방(글에 `flow` 소속이 있는 방)을 띄울 때 환경에 흐름 이름·역할·건 번호, 흐름 데이터의 뿌리,
+`forge` 폴더를 넣는다. 엔진은 같은 이름에서 읽는다. 보드는 엔진 패키지를 import 하지 않는다 — 엔진은
+Python 3.11+ 를 쓰고 보드는 3.10 에서도 돈다.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+FLOWS_ENV = (
+    "AGENT_BOARD_FLOWS"  # 흐름 데이터의 뿌리(절대 경로) — 보드는 `<data_dir>/flows`
+)
+FLOW_ENV = "FORGE_FLOW"  # 흐름의 이름 — `<뿌리>/<이름>/`
+ROLE_ENV = "FORGE_ROLE"
+CASE_ENV = "FORGE_CASE"
+
+
+def write_forge(bin_dir: Path) -> Path:
+    """`forge` 실행 파일 하나만 든 폴더 — 보드를 돌리는 파이썬으로 `-m agent_board.flow` 를 그대로 부른다."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    forge = bin_dir / "forge"
+    text = f'#!/bin/sh\nexec "{sys.executable}" -m agent_board.flow "$@"\n'
+    if not forge.is_file() or forge.read_text() != text:
+        forge.write_text(text)
+    forge.chmod(0o755)
+    return bin_dir
+
+
+def room_env(flows_root: Path, bin_dir: Path, flow: dict) -> dict:
+    """흐름의 방이 뜰 때의 환경 — 보드의 환경에 흐름 이름·역할·건 번호, 데이터의 뿌리, `forge` 폴더를 더한다."""
+    path = f"{write_forge(bin_dir)}{os.pathsep}{os.environ.get('PATH', '')}"
+    return {
+        **os.environ,
+        FLOWS_ENV: str(flows_root),
+        FLOW_ENV: flow["name"],
+        ROLE_ENV: flow["role"],
+        CASE_ENV: str(flow["case"]),
+        "PATH": path,
+    }
