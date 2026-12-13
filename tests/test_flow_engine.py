@@ -1269,6 +1269,33 @@ def test_gerrit_push_keeps_where_the_change_went(lab: Lab) -> None:
     assert lines[1:] == ["http://gerrit.example.invalid/c/project/+/101"]
 
 
-def test_an_old_git_is_not_noticed_today(lab: Lab) -> None:
-    fake_git(lab, "2.30.0")
-    assert lab.start() == 1
+def test_pull_merge_says_when_git_is_too_old(lab: Lab) -> None:
+    fake_git(lab, "2.37.1")
+    assert "pull-merge needs git 2.38 or newer; this is git 2.37.1" in lab.refused(
+        "start"
+    )
+    assert lab.db().execute("SELECT COUNT(*) FROM cases").fetchone()[0] == 0
+
+
+def test_gerrit_push_says_when_git_is_too_old(lab: Lab) -> None:
+    """최소는 스크립트마다 — 2.39 는 pull-merge(2.38) 에 넉넉하고 gerrit-push(2.40) 에 모자란다."""
+    fake_git(lab, "2.39.5")
+    lab.start()
+    lab.to_review(1, FIX)
+    assert "approve return — now patch" in accepted(lab, 1)
+    assert lab.last(1)["note"] == (
+        "gerrit-push needs git 2.40 or newer; this is git 2.39.5"
+    )
+    assert lab.pushed() is None
+
+
+def test_merge_local_says_when_git_is_too_old(lab: Lab) -> None:
+    lab.edit_table('start = ["scripts/pull-merge"]\n', "")
+    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["scripts/merge-local"]')
+    fake_git(lab, "2.37.1")
+    lab.start()
+    lab.to_review(1, FIX)
+    accepted(lab, 1)
+    assert lab.last(1)["note"] == (
+        "merge-local needs git 2.38 or newer; this is git 2.37.1"
+    )

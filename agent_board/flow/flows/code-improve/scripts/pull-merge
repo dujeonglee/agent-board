@@ -10,6 +10,7 @@ bare 저장소에서 작업 트리 없이 한다(merge-tree → commit-tree → 
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -34,6 +35,15 @@ def git(*args: str) -> subprocess.CompletedProcess:
 def fail(why: str) -> None:
     print(why, file=sys.stderr)
     sys.exit(1)
+
+
+# 이 스크립트가 쓰는 가장 새 git 기능: merge-tree --write-tree --name-only (git 2.38) — 그보다 옛 git 이면 무엇이 필요한지 한 문장으로 실패한다
+NEED_GIT = (2, 38)
+found = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False).stdout.strip()
+version = re.search(r"(\d+)\.(\d+)", found)
+if not version or (int(version[1]), int(version[2])) < NEED_GIT:
+    this = found.replace("git version ", "git ") or "no git"
+    fail(f"pull-merge needs git {NEED_GIT[0]}.{NEED_GIT[1]} or newer; this is {this}")
 
 
 def last_line(text: str) -> str:

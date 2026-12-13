@@ -47,6 +47,15 @@ def fail(why: str) -> None:
     sys.exit(1)
 
 
+# 이 스크립트가 쓰는 가장 새 git 기능: merge-tree --merge-base (git 2.40) — 그보다 옛 git 이면 무엇이 필요한지 한 문장으로 실패한다
+NEED_GIT = (2, 40)
+found = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False).stdout.strip()
+version = re.search(r"(\d+)\.(\d+)", found)
+if not version or (int(version[1]), int(version[2])) < NEED_GIT:
+    this = found.replace("git version ", "git ") or "no git"
+    fail(f"gerrit-push needs git {NEED_GIT[0]}.{NEED_GIT[1]} or newer; this is {this}")
+
+
 def git_said(text: str) -> str:
     """git 이 전한 말 한 줄(원본에 닿은 명령이면 원본의 말) — 거절 줄("! [remote rejected] … (까닭)"), 없으면 처음 나온 오류
     (닿지 못함: "ssh: connect to host …", "fatal: '…' does not appear to be a git repository")."""
