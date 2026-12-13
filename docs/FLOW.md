@@ -96,6 +96,10 @@ start = ["scripts/pull-merge"]   # 건을 시작하기 전에 차례로 돈다(�
 까닭(표준 오류의 마지막 줄)을 글로 단 되돌림(`approve return`)이 적힌다 — 건은 되돌림의 목적지로 가고 닫히지 않는다.
 엔진 안에는 받아들일 때 하는 일이 없다.
 
+성공한 스크립트가 **표준 출력**에 남긴 말(앞뒤 공백을 떼고 4000자까지 — 엔진의 `SCRIPT_SAID_MAX`, 넘으면 자르고
+`… (cut at 4000 characters)` 를 붙인다)은 받아들임 사건(`approve accept`)의 글에 붙어 건 화면의 History 에 보인다 —
+변경이 어디로 갔는지. 아무것도 안 찍으면 아무것도 붙지 않는다. `start` 스크립트의 표준 출력은 쓰지 않는다.
+
 두 템플릿에 둘이 들어 있고, 사람 판정은 `gerrit-push` 를 가리킨다(버튼 `Accept and push to Gerrit`).
 
 | 스크립트 | 하는 일 |
@@ -104,6 +108,20 @@ start = ["scripts/pull-merge"]   # 건을 시작하기 전에 차례로 돈다(�
 | `scripts/merge-local` | 건의 브랜치를 흐름의 저장소 기준 브랜치에 병합 커밋으로 얹는다(원본에는 아무것도 보내지 않는다). 깨끗하게 병합되지 않으면 실패하고 이유에 충돌 파일 |
 
 병합으로 바꾸려면 그 흐름의 `flow/flow.toml` 에서 `do = ["scripts/merge-local"]`, 버튼은 `accept = "Accept and merge"`.
+
+### 스크립트가 필요한 git
+
+스크립트는 일을 시작하기 전에 `git --version` 을 보고, 모자라면 한 문장으로 실패한다(예 `gerrit-push needs git 2.40 or
+newer; this is git 2.34.1`). 최소는 그 스크립트가 쓰는 가장 새 옵션에서 정했다.
+
+| 스크립트 | 최소 git | 까닭 |
+|---|---|---|
+| `scripts/gerrit-push` | 2.40 | `git merge-tree --merge-base` |
+| `scripts/pull-merge` | 2.38 | `git merge-tree --write-tree --name-only` |
+| `scripts/merge-local` | 2.38 | `git merge-tree --write-tree --name-only` |
+| `scripts/pull-reset` | (보지 않는다) | 새 옵션을 쓰지 않는다(`fetch`·`rev-parse`·`update-ref`) |
+
+엔진 자신도 검사에서 `git merge-tree --write-tree` 를 쓴다(브랜치가 기준 브랜치에 얹히는가) — 2.38 이상.
 
 ### `gerrit-push`
 
@@ -119,7 +137,10 @@ start = ["scripts/pull-merge"]   # 건을 시작하기 전에 차례로 돈다(�
 5. 입력을 기다리지 않는다(`GIT_TERMINAL_PROMPT=0`, ssh `-o BatchMode=yes`) — 키가 없으면 묻지 않고 실패한다. 거절되면
    git 이 전한 서버의 거절 줄(`! [remote rejected] … (까닭)`)이, 닿지 못하면 처음 나온 오류 줄이 이유다. 그 줄이 건의
    되돌림 글로 화면에 그대로 보인다.
-6. 원본에 브랜치를 만들지 않고, 흐름의 저장소 기준 브랜치는 건드리지 않는다. 원본에서 병합된 것은 다음 건의 `start`
+6. 성공하면 `pushed <Change-Id> to refs/for/<base>` 한 줄, 그 뒤에 서버가 `remote:` 줄로 말한 http(s) 주소(Gerrit 은
+   새 change 의 주소를 거기 적는다)를 한 줄씩 찍는다 — 받아들임 사건의 글이 된다. 서버가 주소를 말하지 않으면 그 한 줄만
+   (주소를 짐작해 만들지 않는다).
+7. 원본에 브랜치를 만들지 않고, 흐름의 저장소 기준 브랜치는 건드리지 않는다. 원본에서 병합된 것은 다음 건의 `start`
    (`pull-merge`)로 들어온다.
 
 **받아들임 ≠ 병합.** `gerrit-push` 로 받아들인 건은 흐름의 저장소에 들어가지 않는다:
