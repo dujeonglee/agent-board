@@ -8,10 +8,13 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 from agent_board.flow import python_problem
 
 SENTENCE_310 = "Flows need Python 3.11 or newer; this is Python 3.10."
+# 하위 프로세스는 설치된 agent_board 가 아니라 시험하는 이 트리를 import 한다
+TREE_ENV = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent.parent)}
 
 
 def test_python_problem_by_version() -> None:
@@ -22,7 +25,7 @@ def test_python_problem_by_version() -> None:
 
 
 def test_the_entry_checks_the_version_first(tmp_path) -> None:
-    env = {k: v for k, v in os.environ.items() if k != "AGENT_BOARD_FLOWS"}
+    env = {k: v for k, v in TREE_ENV.items() if k != "AGENT_BOARD_FLOWS"}
     out = subprocess.run(
         [sys.executable, "-m", "agent_board.flow", "status"],
         cwd=tmp_path,
@@ -41,6 +44,10 @@ def test_the_entry_checks_the_version_first(tmp_path) -> None:
 def test_the_board_does_not_import_the_flow_engine() -> None:
     probe = "import sys, agent_board.app; print(sorted(m for m in sys.modules if m.startswith('agent_board.flow.') or m == 'agent_board.flow'))"
     out = subprocess.run(
-        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+        [sys.executable, "-c", probe],
+        env=TREE_ENV,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     assert out.stdout.strip() == "[]"

@@ -37,6 +37,8 @@ def _start_board(home: Path) -> tuple[subprocess.Popen, int]:
     port = _free_port()
     env = {
         **os.environ,
+        # 설치된 agent_board 가 아니라 시험하는 이 트리를 띄운다
+        "PYTHONPATH": str(Path(__file__).resolve().parent.parent),
         "AGENT_BOARD_HOME": str(home),
         "AGENT_BOARD_PORT": str(port),
         "AGENT_BOARD_HOST": "127.0.0.1",
