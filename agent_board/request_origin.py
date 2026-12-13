@@ -7,7 +7,9 @@
    `AGENT_BOARD_ALLOWED_HOSTS`(쉼표로 나눔)에 적은 이름이어야 한다. 모든 메서드·모든 경로. DNS rebinding 은
    공격자의 도메인 이름을 반드시 거친다 — IP 리터럴로는 그럴 수 없다.
 2. **출처**: 상태를 바꾸는 메서드(GET·HEAD·OPTIONS 밖)에 `Origin` 이 붙어 있으면 그 `host:port` 가 `Host` 와
-   같아야 한다. `Origin: null` 은 다르다. `Origin` 이 없는 요청(curl·스크립트·흐름 배차)은 받는다.
+   같아야 한다. `Origin: null` 은 다르다. `Origin` 이 없는 요청(curl·스크립트·흐름 배차)은 받는다 — 다만 사람만
+   하는 일(흐름의 Create·Delete, v1.56.0)은 `Origin` 이 꼭 있어야 한다(``need_origin``). 브라우저는 POST 에 늘
+   붙인다. 셸을 가진 방은 그 머리글을 적어 보낼 수 있으니 막는 것은 "모르고 보낸 요청" 까지다.
 
 보드의 모듈과 흐름 엔진이 함께 import 한다 — 표준 라이브러리만 쓴다(엔진은 3.11+, 보드는 3.10).
 """
@@ -43,9 +45,15 @@ def host_name(host: str) -> str:
 
 
 def refusal(
-    method: str, host: str | None, origin: str | None, allowed: frozenset[str]
+    method: str,
+    host: str | None,
+    origin: str | None,
+    allowed: frozenset[str],
+    need_origin: bool = False,
 ) -> str | None:
-    """요청 출처 규칙 둘 — 어긋나면 거절 문장(영어 한 문장), 맞으면 None."""
+    """요청 출처 규칙 둘 — 어긋나면 거절 문장(영어 한 문장), 맞으면 None.
+
+    ``need_origin``: 사람만 하는 요청 — `Origin` 이 없어도 거절한다."""
     host = (host or "").lower()
     name = host_name(host)
     try:
@@ -56,6 +64,8 @@ def refusal(
                 f"Host name '{name}' is not allowed; set "
                 f"{ALLOWED_HOSTS_ENV}={name} to accept it."
             )
+    if need_origin and origin is None:
+        return "This needs a request from the board's page in a browser (it carries an Origin header)."
     if method in SAFE_METHODS or origin is None:
         return None
     if origin.lower().partition("://")[2] != host:

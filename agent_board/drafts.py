@@ -12,18 +12,20 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 from agent_board.config import Config
-from agent_board.flow_env import python_problem
+from agent_board.flow_env import CASE_ENV, FLOW_ENV, FLOWS_ENV, ROLE_ENV, python_problem
 
 TEMPLATES = (
     Path(__file__).resolve().parent / "flow" / "flows"
 )  # 패키지의 흐름 템플릿(파일로만 본다)
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")  # 흐름 이름 — 흐름의 폴더 이름이 된다
 DRAFT_TIMEOUT_S = 120  # 초안 동사 하나의 상한(검사의 원본 확인 60초를 품는다)
+INIT_TIMEOUT_S = 600  # Create 의 `forge init`(원본 clone) 상한
 
 
 class DraftProblem(Exception):
@@ -89,3 +91,53 @@ def rows(config: Config, posts) -> list[dict]:
             }
         )
     return out
+
+
+def create(config: Config, folder: Path) -> str:
+    """초안을 흐름으로 — 검사하고, `flows/<이름>/` 에 lab.toml·house-rules.md·flow/ 를 복사하고 `forge init`(clone).
+
+    흐름은 Stopped 로 생긴다(`state/started` 없음). 같은 이름은 거절. init 이 못 하면 막 만든 그 폴더 하나를
+    치우고 그 문장으로 :class:`DraftProblem`. 흐름의 이름을 돌려준다."""
+    got = run(folder, "check")
+    if not got["ok"]:
+        raise DraftProblem(got["said"])
+    name = json.loads((folder / "steps.json").read_text())["name"]
+    dest = config.flows_root / name
+    if dest.exists():
+        raise DraftProblem(f"There is already a flow named {name}")
+    dest.mkdir(parents=True)
+    try:
+        shutil.copy2(folder / "lab.toml", dest / "lab.toml")
+        shutil.copy2(folder / "house-rules.md", dest / "house-rules.md")
+        shutil.copytree(folder / "flow", dest / "flow")
+        env = {
+            **os.environ,
+            FLOWS_ENV: str(config.flows_root),
+            FLOW_ENV: name,
+            ROLE_ENV: "",
+            CASE_ENV: "",
+        }
+        out = subprocess.run(
+            [sys.executable, "-m", "agent_board.flow", "init"],
+            cwd=dest,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=INIT_TIMEOUT_S,
+            check=False,
+        )
+        if out.returncode != 0:
+            lines = [x.strip() for x in out.stderr.splitlines() if x.strip()]
+            raise DraftProblem(
+                lines[-1].removeprefix("forge: ") if lines else "forge init failed"
+            )
+    except subprocess.TimeoutExpired:
+        shutil.rmtree(dest)  # 막 만든 그 폴더 하나
+        raise DraftProblem(f"forge init took longer than {INIT_TIMEOUT_S} s") from None
+    except DraftProblem:
+        shutil.rmtree(dest)
+        raise
+    except OSError as e:
+        shutil.rmtree(dest)
+        raise DraftProblem(f"Could not copy the draft: {e}") from None
+    return name

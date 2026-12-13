@@ -710,6 +710,42 @@ def create_app(
             status_code=303,
         )
 
+    def _confirm_page(room: str, folder, error: str = ""):
+        given = {"base": f"/draft/{room}", "error": error}
+        try:
+            got = drafts.run(folder, "confirm", given)
+        except drafts.DraftProblem as e:
+            raise HTTPException(status_code=500, detail=str(e)) from None
+        return HTMLResponse(got["html"], status_code=409 if error else 200)
+
+    def _need_origin(request: Request) -> None:
+        """사람만 하는 요청(Create·Delete) — 브라우저의 폼이어야 한다(`Origin` 이 꼭 있다)."""
+        why = refusal(
+            request.method,
+            request.headers.get("host"),
+            request.headers.get("origin"),
+            allowed_hosts(config.allowed_hosts),
+            need_origin=True,
+        )
+        if why is not None:
+            raise HTTPException(status_code=403, detail=why)
+
+    @app.get("/draft/{room}/create")
+    async def draft_confirm(room: str):
+        folder = _draft_folder(room)
+        return await asyncio.to_thread(_confirm_page, room, folder)
+
+    @app.post("/draft/{room}/create")
+    async def draft_create(room: str, request: Request):
+        """Create flow — 사람만(브라우저의 폼). 흐름은 Stopped 로 생기고 목록으로 돌아간다."""
+        _need_origin(request)
+        folder = _draft_folder(room)
+        try:
+            await asyncio.to_thread(drafts.create, config, folder)
+        except drafts.DraftProblem as e:
+            return await asyncio.to_thread(_confirm_page, room, folder, str(e))
+        return RedirectResponse("/", status_code=303)
+
     @app.get("/f/{name}")
     async def flow_root(name: str):
         if name not in flows.names():

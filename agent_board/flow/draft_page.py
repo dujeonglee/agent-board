@@ -341,6 +341,63 @@ def script_details(folder: Path, template: str, rel: str, opened: bool = False) 
     )
 
 
+def confirm_view(folder: Path, given: dict) -> dict:
+    """Create 확인 화면 — 받을 주소, 기준 브랜치, 받아들일 때 도는 스크립트, 방, Stopped 로 생김, 그리고 파일.
+
+    스크립트는 사람의 권한으로 돈다 — 방이 쓴 것(템플릿과 글자까지 같지 않은 것)은 펼쳐 둔다."""
+    d, base = read_steps(folder), given["base"]
+    human = d["steps"][-1]
+    on_accept = ", ".join(step_scripts({"do": human.get("do", [])})) or "nothing"
+    body = (
+        f"<div class='bar'><h1>Create the flow {escape(d['name'])}?</h1></div>"
+        "<section><table>"
+        f"<tr><td class='mute'>Takes from</td><td>{escape(d['seed'])}</td></tr>"
+        f"<tr><td class='mute'>Base branch</td><td>{escape(d['base'])}</td></tr>"
+        f"<tr><td class='mute'>On Accept</td><td>{escape(on_accept)}</td></tr>"
+        f"<tr><td class='mute'>Rooms</td><td>{escape(rooms_text(d['rooms']))}</td></tr>"
+        "<tr><td class='mute'>Starts as</td><td>Stopped</td></tr></table></section>"
+        "<section><h2>Files</h2><p class='mute' style='margin:0 0 4px'>Scripts run with your rights, "
+        "outside any room. Read the ones the room wrote.</p>"
+    )
+    files = [
+        ("lab.toml", "settings", folder / "lab.toml"),
+        ("flow/flow.toml", "table", folder / "flow" / "flow.toml"),
+    ]
+    files += [
+        (f"flow/roles/{f.name}", "role text", f)
+        for f in sorted((folder / "flow" / "roles").glob("*.md"))
+    ]
+    for f in sorted((folder / "flow" / "scripts").iterdir()):
+        if f.is_file():
+            files.append(
+                (
+                    f"flow/scripts/{f.name}",
+                    origin(folder, d["template"], f"scripts/{f.name}"),
+                    f,
+                )
+            )
+    for rel, tag, path in files:
+        own = tag == "written by the room"
+        cls = " you" if own else " script" if tag == "template" else ""
+        body += (
+            f"<details{' open' if own else ''}><summary>{escape(rel)} <span class='chip{cls}'>{tag}</span>"
+            f"</summary><pre>{escape(path.read_text())}</pre></details>"
+        )
+    error = (
+        f"<span class='err'>{escape(given['error'])}</span>"
+        if given.get("error")
+        else ""
+    )
+    body += (
+        "</section><section><div class='decide'><form class='btns' method='post' "
+        f"action='{base}/create'><button class='primary'>Create flow</button>"
+        f"<button formmethod='get' formaction='/'>Cancel</button>{error}</form></div></section>"
+    )
+    return {
+        "html": page(f"create {d['name']}", crumbs(f"create {d['name']}"), body, "")
+    }
+
+
 def main(args: list[str]) -> None:
     """`python -m agent_board.flow draft <초안 폴더> <동사>` — 보드가 부른다(보드는 엔진 패키지를 import 하지 않는다).
 
@@ -362,5 +419,11 @@ def main(args: list[str]) -> None:
     print(json.dumps(out))
 
 
-VERBS = {"check": check, "start": start, "edit": edit, "page": draft_view}
-TAKES_INPUT = {"start", "edit", "page"}
+VERBS = {
+    "check": check,
+    "start": start,
+    "edit": edit,
+    "page": draft_view,
+    "confirm": confirm_view,
+}
+TAKES_INPUT = {"start", "edit", "page", "confirm"}

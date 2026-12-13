@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from test_app import FakeKeepalive, FakeOrch, _registry
 from test_flow_engine import FIX, Lab
 
+from agent_board import drafts as drafts_mod
 from agent_board import flows as flows_mod
 from agent_board import instances
 from agent_board.app import create_app
@@ -362,3 +363,88 @@ def test_rooms_are_chosen_from_the_boards_servers_and_models(tmp_path, lab):
         "[rooms.reviewer]"
         not in (tmp_path / "ws" / room / "draft" / "lab.toml").read_text()
     )
+
+
+ORIGIN = {"Origin": BOARD_URL}  # 브라우저의 폼 — 사람만 하는 요청에는 꼭 있어야 한다
+
+
+def test_the_confirm_screen_lists_what_will_be_installed(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    script = tmp_path / "ws" / room / "draft" / "flow" / "scripts" / "ci-steps"
+    script.write_text(script.read_text() + "# changed by the room\n")
+    html = c.get(f"/draft/{room}/create").text
+    assert "<h1>Create the flow wifi?</h1>" in html
+    assert "<td class='mute'>On Accept</td><td>scripts/gerrit-push</td>" in html
+    assert "<td class='mute'>Rooms</td><td>home · m</td>" in html
+    assert "<td class='mute'>Starts as</td><td>Stopped</td>" in html
+    assert (
+        "<details><summary>flow/scripts/gerrit-push <span class='chip script'>template</span>"
+        in html
+    )
+    assert (
+        "<details open><summary>flow/scripts/ci-steps <span class='chip you'>written by the room</span>"
+        in html
+    )
+    assert "# changed by the room" in html
+
+
+def test_create_makes_a_stopped_flow_and_refuses_the_same_name(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    r = c.post(f"/draft/{room}/create", headers=ORIGIN, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    flow = tmp_path / "flows" / "wifi"
+    assert {p.name for p in flow.iterdir()} >= {
+        "lab.toml",
+        "house-rules.md",
+        "flow",
+        "repo.git",
+    }
+    assert not (flow / "state" / "started").exists()  # Stopped
+    rows = {f["name"]: f for f in c.get("/api/flows").json()}
+    assert rows["wifi"]["running"] is False and rows["wifi"]["problem"] is None
+    r = c.post(f"/draft/{room}/create", headers=ORIGIN)
+    assert r.status_code == 409 and "There is already a flow named wifi" in r.text
+    _kill(json.loads((flow / "serve.json").read_text())["pid"])  # 목록이 띄운 인스턴스
+
+
+def test_create_needs_a_browser_form(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    r = c.post(f"/draft/{room}/create")  # Origin 이 없다 — curl·스크립트
+    assert (
+        r.status_code == 403
+        and "a request from the board's page in a browser" in r.text
+    )
+    r = c.post(f"/draft/{room}/create", headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+    assert not (tmp_path / "flows" / "wifi").exists()
+
+
+def test_create_refuses_a_draft_that_is_not_ready(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    r = c.post(f"/draft/{room}/create", headers=ORIGIN)
+    assert r.status_code == 409 and "set the git address and the base branch" in r.text
+    assert not (tmp_path / "flows" / "wifi").exists()
+
+
+def test_a_failed_init_leaves_no_flow_folder(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    real = drafts_mod.run
+
+    def checked_then_gone(folder, verb, given=None):
+        out = real(folder, verb, given)
+        if verb == "check":  # 검사 뒤에 원본이 사라진다 — clone 이 실패한다
+            shutil.rmtree(lab.tmp / "seed")
+        return out
+
+    drafts_mod.run = checked_then_gone
+    try:
+        r = c.post(f"/draft/{room}/create", headers=ORIGIN)
+    finally:
+        drafts_mod.run = real
+    assert r.status_code == 409
+    assert not (tmp_path / "flows" / "wifi").exists()
