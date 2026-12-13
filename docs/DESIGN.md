@@ -103,6 +103,8 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 |---|---|---|
 | GET | `/` | 보드 UI(글 목록) |
 | GET | `/api/posts` | 글 목록 — 각 글에 `last_query`·`status`·`force_active`·`viewers`·`knobs`·`model`·`model_bound`·`open_items`·`stuck`·`jobs` 유도 포함 (§16 거울), 작업 폴더의 절대 경로 `workspace`, 흐름의 방이면 `flow` (v1.51.0, [FLOW.md](FLOW.md)) |
+| GET | `/api/flows` | 흐름 목록 (v1.53.0, [FLOW.md](FLOW.md)) — 흐름 폴더마다 `{name, url, problem, flow, running, sentence, open, open_cases, needs_you}`, 인스턴스의 `/api/state` 로 만든다(저장하지 않는다) |
+| 모든 메서드 | `/f/{name}/{path}` | 흐름 인스턴스로 넘긴다(게이트웨이와 무관하게 보드가) — 죽었으면 되살린다 |
 | GET | `/api/endpoints` | 새 글 폼의 서버 선택지 (v1.48.0) `{default, servers: [{name, host, default, default_model}]}` — 키·헤더·주소의 경로·쿼리 없음 |
 | GET | `/api/models?endpoint=<이름>` | 그 서버의 모델 표 `[{id, provider, context_window, dialect}]` (생략하면 기본 서버) |
 | GET | `/api/admin/endpoints` | admin 뷰 `{path, legacy, unreadable, default, default_missing, cli: {version, supports_endpoints, required}, servers: [{name, default, provider, base_url, api_key: "***"·"", default_model, extra_headers(값 ***), models, rooms}]}` |

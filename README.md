@@ -94,7 +94,7 @@ AGENT_BOARD_PORT=8080 AGENT_BOARD_HOME=~/agent-board-data agent-board
 
 - [docs/REFERENCE.md](docs/REFERENCE.md) — 상태·칩·복제·예약·admin·탭 가드·환경변수·로그
 - [docs/DEPLOY.md](docs/DEPLOY.md) — LAN·인증·TLS 로 내놓기 (caddy)
-- [docs/FLOW.md](docs/FLOW.md) — 흐름 엔진 (실험 기능, Python 3.11+, 명령으로 띄운다)
+- [docs/FLOW.md](docs/FLOW.md) — 흐름 (실험 기능, Python 3.11+): 목록 맨 위의 흐름 줄, 흐름 화면 `/f/<이름>/`
 - [docs/DESIGN.md](docs/DESIGN.md) — 모듈·API·DB·라이프사이클 설계
 - [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) — 요구사항
 - [CHANGELOG.md](CHANGELOG.md) — 변경 기록
