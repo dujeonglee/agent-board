@@ -524,12 +524,12 @@ def main(args: list[str]) -> None:
     server = ThreadingHTTPServer(("127.0.0.1", opts.port), handler_for(inst))
     port = server.server_address[1]
     marker = inst.dir / "serve.json"
-    marker.write_text(json.dumps({"pid": os.getpid(), "port": port}))
-    # SIGTERM 도 정상 종료로 — serve.json 을 지우고 끝난다
+    # SIGTERM 도 정상 종료로 — serve.json 을 지우고 끝난다. 쓰기 전에 잡아 두고, 쓴 뒤의 모든 것을 try 안에
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    print(f"{inst.lab}: listening on http://127.0.0.1:{port}", flush=True)
-    threading.Thread(target=inst.loop, daemon=True).start()
     try:
+        marker.write_text(json.dumps({"pid": os.getpid(), "port": port}))
+        print(f"{inst.lab}: listening on http://127.0.0.1:{port}", flush=True)
+        threading.Thread(target=inst.loop, daemon=True).start()
         server.serve_forever()
     finally:
         inst.end_script()  # 인스턴스가 끝나면 그 판정도 — 홀로 남은 판정이 장부에 적지 않게
