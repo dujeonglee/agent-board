@@ -19,6 +19,7 @@ from test_app import FakeKeepalive, FakeOrch, _registry
 
 from agent_board.app import create_app
 from agent_board.config import Config
+from agent_board.request_origin import allowed_hosts, refusal
 from agent_board.router import BoardProxyRouter
 from agent_board.store import Store
 
@@ -226,3 +227,28 @@ async def test_reads_through_the_proxy_are_not_checked_for_origin(tmp_path, room
     async with _client(app) as c:
         r = await c.get("/s/p1/api/health", headers={"Origin": EVIL})
     assert r.status_code == 200
+
+
+# ── caddy 게이트웨이 — 방은 브라우저의 Host·Origin 을 그대로 본다 ────────
+
+
+@pytest.mark.parametrize(
+    ("host", "origin", "names"),
+    [
+        ("board.example.com", "https://board.example.com", ("board.example.com",)),
+        ("192.168.0.44:8443", "https://192.168.0.44:8443", ()),
+        ("localhost:8443", "https://localhost:8443", ()),
+    ],
+)
+def test_the_caddy_paths_pass_the_rule(host, origin, names):
+    """기본 포트(443)는 브라우저가 Host 에도 Origin 에도 적지 않는다 — 둘이 같은 글자로 온다."""
+    allowed = allowed_hosts(names)
+    assert refusal("POST", host, origin, allowed) is None
+    assert refusal("GET", host, None, allowed) is None
+
+
+def test_the_domain_without_the_setting_is_refused():
+    assert refusal("GET", "board.example.com", None, allowed_hosts(())) == (
+        "Host name 'board.example.com' is not allowed; "
+        "set AGENT_BOARD_ALLOWED_HOSTS=board.example.com to accept it."
+    )
