@@ -606,6 +606,18 @@ def test_the_case_screen_says_whose_turn_it_is(lab: Lab, serve: Serve) -> None:
     assert "This case is closed." in html and "Not your turn" not in html
 
 
+def test_the_case_screen_shows_the_assignment_where_lens_and_area_were(
+    lab: Lab, serve: Serve
+) -> None:
+    lab.start()
+    html = serve.get("/case/1")
+    assert (
+        "step: <b style='color:var(--fg)'>report</b> · this cycle's lens: refactor; "
+        "this cycle's area: files directly in `pkg/` (not its sub-directories)\n"
+    ) in html.replace("&#x27;", "'")
+    assert "lens: refactor · area:" not in html
+
+
 def test_the_flow_screen_header_and_columns_follow_the_mockup(
     lab: Lab, serve: Serve
 ) -> None:

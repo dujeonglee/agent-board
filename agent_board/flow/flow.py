@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -32,7 +31,7 @@ from pathlib import Path
 
 import tomllib
 
-from agent_board.flow.ledger import CLOSED, Ledger, Moved
+from agent_board.flow.ledger import CLOSED, Ledger, Moved, OldLedger
 from agent_board.flow_env import CASE_ENV, FLOW_ENV, FLOWS_ENV, ROLE_ENV
 
 NEEDS_HUMAN = "needs-human"
@@ -85,7 +84,7 @@ LIMITS = FLOW["limits"]
 REPO = LAB_DIR / "repo.git"  # 실험실의 코드 저장소(bare). 방은 이것을 복제한다
 SCRIPT_TIMEOUT_S = 300  # 흐름의 스크립트 하나의 시간 상한 — 넘으면 실패
 SCRIPT_SAID_MAX = (
-    4000  # `do` 스크립트의 표준 출력 중 받아들임 사건의 글에 붙이는 최대 글자 수
+    4000  # 스크립트의 표준 출력 중 엔진이 남기는(사건의 글·배정 글) 최대 글자 수
 )
 WORK = LAB_DIR / "work"  # 엔진 소유의 작업 복제본 — 스크립트 판정이 쓴다
 
@@ -107,266 +106,37 @@ def git_repo(*args: str) -> subprocess.CompletedProcess:
     )
 
 
-def changed_in_repo(branch: str) -> list[str]:
-    """기준 브랜치에서 갈라진 뒤 ``branch`` 가 바꾼 파일들(실험실 저장소에서)."""
-    return git_repo(
-        "diff", "--name-only", f"{BASE}...refs/heads/{branch}"
-    ).stdout.split()
-
-
-def merges_cleanly(branch: str) -> subprocess.CompletedProcess:
-    """``branch`` 를 기준 브랜치에 합친 트리 — 충돌이면 종료 코드가 0 이 아니다."""
-    return git_repo(
-        "merge-tree", "--write-tree", "--name-only", BASE, f"refs/heads/{branch}"
-    )
-
-
-# ── 배정 — 관점과 구역은 건을 만들 때 정해 건에 적는다 ──────────────────
-
-
-def area_text(area: str) -> str:
-    src = LAB["source"]
-    if area == ".":
-        return f"files directly in `{src}/` (not its sub-directories)"
-    return f"`{src}/{area}/`"
-
-
-def in_area(path: str, area: str) -> bool:
-    parts = Path(path).parts
-    if len(parts) < 2 or parts[0] != LAB["source"]:
-        return False
-    return len(parts) == 2 if area == "." else parts[1] == area
-
-
-# ── 검사 — 만들기의 `check`(submit 때)·`nothing` 이 이름으로 부른다.
-#    받지 않을 까닭을 돌려준다(없으면 None) ─────────────────────────────
-
-
-def _check_files_in_area(ctx: dict) -> str | None:
-    """ "없다" 에는 본 것을 적는다 — 적힌 파일이 구역 안에 실제로 있어야 받는다."""
-    src, ext, want = LAB["source"], LAB["ext"], LIMITS["pass_files"]
-    area = ctx["case"]["area"]
-    read = {
-        p
-        for p in re.findall(rf"{re.escape(src)}/[\w./-]+{re.escape(ext)}", ctx["note"])
-        if in_area(p, area) and (Path.cwd() / "repo" / p).is_file()
-    }
-    if len(read) >= want:
-        return None
-    return (
-        f"saying there is nothing needs at least {want} existing files of this cycle's area "
-        f"({area_text(area)}) as full paths like {src}/…/name{ext}, each with why it holds "
-        f"nothing; the note names {len(read)}. Read the area, then submit or say nothing."
-    )
-
-
-def _check_branch_pushed(ctx: dict) -> str | None:
-    branch = branch_of(ctx["n"])
-    if git_repo("rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0:
-        return None
-    return f"{branch} is not in the lab repository yet — push it first: git push -u origin {branch}"
-
-
-def _check_tests_only(ctx: dict) -> str | None:
-    """브랜치는 테스트만 더하거나 고친다 — 소스를 바꾸면 받지 않는다."""
-    branch, test_dir = branch_of(ctx["n"]), LAB["ci"]["test_dir"]
-    files = changed_in_repo(branch)
-    if not files:
-        return f"{branch} changes nothing"
-    others = [f for f in files if not f.startswith(f"{test_dir}/")]
-    if others:
-        return (
-            f"{branch} may change only files under {test_dir}/; "
-            f"it also changes: {', '.join(others[:10])}"
-        )
-    return None
-
-
-def _check_broken_pushed(ctx: dict) -> str | None:
-    """망가뜨리기 브랜치(표의 `broken`): 있고, 소스만 바꾸고, 기준 브랜치에 얹힌다."""
-    broken, src = FLOW["broken"].format(n=ctx["n"]), LAB["source"]
-    if git_repo("rev-parse", "--verify", "-q", f"refs/heads/{broken}").returncode != 0:
-        return (
-            f"{broken} is not in the lab repository yet — "
-            f"push the breaking change first: git push -u origin {broken}"
-        )
-    files = changed_in_repo(broken)
-    if not files:
-        return f"{broken} changes nothing — it must break the behaviour in {src}/"
-    others = [f for f in files if not f.startswith(f"{src}/")]
-    if others:
-        return (
-            f"{broken} may change only files under {src}/ (never tests); "
-            f"it also changes: {', '.join(others[:10])}"
-        )
-    if merges_cleanly(broken).returncode != 0:
-        return f"{broken} does not apply cleanly on {BASE} — rebase it onto {BASE} and push again"
-    return None
-
-
-CHECKS = {
-    "files_in_area": _check_files_in_area,
-    "branch_pushed": _check_branch_pushed,
-    "tests_only": _check_tests_only,
-    "broken_pushed": _check_broken_pushed,
-}
-
-
-# ── 스크립트 판정의 검사 — `run` 이 이름으로 부른다. 결과 줄 (이름, 통과, 마지막 줄) 들 ──
-
-
-def _step(
-    name: str, cmd: list[str], cwd: Path, env: dict, log: Path
-) -> tuple[str, bool, str]:
-    try:
-        out = subprocess.run(
-            cmd,
-            cwd=cwd,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=2400,
-            check=False,
-        )
-        text, ok = out.stdout + out.stderr, out.returncode == 0
-    except subprocess.TimeoutExpired:
-        text, ok = "timed out after 40 minutes", False
-    with log.open("a") as f:
-        f.write(f"\n===== {name}: {' '.join(cmd)}\n{text}")
-    lines = [x for x in text.strip().splitlines() if x.strip()]
-    # pytest 는 요약 줄 뒤에 경고를 더 찍는다 — 요약 줄이 있으면 그것을 고른다
-    summary = [x for x in lines if re.search(r"\d+ (passed|failed|error)", x)]
-    return name, ok, ((summary or lines or [""])[-1])[:200]
-
-
-def _cmd(words: list[str]) -> list[str]:
-    return [w.replace("{python}", LAB["python"]) for w in words]
-
-
-def _changed_tests(run: dict) -> list[str]:
-    ci = LAB["ci"]
-    changed = run["git"](
-        "diff",
-        "--name-only",
-        "--diff-filter=AM",
-        f"origin/{BASE}...HEAD",
-        "--",
-        ci["test_dir"],
-    ).stdout.split()
-    return [
-        t
-        for t in changed
-        if Path(t).name.startswith("test_")
-        and t.endswith(LAB["ext"])
-        and not t.startswith(tuple(ci["test_skip"]))
-    ]
-
-
-def _tests_on_base(run: dict, tests: list[str], label: str, patch: str = "") -> tuple:
-    """``tests`` 를 기준 브랜치의 소스(``patch`` 가 있으면 그것을 얹은)에서 돌린다 → (통과, 마지막 줄).
-
-    패치가 얹히지 않으면 통과 자리에 None."""
-    git, src = run["git"], LAB["source"]
-    git("checkout", "-q", f"origin/{BASE}", "--", src)
-    try:
-        if patch:
-            applied = subprocess.run(
-                ["git", "-C", str(run["repo"]), "apply", "-"],
-                input=patch,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if applied.returncode != 0:
-                return None, applied.stderr.strip()
-        cmd = [*_cmd(LAB["ci"]["test_cmd"]), *tests]
-        _n, passed, last = _step(label, cmd, run["repo"], run["env"], run["log"])
-    finally:
-        git("reset", "-q", "--hard", "HEAD")
-        git("clean", "-qfd")
-    return passed, last
-
-
-def _run_ci_steps(run: dict) -> list[tuple[str, bool, str]]:
-    """실험실의 CI 단계(`lab.toml` [ci]) — 첫 실패에서 멈추고, 뒤 단계는 돌리지 않았다고 남긴다."""
-    changed = run["git"]("diff", "--name-only", f"origin/{BASE}...HEAD").stdout.split()
-    steps = [
-        s
-        for s in LAB["ci"]["step"]
-        if "when" not in s or any(c.startswith(tuple(s["when"])) for c in changed)
-    ]
-    results: list[tuple[str, bool, str]] = []
-    for s in steps:
-        extra = {k: os.path.expanduser(v) for k, v in s.get("env", {}).items()}
-        env = {**run["env"], **extra}
-        results.append(_step(s["name"], _cmd(s["cmd"]), run["repo"], env, run["log"]))
-        if not results[-1][1]:
-            break
-    return results + [(s["name"], False, "not run") for s in steps[len(results) :]]
-
-
-def _run_fails_without_fix(run: dict) -> list[tuple[str, bool, str]]:
-    """버그 수정의 테스트는 수정 없이는 실패해야 한다 — 패치의 테스트를 기준 브랜치의 코드에 올려 돌린다.
-
-    동작을 바꾸지 않는 관점(`keeps_behaviour`)은 뺀다. 모델에게 맡기면 형식만 지킨다."""
-    if FLOW["assign"]["lens"][run["case"]["lens"]].get("keeps_behaviour"):
-        return []
-    name, src = "tests fail without the fix", LAB["source"]
-    tests = _changed_tests(run)
-    if not tests:
-        why = f"the patch adds or changes no test — a bug fix needs one that fails on {BASE}"
-        return [(name, False, why)]
-    passed, last = _tests_on_base(run, tests, f"{name} (patch tests on {BASE}'s {src})")
-    if passed:
-        why = f"every test in {' '.join(tests)} passes on {BASE} — none shows the bug"
-        return [(name, False, why)]
-    return [(name, True, f"on {BASE}: {last}")]
-
-
-def _run_fails_when_broken(run: dict) -> list[tuple[str, bool, str]]:
-    """새 테스트는 기준 브랜치의 코드에서 통과하고, 망가뜨리기 브랜치(표의 `broken`)를 얹으면 실패해야 한다."""
-    name, src = f"tests pass on {BASE} and fail when broken", LAB["source"]
-    tests = _changed_tests(run)
-    if not tests:
-        return [(name, False, "the branch adds or changes no test")]
-    passed, last = _tests_on_base(run, tests, f"{name} (new tests on {BASE}'s {src})")
-    if not passed:
-        return [(name, False, f"the new tests fail on {BASE}'s code: {last}")]
-    broken = FLOW["broken"].format(n=run["case"]["n"])
-    diff = run["git"](
-        "diff", f"origin/{BASE}...origin/{broken}", "--", src, check=False
-    )
-    if diff.returncode != 0 or not diff.stdout:
-        return [(name, False, f"the breaking change {broken} is missing")]
-    passed, last = _tests_on_base(run, tests, f"{name} (with {broken})", diff.stdout)
-    if passed is None:
-        return [
-            (
-                name,
-                False,
-                f"the breaking change {broken} no longer applies on {BASE}: {last}",
-            )
-        ]
-    if passed:
-        why = f"every test in {' '.join(tests)} passes with {broken} — none guards it"
-        return [(name, False, why)]
-    return [(name, True, f"with {broken}: {last}")]
-
-
-SCRIPT_CHECKS = {
-    "ci_steps": _run_ci_steps,
-    "fails_without_fix": _run_fails_without_fix,
-    "fails_when_broken": _run_fails_when_broken,
-}
-
-
 # ── 표를 읽을 때 한 번 보는 것 ───────────────────────────────────────────
+
+# 일을 가리키는 표의 키 — 모두 흐름 폴더 기준 스크립트 경로의 목록이다(계약은 run_script 하나)
+STEP_SCRIPTS = ("assign", "check", "nothing", "run", "do")
 
 
 def is_script(script: str) -> bool:
-    """흐름 폴더 기준의 경로가 실행할 수 있는 파일인가 — `start`·`do` 의 항목."""
+    """흐름 폴더 기준의 경로가 실행할 수 있는 파일인가 — 일을 가리키는 키의 항목."""
     path = FLOW_DIR / script
     return path.is_file() and os.access(path, os.X_OK)
+
+
+def script_problem(key: str, value) -> str | None:
+    """일을 가리키는 키의 값이 스크립트 경로의 목록이 아니면 그 문장.
+
+    엔진 안의 이름(v1.55.0 앞)이면 템플릿에 같은 일을 하는 스크립트가 있을 때 그것을 쓰라고 덧붙인다."""
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        return (
+            f"{key} = {json.dumps(value)} is not a list of script paths; "
+            f'write {key} = ["scripts/<name>"] naming executable files in {FLOW_DIR}'
+        )
+    for x in value:
+        if not is_script(x):
+            hint, same = "", f"scripts/{x.replace('_', '-')}"
+            if "/" not in x and (TEMPLATE / same).is_file():
+                hint = (
+                    f"; steps are scripts since v1.55.0 — copy {same} from the "
+                    f'{LAB["flow"]} template and write "{same}"'
+                )
+            return f"{key} names {x!r}, which is not an executable file in {FLOW_DIR}{hint}"
+    return None
 
 
 def _check_table() -> None:
@@ -393,17 +163,13 @@ def _check_table() -> None:
             bad(s, f"the role text roles/{s.get('role')}.md does not exist")
         if s.get("over", NEEDS_HUMAN) not in ("close", NEEDS_HUMAN):
             bad(s, f"over must be close or needs-human, not {s['over']!r}")
-        for key, names in (
-            ("check", CHECKS),
-            ("nothing", CHECKS),
-            ("run", SCRIPT_CHECKS),
-        ):
-            for x in s.get(key, []):
-                if x not in names:
-                    bad(s, f"{key} names {x!r}, which the engine does not have")
-        for x in s.get("do", []):  # 받아들일 때 도는 이 흐름의 스크립트
-            if not is_script(x):
-                bad(s, f"do names {x!r}, which is not an executable file in {FLOW_DIR}")
+        for key in STEP_SCRIPTS:
+            if key in s:
+                why = script_problem(key, s[key])
+                if why:
+                    bad(s, why)
+        if "assign" in s and i != 0:  # 배정은 건을 만들 때 — 첫 단계의 것만 돈다
+            bad(s, "assign belongs to the first step")
         # 판정의 버튼 글자(흐름을 정의하는 사람이 쓴다) — 그 판정의 명령에만
         if s["kind"] == "judge":
             commands = ["accept", "return"] + (["drop"] if s["by"] == HUMAN else [])
@@ -415,12 +181,9 @@ def _check_table() -> None:
     last = STEPS[-1]
     if last["kind"] != "judge" or last["by"] != HUMAN:
         bad(last, "the last step must be a human judge step")
-    for script in FLOW.get("start", []):
-        if not is_script(script):
-            die(
-                f"{FLOW_DIR / 'flow.toml'}: start names {script!r}, "
-                f"which is not an executable file in {FLOW_DIR}"
-            )
+    why = script_problem("start", FLOW.get("start", []))
+    if why:
+        die(f"{FLOW_DIR / 'flow.toml'}: {why}")
 
 
 _check_table()
@@ -467,7 +230,10 @@ _case = os.environ.get(CASE_ENV, "")
 if _case and not _case.isdigit():
     die(f"the case number ({CASE_ENV}) is not a number: {_case!r}")
 CASE = int(_case) if _case else None
-LEDGER = Ledger(LAB_DIR / "state" / "ledger.db")
+try:
+    LEDGER = Ledger(LAB_DIR / "state" / "ledger.db")
+except OldLedger as e:
+    die(str(e))
 
 
 # ── 표에서 나오는 것: 차례·명령·되돌림 ─────────────────────────────────
@@ -592,11 +358,14 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
     """건의 지금 상태에서 명령 하나: 검사하고, 하는 일을 하고, 사건 하나를 적는다."""
     n, state = case["n"], case["state"]
     step = STEP.get(state)  # needs-human 이면 None
-    ctx = {"n": n, "case": case, "note": note}
     text, extra = None, ""
+    room = {
+        "note": note,
+        "workspace": os.getcwd(),
+    }  # check·nothing 이 보는 방의 글과 작업 폴더
     if cmd == "submit":
-        for name in step.get("check", []):
-            why = CHECKS[name](ctx)
+        for script in step.get("check", []):
+            why, _out = run_script(script, case_facts(case, **room))
             if why:
                 die(why)
         to = after(step)
@@ -604,8 +373,8 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
             text = (title_of(note), note)
     elif cmd == "nothing":
         if not prior(events, state):  # "찾아봤는데 없다" 는 주장일 때만 검사한다
-            for name in step["nothing"]:
-                why = CHECKS[name](ctx)
+            for script in step["nothing"]:
+                why, _out = run_script(script, case_facts(case, **room))
                 if why:
                     die(why)
         to = CLOSED
@@ -614,7 +383,9 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
     elif cmd == "accept":
         said = []  # 성공한 스크립트가 표준 출력에 남긴 말 — 받아들임 사건의 글에 붙는다(어디로 갔나)
         for script in step.get("do", []):
-            why, out = run_script(script, case_facts(case, step, events))
+            why, out = run_script(
+                script, case_facts(case, description=description(step, events))
+            )
             if why:  # 하지 못했다 — 받아들이지 않고 그 까닭으로 되돌린다
                 act(case, events, "return", why, role)
                 return
@@ -668,21 +439,8 @@ def cmd_next(_args) -> None:
         )
         return
     print(line_for(case, LEDGER.events(case["n"])))
-    if STEP[case["state"]].get("assign"):
-        assignment(case)
-
-
-def assignment(case: dict) -> None:
-    lens = FLOW["assign"]["lens"][case["lens"]]
-    print(
-        f"  this cycle's lens: {case['lens']}; this cycle's area: {area_text(case['area'])}"
-    )
-    print(f"  look for: {lens['look']}")
-    print(f"  evidence it must carry: {lens['evidence']}")
-    print("Already reported (open and closed) — do not report these again:")
-    for c in LEDGER.cases(closed=True):
-        if c["title"]:
-            print(f"  #{c['n']} {c['title']} [{c['state']}]")
+    if "assign" in STEP[case["state"]] and case["assignment"]:
+        print(case["assignment"])  # 건을 만들 때 `assign` 이 남긴 글
 
 
 def cmd_todo(_args) -> None:
@@ -705,10 +463,24 @@ def cmd_start(_args) -> None:
         why, _out = run_script(script, facts())
         if why:
             die(why)
-    k, lenses, areas = LEDGER.case_count(), list(FLOW["assign"]["lens"]), LAB["areas"]
-    # 구역이 한 바퀴 돌 때마다 관점을 한 칸 민다 — 구역 수가 관점 수의 배수여도 모든 짝을 돈다
-    lens = lenses[(k + k // len(areas)) % len(lenses)]
-    print(LEDGER.new_case(STEPS[0]["name"], lens, areas[k % len(areas)]))
+    # 배정 — 새 건의 번호와 지금까지의 건을 받아 배정 글을 쓴다. 실패하면 건을 만들지 않는다
+    n = LEDGER.case_count() + 1
+    cases = [
+        {"n": c["n"], "title": c["title"], "state": c["state"]}
+        for c in LEDGER.cases(closed=True)
+    ]
+    said = []
+    for script in STEPS[0].get("assign", []):
+        why, out = run_script(script, {**facts(), "case": n, "cases": cases})
+        if why:
+            die(why)
+        said.append(out)
+    assignment = "\n\n".join(x for x in said if x)
+    try:
+        LEDGER.new_case(n, STEPS[0]["name"], assignment)
+    except Moved:
+        die(f"case #{n} was started by another process meanwhile; start again")
+    print(n)
 
 
 def cmd_status(args) -> None:
@@ -719,7 +491,9 @@ def cmd_status(args) -> None:
         state = c["state"]
         if state == CLOSED:
             state = f"closed ({LEDGER.events(c['n'])[-1]['name']})"
-        print(f"#{c['n']} {state:<28} {c['lens']:<12} {c['title'] or '-'}")
+        print(
+            f"#{c['n']} {state:<28} {first_line(c['assignment']):<12} {c['title'] or '-'}"
+        )
 
 
 def cmd_show(_args) -> None:
@@ -733,9 +507,9 @@ def cmd_show(_args) -> None:
         if s["name"] in targets
     )
     print(f"# case #{n} {case['title'] or '(untitled)'}")
-    print(
-        f"state: {case['state']}  lens: {case['lens']}  area: {area_text(case['area'])}"
-    )
+    print(f"state: {case['state']}")
+    if case["assignment"]:
+        print(case["assignment"])
     print(f"branch: {branch_of(n)}  returns so far: {returns or '-'}\n")
     print(f"## {STEPS[0]['name']}\n{case['body'] or '(none yet)'}")
     for e in events:
@@ -747,36 +521,45 @@ def cmd_show(_args) -> None:
     print(
         f"\nSee the change: git fetch origin && git diff origin/{BASE}...origin/{branch_of(n)}"
     )
-    if "broken" in FLOW:
-        broken = FLOW["broken"].format(n=n)
-        print(f"See the breaking change: git diff origin/{BASE}...origin/{broken}")
+
+
+def first_line(text: str) -> str:
+    return text.strip().splitlines()[0].strip() if text.strip() else "-"
 
 
 def facts() -> dict:
-    """흐름의 스크립트가 표준 입력으로 받는 사실 — 건이 없는 맥락(`start`)."""
+    """흐름의 스크립트가 표준 입력으로 받는 사실 — 건이 없는 맥락(`start`). 모든 키의 스크립트가 이것을 받는다.
+
+    `settings` 는 lab.toml, `table` 은 flow.toml 전체 — 스크립트는 자기 키를 여기서 읽는다(엔진은 모른다)."""
     return {
         "flow": LAB_NAME,
         "template": LAB["flow"],
-        "flow_dir": str(LAB_DIR),
+        "flow_dir": str(FLOW_DIR),
         "repo": str(REPO),
         "seed": LAB["seed"],
         "base_branch": BASE,
+        "settings": LAB,
+        "table": FLOW,
     }
 
 
-def case_facts(case: dict, step: dict, events: list[dict]) -> dict:
-    """판정의 `do` 스크립트가 받는 사실 — `start` 의 것 + 건.
-
-    ``description`` 은 그 판정이 되돌리는 만들기(`back`)에 마지막으로 낸 글 — 변경을 만든 쪽의 설명이다."""
-    made = f"{back_of(step)} submit"
-    notes = [e["note"] for e in events if e["name"] == made]
+def case_facts(case: dict, **more: str) -> dict:
+    """건이 있는 맥락의 사실 — `facts()` + 건(번호·제목·브랜치·배정 글) + 그 키의 것(``more``)."""
     return {
         **facts(),
         "case": case["n"],
         "title": case["title"],
         "case_branch": branch_of(case["n"]),
-        "description": notes[-1] if notes else "",
+        "assignment": case["assignment"],
+        **more,
     }
+
+
+def description(judge: dict, events: list[dict]) -> str:
+    """그 판정이 되돌리는 만들기(`back`)에 마지막으로 낸 글 — 변경을 만든 쪽의 설명(`do` 의 사실)."""
+    made = f"{back_of(judge)} submit"
+    notes = [e["note"] for e in events if e["name"] == made]
+    return notes[-1] if notes else ""
 
 
 def run_script(script: str, given: dict) -> tuple[str | None, str]:
@@ -802,10 +585,10 @@ def run_script(script: str, given: dict) -> tuple[str | None, str]:
         )
     except subprocess.TimeoutExpired:
         return f"{script} timed out after {SCRIPT_TIMEOUT_S} s", ""
+    said = out.stdout.strip()
+    if len(said) > SCRIPT_SAID_MAX:
+        said = f"{said[:SCRIPT_SAID_MAX]}\n… (cut at {SCRIPT_SAID_MAX} characters)"
     if out.returncode == 0:
-        said = out.stdout.strip()
-        if len(said) > SCRIPT_SAID_MAX:
-            said = f"{said[:SCRIPT_SAID_MAX]}\n… (cut at {SCRIPT_SAID_MAX} characters)"
         return None, said
     lines = [x for x in out.stderr.splitlines() if x.strip()]
     why = (
@@ -813,7 +596,7 @@ def run_script(script: str, given: dict) -> tuple[str | None, str]:
         if lines
         else f"{script} failed with exit code {out.returncode}"
     )
-    return why, ""
+    return why, said
 
 
 def cmd_init(_args) -> None:
@@ -882,7 +665,6 @@ def cmd_view_case(_args) -> None:
     )  # 버튼 글자 — 표의 것, 없으면 명령 이름
     view = {
         **case,
-        "area": area_text(case["area"]),
         "branch": branch,
         "base": BASE,
         "commands": [
@@ -926,7 +708,8 @@ def cmd_setup(_args) -> None:
 def cmd_role_text(_args) -> None:
     """이 방의 ROLE.md — 판단 기준(사람이 쓴 글) + 명령 표(단계에서 찍는다) + 집안 규칙."""
     need_role()
-    fill = {"{source}": LAB["source"], "{ext}": LAB["ext"], "{base}": BASE}
+    # lab.toml 의 최상위 문자열 값은 모두 `{키}` 로 채운다(`{base}`, 템플릿의 `{source}`·`{ext}` 등)
+    fill = {f"{{{k}}}": v for k, v in LAB.items() if isinstance(v, str)}
     parts = [(FLOW_DIR / "roles" / f"{ROLE}.md").read_text().rstrip()]
     rows = []
     for s in STEPS:
@@ -970,8 +753,8 @@ def cmd_ci_run(_args) -> None:
         return
     case = pend[0]
     n, branch, step = case["n"], branch_of(case["n"]), STEP[case["state"]]
-    repo, home = WORK / "repo", WORK / "home"
-    home.mkdir(parents=True, exist_ok=True)
+    repo = WORK / "repo"
+    WORK.mkdir(parents=True, exist_ok=True)
     log = WORK / f"case-{n}.log"
     log.write_text("")
 
@@ -991,36 +774,33 @@ def cmd_ci_run(_args) -> None:
     git("checkout", "-q", "-f", "--detach", f"origin/{branch}")
     git("clean", "-qfdx")
     head = git("rev-parse", "--short", "HEAD").stdout.strip()
-    results: list[tuple[str, bool, str]] = []
+    rows: list[str] = []  # 결과 표의 행 — `run` 스크립트가 표준 출력에 찍은 것
+    ok = True
     merged = git("merge", "-q", "--no-edit", f"origin/{BASE}", check=False)
     if merged.returncode != 0:
         git("merge", "--abort", check=False)
-        results.append(
-            (f"merge with {BASE}", False, f"conflicts — rebase the branch onto {BASE}")
-        )
+        why = f"conflicts — rebase the branch onto {BASE}"
+        rows.append(f"| merge with {BASE} | **FAIL** | `{why}` |")
+        ok = False
     else:
-        env = {**os.environ, "HOME": str(home), "PYTHONPATH": str(repo)}
-        run = {"git": git, "repo": repo, "env": env, "log": log, "case": case}
-        for name in step.get("run", []):
-            results += SCRIPT_CHECKS[name](run)
-            if not all(r[1] for r in results):
+        given = case_facts(case, worktree=str(repo), log=str(log))
+        for script in step.get("run", []):
+            why, out = run_script(script, given)
+            if (
+                why and not out
+            ):  # 행을 남기지 못하고 실패했다(시간 초과 등) — 그 까닭을 행으로
+                out = f"| {script} | **FAIL** | `{why}` |"
+            if out:
+                rows.append(out)
+            if why:
+                ok = False
                 break  # 첫 실패에서 멈춘다
-    ok = all(r[1] for r in results)
-    table = "\n".join(
-        f"| {name} | {'pass' if good else 'not run' if last == 'not run' else '**FAIL**'} | `{last}` |"
-        for name, good, last in results
-    )
     text = (
         f"**{step['name']} result (script): {'PASS' if ok else 'FAIL'}** — "
         f"`{branch}` at `{head}`, merged with `{BASE}`\n\n"
-        f"| check | result | last line |\n|---|---|---|\n{table}\n"
+        "| check | result | last line |\n|---|---|---|\n" + "\n".join(rows) + "\n"
     )
     if not ok:
-        fails = [
-            x for x in log.read_text().splitlines() if re.match(r"^(FAILED|ERROR) ", x)
-        ]
-        if fails:
-            text += "\nFailing tests:\n```\n" + "\n".join(fails[:15]) + "\n```\n"
         text += f"\nFull log on the lab machine: `{log}`\n"
     act(case, LEDGER.events(n), "accept" if ok else "return", text, SCRIPT)
 

@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""fails-without-fix — 스크립트 판정의 `run`: 버그 수정의 테스트는 수정 없이는 실패해야 한다.
+
+패치의 테스트를 기준 브랜치의 코드에 올려 돌린다. 동작을 바꾸지 않는 관점(표의 `keeps_behaviour`)은 아무것도 하지
+않는다(행도 없다). 모델에게 맡기면 형식만 지킨다."""
+
+from flowlib import changed_tests, judged, lens_and_area, read_facts, row, tests_on_base
+
+facts = read_facts()
+name, base, src = "tests fail without the fix", facts["base_branch"], facts["settings"]["source"]
+lens, _area = lens_and_area(facts, facts["case"])
+if facts["table"]["assign"]["lens"][lens].get("keeps_behaviour"):
+    raise SystemExit(0)
+tests = changed_tests(facts)
+if not tests:
+    why = f"the patch adds or changes no test — a bug fix needs one that fails on {base}"
+    judged(facts, [row(name, False, why)], why)
+passed, last = tests_on_base(facts, tests, f"{name} (patch tests on {base}'s {src})")
+if passed:
+    why = f"every test in {' '.join(tests)} passes on {base} — none shows the bug"
+    judged(facts, [row(name, False, why)], why)
+judged(facts, [row(name, True, f"on {base}: {last}")])

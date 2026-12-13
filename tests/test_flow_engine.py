@@ -569,9 +569,10 @@ def test_open_case_limit(lab: Lab) -> None:
 
 
 def test_todo_oldest_first_and_next_sees_its_own_case(lab: Lab) -> None:
-    for _ in range(3):
-        lab.start()
+    lab.start()
+    lab.start()
     lab.report(2)
+    lab.start()  # 배정 글은 건을 만들 때 한 번 — 건 2 의 제목이 생긴 뒤에 만든다
     todo = [x.split(" ", 2) for x in lab.ok("todo").splitlines()]
     assert [(c, r) for c, r, _ in todo] == [
         ("1", "finder"),
@@ -619,9 +620,9 @@ def test_role_text_commands_come_from_the_steps(lab: Lab) -> None:
             "step 'approve': the last step must be a human judge step",
         ),
         (
-            'check = ["branch_pushed"]',
-            'check = ["branch_pushd"]',
-            "step 'patch': check names 'branch_pushd', which the engine does not have",
+            'check = ["scripts/branch-pushed"]',
+            'check = ["scripts/branch-pushd"]',
+            "step 'patch': check names 'scripts/branch-pushd', which is not an executable file",
         ),
         (
             'role = "reviewer"',
@@ -637,7 +638,8 @@ def test_a_wrong_table_is_refused(lab: Lab, old: str, new: str, said: str) -> No
 
 def test_ledger_refuses_a_stale_from_state(tmp_path: Path) -> None:
     led = Ledger(tmp_path / "ledger.db")
-    n = led.new_case("a", "refactor", ".")
+    n = 1
+    led.new_case(n, "a", "")
     led.record(n, "x", "first", "a", "b", "")
     with pytest.raises(Moved):
         led.record(n, "x", "stale", "a", "c", "written against an old state")
@@ -658,11 +660,17 @@ def test_every_lens_meets_every_area(lab: Lab) -> None:
     assert len(areas) % len(lenses) == 0
     for _ in range(len(areas) * len(lenses)):
         lab.start()
-    pairs = [
-        (r["lens"], r["area"])
+    firsts = [
+        r["assignment"].splitlines()[0]
         for r in lab.db().execute("SELECT * FROM cases ORDER BY n")
     ]
-    assert sorted(pairs) == sorted((k, a) for k in lenses for a in areas)
+    where = {a: "files directly in `pkg/` (not its sub-directories)" for a in ["."]}
+    expected = [
+        f"this cycle's lens: {k}; this cycle's area: {where.get(a, f'`pkg/{a}/`')}"
+        for k in lenses
+        for a in areas
+    ]
+    assert sorted(firsts) == sorted(expected)
 
 
 def test_the_engine_names_no_flow_and_no_role() -> None:
@@ -1053,10 +1061,14 @@ def test_do_scripts_get_the_case_facts_and_a_failure_returns_the_case(
     assert "approve return — now patch" in lab.human(1, "accept")
     assert lab.last(1)["note"] == "push refused"
     got = json.loads(seen.read_text())
+    # 모든 키의 스크립트가 같은 모양을 받는다: lab.toml(settings)·flow.toml(table)·건의 배정 글
+    assert got.pop("settings") == tomllib.loads((lab.dir / "lab.toml").read_text())
+    assert got.pop("table") == tomllib.loads(lab.table.read_text())
+    assert got.pop("assignment").startswith("this cycle's lens: refactor;")
     assert got == {
         "flow": "t",
         "template": "code-improve",
-        "flow_dir": str(lab.dir),
+        "flow_dir": str(lab.dir / "flow"),
         "repo": str(lab.dir / "repo.git"),
         "seed": str(lab.tmp / "seed"),
         "base_branch": "main",
@@ -1327,15 +1339,57 @@ def test_flow_scripts_run_on_the_engines_python(lab: Lab) -> None:
 # ── 단계가 하는 일은 모두 스크립트 (4a) ───────────────────────────────────
 
 
-def test_check_cannot_name_a_script_today(lab: Lab) -> None:
-    lab.edit_table('check = ["branch_pushed"]', 'check = ["scripts/branch-pushed"]')
+def test_an_old_built_in_name_is_refused_saying_what_to_write(lab: Lab) -> None:
+    lab.edit_table('check = ["scripts/branch-pushed"]', 'check = ["branch_pushed"]')
     assert (
-        "check names 'scripts/branch-pushed', which the engine does not have"
+        "check names 'branch_pushed', which is not an executable file in "
+        f"{lab.dir / 'flow'}; steps are scripts since v1.55.0 — copy "
+        'scripts/branch-pushed from the code-improve template and write "scripts/branch-pushed"'
+    ) in lab.refused("status")
+
+
+def test_assign_true_is_refused_saying_what_to_write(lab: Lab) -> None:
+    lab.edit_table('assign = ["scripts/assign-lens-area"]', "assign = true")
+    assert (
+        'assign = true is not a list of script paths; write assign = ["scripts/<name>"]'
         in lab.refused("status")
     )
 
 
-def test_the_ledger_keeps_lens_and_area_today(lab: Lab) -> None:
+def test_assign_belongs_to_the_first_step(lab: Lab) -> None:
+    lab.edit_table(
+        'check = ["scripts/branch-pushed"]', 'assign = ["scripts/assign-lens-area"]'
+    )
+    assert "step 'patch': assign belongs to the first step" in lab.refused("status")
+
+
+def test_the_assignment_is_written_once_when_the_case_starts(lab: Lab) -> None:
+    """`assign` 의 출력이 건에 남고 `next` 가 그것을 말한다 — 다시 돌리지 않는다(뒤에 낸 제목은 없다)."""
     lab.start()
-    row = lab.db().execute("SELECT lens, area FROM cases WHERE n = 1").fetchone()
-    assert (row["lens"], row["area"]) == ("refactor", ".")
+    lab.start()
+    text = lab.db().execute("SELECT assignment FROM cases WHERE n = 2").fetchone()[0]
+    assert text.startswith("this cycle's lens: security; this cycle's area: `pkg/sub/`")
+    lab.report(1)  # 건 2 를 만든 뒤에 낸 제목
+    said = lab.act("finder", 2, "next")
+    assert text in said and "problem 1" not in said
+
+
+def test_a_failing_assign_starts_no_case(lab: Lab) -> None:
+    script = lab.dir / "flow" / "scripts" / "assign-lens-area"
+    script.write_text("#!/bin/sh\necho no area left >&2\nexit 1\n")
+    assert "no area left" in lab.refused("start")
+    assert lab.db().execute("SELECT COUNT(*) FROM cases").fetchone()[0] == 0
+
+
+def test_an_old_ledger_is_refused_with_a_sentence(lab: Lab) -> None:
+    db = lab.dir / "state" / "ledger.db"
+    db.unlink()
+    con = sqlite3.connect(db)
+    con.execute(
+        "CREATE TABLE cases (n INTEGER PRIMARY KEY, state TEXT, lens TEXT, area TEXT)"
+    )
+    con.commit()
+    con.close()
+    said = lab.refused("status")
+    assert "was written before v1.55.0 (its cases have lens and area" in said
+    assert "Traceback" not in said

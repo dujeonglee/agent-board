@@ -1,6 +1,7 @@
 """ledger — 실험실의 자체 장부(SQLite). 건(case)과 그 사건(event)을 담는다.
 
-- `cases`: 건 하나에 한 줄. `state` 는 지금 상태(닫히면 `"closed"`).
+- `cases`: 건 하나에 한 줄. `state` 는 지금 상태(닫히면 `"closed"`), `assignment` 는 건을 만들 때 흐름의
+  `assign` 스크립트가 남긴 배정 글(없으면 빈 글).
 - `events`: 덧붙이기만 한다 — 고치거나 지우지 않는다. 건의 상태는 사건을 적을 때만 바뀐다.
 
 여러 프로세스(방의 `forge`, CI 실행기, 배차, 사람)가 같은 파일을 쓴다. 쓰기는 한 트랜잭션에서
@@ -20,8 +21,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases (
   n INTEGER PRIMARY KEY AUTOINCREMENT,
   state TEXT NOT NULL,
-  lens TEXT NOT NULL,
-  area TEXT NOT NULL,
+  assignment TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL DEFAULT '',
   body TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
@@ -40,7 +40,11 @@ CREATE TABLE IF NOT EXISTS events (
 
 
 class Moved(Exception):
-    """적으려던 사이에 다른 프로세스가 건의 상태를 바꿨다."""
+    """적으려던 사이에 다른 프로세스가 건의 상태를 바꿨다(또는 그 번호의 건이 이미 생겼다)."""
+
+
+class OldLedger(Exception):
+    """v1.55.0 앞의 장부(건에 `lens`·`area` 열) — 옮기는 코드는 두지 않는다. 문장이 까닭이다."""
 
 
 def _now() -> str:
@@ -53,13 +57,22 @@ class Ledger:
         self.db = sqlite3.connect(path, timeout=30, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        columns = {r["name"] for r in self.db.execute("PRAGMA table_info(cases)")}
+        if "assignment" not in columns:
+            raise OldLedger(
+                f"{path} was written before v1.55.0 (its cases have lens and area, not an "
+                "assignment); move its open cases by hand or start a new ledger"
+            )
 
-    def new_case(self, state: str, lens: str, area: str) -> int:
-        cur = self.db.execute(
-            "INSERT INTO cases (state, lens, area, created_at) VALUES (?, ?, ?, ?)",
-            (state, lens, area, _now()),
-        )
-        return cur.lastrowid
+    def new_case(self, n: int, state: str, assignment: str) -> None:
+        """건 ``n`` 을 만든다. 그 번호가 이미 있으면(다른 프로세스가 먼저 만들었다) `Moved`."""
+        try:
+            self.db.execute(
+                "INSERT INTO cases (n, state, assignment, created_at) VALUES (?, ?, ?, ?)",
+                (n, state, assignment, _now()),
+            )
+        except sqlite3.IntegrityError as e:
+            raise Moved("taken") from e
 
     def case(self, n: int) -> dict | None:
         row = self.db.execute("SELECT * FROM cases WHERE n = ?", (n,)).fetchone()

@@ -8,10 +8,10 @@ start = ["scripts/pull-merge"]
 
 [limits]
 returns = 3      # 한 만들기 단계가 이만큼 되돌려지면 끝난다(사람의 되돌림은 세지 않는다)
-pass_files = 3   # "없다" 에 적어야 하는 구역의 파일 수 (files_in_area)
+pass_files = 3   # "없다" 에 적어야 하는 구역의 파일 수 (scripts/files-in-area 가 읽는다)
 
 # ── 관점 — 배정이 건의 순번으로 구역(lab.toml 의 areas)과 함께 돈다 ──
-# keeps_behaviour: 동작을 바꾸지 않는 관점 — "수정 없이는 실패" 검사(fails_without_fix)를 뺀다
+# keeps_behaviour: 동작을 바꾸지 않는 관점 — "수정 없이는 실패" 검사(scripts/fails-without-fix)를 뺀다
 [assign.lens.refactor]
 look = "duplicated logic, dead code, a function doing two jobs, a misleading name"
 evidence = "the number of lines or copies the change removes"
@@ -35,8 +35,8 @@ evidence = "the two code paths and the interleaving, plus a test or script that 
 name = "report"
 kind = "make"
 role = "finder"
-assign = true                 # 관점×구역 배정을 next 가 함께 말한다
-nothing = ["files_in_area"]   # "만들 것이 없다" 로 건을 닫을 수 있다 — 그때 엔진이 보는 검사
+assign = ["scripts/assign-lens-area"]   # 건을 만들 때 도는 스크립트 — 그 출력(관점×구역 배정)이 건에 남고 next 가 말한다
+nothing = ["scripts/files-in-area"]     # "만들 것이 없다" 로 건을 닫을 수 있다 — 그때 도는 검사 스크립트
 over = "close"                # 되돌림 상한에 닿으면 닫는다(없으면 needs-human)
 
 [[step]]
@@ -49,7 +49,7 @@ role = "patcher"
 name = "patch"
 kind = "make"
 role = "patcher"
-check = ["branch_pushed"]
+check = ["scripts/branch-pushed"]
 
 [[step]]
 name = "review"
@@ -61,7 +61,7 @@ role = "reviewer"
 name = "ci"
 kind = "judge"
 by = "script"
-run = ["ci_steps", "fails_without_fix"]
+run = ["scripts/ci-steps", "scripts/fails-without-fix"]
 
 [[step]]
 name = "summary"

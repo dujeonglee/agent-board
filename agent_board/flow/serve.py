@@ -409,8 +409,8 @@ def case_page(c: dict, base: str, lab: str, error: str = "", reason: str = "") -
     n = c["n"]
     head = (
         f"<div class='bar'><h1>#{n} {escape(c['title'] or '(untitled)')}</h1></div>"
-        f"<p class='mute' style='margin:4px 0 0'>step: <b style='color:var(--fg)'>"
-        f"{escape(c['state'])}</b> · lens: {escape(c['lens'])} · area: {escape(c['area'])}</p>"
+        f"<p class='mute' style='margin:4px 0 0;white-space:pre-line'>step: <b style='color:var(--fg)'>"
+        f"{escape(c['state'])}</b>{' · ' + escape(c['assignment']) if c['assignment'] else ''}</p>"
     )
     if c["commands"]:
         # 결정: 사유 칸 하나를 버튼들이 함께 쓴다. 무엇을 거절할지는 엔진이 정한다(글이 필요한데 비었으면 409)

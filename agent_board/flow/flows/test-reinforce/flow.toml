@@ -20,21 +20,21 @@ evidence = "a small breaking change to that code, pushed as break/case-N, and th
 name = "report"
 kind = "make"
 role = "finder"
-assign = true
-check = ["broken_pushed"]
-nothing = ["files_in_area"]
+assign = ["scripts/assign-lens-area"]
+check = ["scripts/broken-pushed"]
+nothing = ["scripts/files-in-area"]
 
 [[step]]
 name = "test"
 kind = "make"
 role = "writer"
-check = ["branch_pushed", "tests_only"]
+check = ["scripts/branch-pushed", "scripts/tests-only"]
 
 [[step]]
 name = "ci"
 kind = "judge"
 by = "script"
-run = ["ci_steps", "fails_when_broken"]
+run = ["scripts/ci-steps", "scripts/fails-when-broken"]
 
 [[step]]
 name = "review"
