@@ -1,0 +1,46 @@
+# 테스트 보강 흐름 — 테스트가 지키지 않는 동작을 찾아 테스트를 더한다. 소스는 바꾸지 않는다.
+# 단계의 한 줄. 상태·차례·명령·되돌림·상한은 엔진(engine/flow.py)이 만든다.
+name = "test-reinforce"
+branch = "test/case-{n}"     # 건 n 의 테스트 브랜치 — 승인되면 main 에 병합된다
+broken = "break/case-{n}"    # 제보의 망가뜨리기 브랜치 — 소스만 바꾼다, 병합되지 않는다
+
+[limits]
+returns = 3
+pass_files = 3
+
+# 관점은 하나 — 배정은 구역만 돈다(같은 공식)
+[assign.lens.untested]
+look = "behaviour in the area that no test would notice if it broke: a branch, a boundary, an error path, a returned value"
+evidence = "a small breaking change to that code, pushed as break/case-N, and the related tests still passing with it"
+
+[[step]]
+name = "report"
+kind = "make"
+role = "finder"
+assign = true
+check = ["broken_pushed"]
+nothing = ["files_in_area"]
+
+[[step]]
+name = "test"
+kind = "make"
+role = "writer"
+check = ["branch_pushed", "tests_only"]
+
+[[step]]
+name = "ci"
+kind = "judge"
+by = "script"
+run = ["ci_steps", "fails_when_broken"]
+
+[[step]]
+name = "review"
+kind = "judge"
+by = "model"
+role = "reviewer"
+
+[[step]]
+name = "approve"
+kind = "judge"
+by = "human"
+do = ["merge"]

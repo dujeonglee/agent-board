@@ -9,6 +9,9 @@ package-data 글롭에 매칭되지 않으면 실패.
 from __future__ import annotations
 
 import fnmatch
+import subprocess
+import sys
+import zipfile
 from pathlib import Path
 
 try:
@@ -44,3 +47,33 @@ class TestPackageData:
     def test_recursive_glob(self):
         # "static/*" 비재귀 회귀 방지 — 하위 디렉토리 자원도 커버되어야 함.
         assert _covered("static/fonts/hypothetical.woff2", _patterns())
+
+
+class TestWheel:
+    def test_wheel_carries_the_flow_definitions(self, tmp_path):
+        """빌드한 wheel 에 흐름 엔진의 내장 정의(flow.toml, roles/*.md)가 들어 있다."""
+        src = _PKG.parent
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "wheel",
+                str(src),
+                "--no-deps",
+                "-q",
+                "-w",
+                str(tmp_path),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        (wheel,) = tmp_path.glob("agent_board-*.whl")
+        names = set(zipfile.ZipFile(wheel).namelist())
+        want = {
+            str(p.relative_to(src))
+            for p in (_PKG / "flow" / "flows").rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts
+        }
+        assert want and want <= names
+        assert "agent_board/flow/flows/code-improve/flow.toml" in want

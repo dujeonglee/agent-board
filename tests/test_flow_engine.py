@@ -1,0 +1,823 @@
+"""흐름 엔진(`agent_board.flow`) 시험 — 모델·보드·네트워크 없이 `python -m agent_board.flow`(방 안의
+`forge`)를 하위 프로세스로 불러 표의 규칙을 하나씩 본다.
+
+임시 폴더에 엔진 패키지(내장 흐름 정의 둘 포함)를 복사해 그것을 `PYTHONPATH` 로 부르고 — 표를 고치는
+시험이 저장소의 정의를 건드리지 않게 — 작은 seed 저장소와 `true`/`false` 뿐인 CI 단계를 가진 흐름 `t` 를
+`<뿌리>/t/` 에 만든다. 방은 `rooms/<건>-<역할>/` 폴더(그 안에 `forge setup` 의 `repo/`)다.
+흐름·역할·건 번호는 언제나 환경 값으로 준다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from itertools import pairwise
+from pathlib import Path
+
+import pytest
+
+from agent_board.flow.ledger import Ledger, Moved
+
+tomllib = pytest.importorskip("tomllib")  # 흐름 엔진은 Python 3.11+
+
+SRC = Path(__file__).resolve().parent.parent
+PACKAGE = SRC / "agent_board"
+
+LAB_TOML = """
+flow = {flow}
+seed = {seed}
+open_cases = 3
+python = {python}
+port = 0
+board = "http://127.0.0.1:9"
+source = "pkg"
+ext = ".py"
+areas = [".", "sub"]
+
+[rooms]
+endpoint = "local"
+model = "m1"
+thinking = "on"
+
+[ci]
+test_dir = "tests"
+test_skip = []
+test_cmd = ["{{python}}", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+
+[[ci.step]]
+name = "check"
+cmd = ["true"]
+
+[[ci.step]]
+name = "broken"
+when = ["pkg/broken"]
+cmd = ["false"]
+"""
+
+SEED = {
+    "pkg/__init__.py": "",
+    "pkg/a.py": "def add(a, b):\n    return a - b\n",
+    "pkg/b.py": "B = 1\n",
+    "pkg/c.py": "def double(x):\n    return 2 * x\n",
+    "pkg/sub/__init__.py": "",
+    "pkg/sub/x.py": "X = 1\n",
+    "pkg/sub/y.py": "Y = 1\n",
+    "pkg/sub/z.py": "Z = 1\n",
+    "tests/test_base.py": "from pkg.b import B\n\n\ndef test_b():\n    assert B == 1\n",
+}
+FIX = {"pkg/a.py": "def add(a, b):\n    return a + b\n"}
+TEST_ADD = "from pkg.a import add\n\n\ndef test_add():\n    assert {}\n"
+TEST_FAILS_ON_MAIN = {"tests/test_add.py": TEST_ADD.format("add(2, 3) == 5")}
+TEST_PASSES_ON_MAIN = {"tests/test_add.py": TEST_ADD.format("add(2, 0) == 2")}
+# test-reinforce: double 을 망가뜨리는 변경과, 그것을 무는/못 무는/main 에서 실패하는 테스트
+BREAK = {"pkg/c.py": "def double(x):\n    return 3 * x\n"}
+TEST_DOUBLE = "from pkg.c import double\n\n\ndef test_double():\n    assert {}\n"
+GUARDS = {"tests/test_double.py": TEST_DOUBLE.format("double(2) == 4")}
+BITES_NOTHING = {"tests/test_double.py": TEST_DOUBLE.format("double(0) == 0")}
+WRONG_ON_MAIN = {"tests/test_double.py": TEST_DOUBLE.format("double(2) == 5")}
+ENGINE_FILES = (
+    "__init__.py",
+    "__main__.py",
+    "flow.py",
+    "ledger.py",
+    "dispatch.py",
+    "serve.py",
+)
+
+ENV = {
+    **{k: v for k, v in os.environ.items() if not k.startswith(("FORGE_", "GIT_"))},
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
+def git(cwd: Path, *args: str) -> str:
+    out = subprocess.run(
+        ["git", *args], cwd=cwd, env=ENV, capture_output=True, text=True, check=True
+    )
+    return out.stdout
+
+
+class Lab:
+    def __init__(self, tmp: Path, flow: str = "code-improve") -> None:
+        self.tmp = tmp
+        pkg = tmp / "pkg" / "agent_board"
+        pkg.mkdir(parents=True)
+        for f in ("__init__.py", "_sqlite.py", "flow_env.py"):
+            shutil.copy(PACKAGE / f, pkg / f)
+        shutil.copytree(
+            PACKAGE / "flow", pkg / "flow", ignore=shutil.ignore_patterns("__pycache__")
+        )
+        root = tmp / "flows"
+        self.env = {
+            **ENV,
+            "AGENT_BOARD_FLOWS": str(root),
+            "PYTHONPATH": str(pkg.parent),
+        }
+        seed = tmp / "seed"
+        self.write(seed, SEED)
+        git(seed, "init", "-q", "-b", "main")
+        self.commit(seed, "seed")
+        lab = root / "t"
+        lab.mkdir(parents=True)
+        (lab / "lab.toml").write_text(
+            LAB_TOML.format(
+                flow=json.dumps(flow),
+                seed=json.dumps(str(seed)),
+                python=json.dumps(sys.executable),
+            )
+        )
+        (lab / "house-rules.md").write_text("## House rules\n\n- none\n")
+        self.root, self.dir = root, lab
+        self.table = pkg / "flow" / "flows" / flow / "flow.toml"
+        self.ok("init")
+
+    # ── 부르기 ──
+    def forge(
+        self,
+        *args: str,
+        role: str = "",
+        case: int | None = None,
+        cwd: Path | None = None,
+    ):
+        env = {**self.env, "FORGE_FLOW": "t", "FORGE_ROLE": role}
+        if case is not None:
+            env["FORGE_CASE"] = str(case)
+        return subprocess.run(
+            [sys.executable, "-m", "agent_board.flow", *args],
+            cwd=cwd or self.tmp,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def ok(self, *args: str, **kw) -> str:
+        out = self.forge(*args, **kw)
+        assert out.returncode == 0, out.stderr + out.stdout
+        return out.stdout
+
+    def refused(self, *args: str, **kw) -> str:
+        out = self.forge(*args, **kw)
+        assert out.returncode == 2, out.stdout
+        return out.stderr
+
+    def room(self, role: str, case: int) -> Path:
+        d = self.tmp / "rooms" / f"{case}-{role}"
+        if not d.exists():
+            (d / "tmp").mkdir(parents=True)
+            self.ok("setup", role=role, case=case, cwd=d)
+        return d
+
+    def act(
+        self, role: str, case: int, *args: str, note: str | None = None, ok: bool = True
+    ):
+        """방 (역할, 건) 에서 명령 하나. ``note`` 를 주면 tmp/ 의 파일로 써서 끝에 붙인다.
+
+        ``ok`` 가 거짓이면 거절되기를 기대하고 그 까닭(stderr)을 돌려준다."""
+        d = self.room(role, case)
+        if note is not None:
+            (d / "tmp" / "note.md").write_text(note)
+            args = (*args, "tmp/note.md")
+        if ok:
+            return self.ok(*args, role=role, case=case, cwd=d)
+        return self.refused(*args, role=role, case=case, cwd=d)
+
+    def human(self, case: int, *args: str, note: str | None = None) -> str:
+        if note is not None:
+            (self.tmp / "human.md").write_text(note)
+            args = (*args, str(self.tmp / "human.md"))
+        return self.ok(*args, role="human", case=case)
+
+    def ci(self) -> str:
+        return self.ok("ci-run")
+
+    # ── 장부와 저장소 ──
+    def db(self):
+        con = sqlite3.connect(self.dir / "state" / "ledger.db")
+        con.row_factory = sqlite3.Row
+        return con
+
+    def state(self, n: int) -> str:
+        return (
+            self.db().execute("SELECT state FROM cases WHERE n = ?", (n,)).fetchone()[0]
+        )
+
+    def events(self, n: int) -> list[dict]:
+        rows = self.db().execute(
+            "SELECT * FROM events WHERE case_n = ? ORDER BY id", (n,)
+        )
+        return [dict(r) for r in rows]
+
+    def last(self, n: int) -> dict:
+        return self.events(n)[-1]
+
+    def main_log(self) -> str:
+        return git(self.dir / "repo.git", "log", "--format=%s", "main")
+
+    def edit_table(self, old: str, new: str) -> None:
+        text = self.table.read_text()
+        assert text.count(old) == 1, old
+        self.table.write_text(text.replace(old, new))
+
+    @staticmethod
+    def write(d: Path, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            (d / name).parent.mkdir(parents=True, exist_ok=True)
+            (d / name).write_text(text)
+
+    @staticmethod
+    def commit(d: Path, msg: str) -> None:
+        git(d, "add", "-A")
+        git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg)
+
+    def push(self, role: str, n: int, branch: str, files: dict[str, str]) -> None:
+        """그 방이 ``branch`` 에 파일을 커밋해 올린다(처음이면 main 에서 만든다)."""
+        repo = self.room(role, n) / "repo"
+        git(repo, "fetch", "-q", "origin")
+        if branch in git(repo, "branch", "--list", branch):
+            git(repo, "checkout", "-q", branch)
+        else:
+            git(repo, "checkout", "-q", "-b", branch, "origin/main")
+        self.write(repo, files)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", f"case {n}")
+        git(repo, "push", "-q", "-u", "origin", branch)
+
+    # ── code-improve 의 걸음 ──
+    def start(self) -> int:
+        return int(self.ok("start"))
+
+    def report(self, n: int) -> None:
+        self.act("finder", n, "submit", note=f"# problem {n}\n\nreport of case {n}")
+
+    def to_review(self, n: int, files: dict[str, str]) -> None:
+        self.report(n)
+        self.act("patcher", n, "accept", note="reproduced")
+        self.push("patcher", n, f"fix/case-{n}", files)
+        self.act("patcher", n, "submit", note="what changed")
+
+    def to_approve(self, n: int) -> None:
+        """review 에서 approve 까지."""
+        self.act("reviewer", n, "accept", note="looks right")
+        assert "— now summary" in self.ci()
+        self.act("approver", n, "submit", note="summary")
+        assert self.state(n) == "approve"
+
+    def say_nothing(self, n: int) -> None:
+        self.act(
+            "finder", n, "nothing", note="pkg/a.py fine\npkg/b.py fine\npkg/c.py fine\n"
+        )
+
+
+@pytest.fixture
+def lab(tmp_path: Path) -> Lab:
+    return Lab(tmp_path)
+
+
+@pytest.fixture
+def tlab(tmp_path: Path) -> Lab:
+    return Lab(tmp_path, "test-reinforce")
+
+
+# ── code-improve ─────────────────────────────────────────────────────────
+
+
+def test_one_case_end_to_end(lab: Lab) -> None:
+    assert lab.start() == 1 and lab.state(1) == "report"
+    said = lab.act("finder", 1, "next")
+    assert said.startswith("STEP report — case #1 (untitled); first time.")
+    assert "Finish with one of: forge submit FILE, forge nothing FILE" in said
+    assert (
+        "this cycle's lens: refactor; this cycle's area: files directly in `pkg/`"
+        in said
+    )
+    lab.report(1)
+    early = lab.events(1)
+    assert lab.act("patcher", 1, "next").startswith(
+        "STEP verify — case #1 problem 1; first time"
+    )
+    lab.act("patcher", 1, "accept", note="reproduced")
+    lab.push("patcher", 1, "fix/case-1", {**FIX, **TEST_FAILS_ON_MAIN})
+    lab.act("patcher", 1, "submit", note="what changed")
+    assert lab.act("reviewer", 1, "next").startswith("STEP review — case #1")
+    lab.to_approve(1)
+    assert "approve accept — now closed" in lab.human(1, "accept")
+
+    assert lab.state(1) == "closed"
+    assert lab.main_log().splitlines()[0] == "Merge case #1: problem 1"
+    assert "return a + b" in git(lab.dir / "repo.git", "show", "main:pkg/a.py")
+    assert "closed (approve accept)" in lab.ok("status", "all")
+    assert lab.ok("status") == ""
+
+    ev = lab.events(1)
+    assert [e["name"] for e in ev] == [
+        "report submit",
+        "verify accept",
+        "patch submit",
+        "review accept",
+        "ci accept",
+        "summary submit",
+        "approve accept",
+    ]
+    assert [e["role"] for e in ev] == [
+        "finder",
+        "patcher",
+        "patcher",
+        "reviewer",
+        "script",
+        "approver",
+        "human",
+    ]
+    assert ev[: len(early)] == early  # 앞선 사건은 그대로다 — 덧붙기만 한다
+    assert [e["id"] for e in ev] == sorted(e["id"] for e in ev)
+    for a, b in pairwise(ev):
+        assert a["to_state"] == b["from_state"]
+    # refactor 관점(keeps_behaviour)은 "수정 없이는 실패" 검사를 뺀다
+    assert "tests fail without the fix" not in ev[4]["note"]
+
+
+def test_nothing_needs_files_of_the_area(lab: Lab) -> None:
+    lab.start()
+    two = "pkg/a.py fine\npkg/b.py fine\npkg/sub/x.py fine\n"
+    why = lab.act("finder", 1, "nothing", note=two, ok=False)
+    assert "the note names 2" in why
+    assert lab.events(1) == []
+    lab.say_nothing(1)
+    assert lab.state(1) == "closed"
+    assert "closed (report nothing)" in lab.ok("status", "all")
+    assert lab.events(1)[0]["note"].startswith("pkg/a.py fine")
+    lab.start()
+    said = lab.act("finder", 2, "next")
+    assert "lens: security" in said and "`pkg/sub/`" in said
+
+
+def test_nothing_after_a_return_closes_without_the_check(lab: Lab) -> None:
+    lab.start()
+    lab.report(1)
+    lab.act("patcher", 1, "return", note="cannot reproduce")
+    assert "back here after 1 earlier time(s)" in lab.act("finder", 1, "next")
+    lab.act("finder", 1, "nothing", note="the patcher is right; withdrawn")
+    assert lab.state(1) == "closed"
+
+
+def test_one_report_per_case(lab: Lab) -> None:
+    lab.start()
+    lab.report(1)
+    why = lab.act("finder", 1, "submit", note="# again", ok=False)
+    assert (
+        "case #1 is at the verify step, the patcher room's turn; this room is finder"
+        in why
+    )
+    assert len(lab.events(1)) == 1
+
+
+def test_role_command_and_case_are_checked(lab: Lab) -> None:
+    lab.start()
+    lab.start()
+    lab.report(1)
+    why = lab.act("reviewer", 1, "accept", note="x", ok=False)
+    assert "the patcher room's turn; this room is reviewer" in why
+    why = lab.act("patcher", 1, "submit", note="x", ok=False)
+    assert "`forge submit` is not a command of the verify step now" in why
+    assert "use one of: forge accept FILE, forge return FILE" in why
+    # 건 번호는 인자가 아니다 — 방은 자기 건(FORGE_CASE)에만 닿는다
+    assert "usage: forge show" in lab.refused("show", "2", role="patcher", case=1)
+    assert "there is no case here" in lab.refused("accept", "x", role="patcher")
+    assert len(lab.events(1)) == 1 and lab.events(2) == []
+
+
+def test_escalate_only_after_a_return(lab: Lab) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.act("reviewer", 1, "return", note="add a test")
+    lab.push("patcher", 1, "fix/case-1", TEST_FAILS_ON_MAIN)
+    lab.act("patcher", 1, "submit", note="test added")
+    lab.start()
+    lab.report(2)
+    lab.act("patcher", 2, "accept", note="ok")
+    why = lab.act("patcher", 2, "escalate", note="stuck", ok=False)
+    assert "`forge escalate` is not a command of the patch step now" in why
+    lab.act("reviewer", 1, "return", note="still wrong")
+    lab.act("patcher", 1, "escalate", note="cannot")
+    assert lab.state(1) == "needs-human"
+
+
+def test_returns_limit_closes_the_report(lab: Lab) -> None:
+    lab.start()
+    lab.report(1)
+    for i in (1, 2):
+        said = lab.act("patcher", 1, "return", note=f"no {i}")
+        assert f"(return {i} of 3 to report)" in said and lab.state(1) == "report"
+        lab.act("finder", 1, "submit", note=f"# problem 1 v{i + 1}\n\nreport v{i + 1}")
+    said = lab.act("patcher", 1, "return", note="no 3")
+    assert "report was returned 3 times (the limit) — now closed" in said
+    assert lab.state(1) == "closed"
+    shown = lab.ok("show", case=1)
+    assert "# case #1 problem 1 v3" in shown
+    assert (
+        "report v3" in shown and "report of case 1" in shown
+    )  # 고친 글도 옛 글도 남는다
+
+
+def test_returns_limit_sends_the_patch_to_the_human(lab: Lab) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    said = lab.act("reviewer", 1, "return", note="add a test")
+    assert "(return 1 of 3 to patch)" in said and lab.state(1) == "patch"
+    lab.push("patcher", 1, "fix/case-1", {"pkg/broken.py": "x = 1\n"})
+    lab.act("patcher", 1, "submit", note="again")
+    lab.act("reviewer", 1, "accept", note="ok")
+    assert "ci return (return 2 of 3 to patch) — now patch" in lab.ci()
+    assert "| broken | **FAIL** |" in lab.last(1)["note"]
+    lab.act("patcher", 1, "submit", note="again")
+    said = lab.act("reviewer", 1, "return", note="still")
+    assert "patch was returned 3 times (the limit) — now needs-human" in said
+    assert "patch 3 of 3" in lab.ok("show", case=1)
+
+
+def test_ci_wants_a_test_that_fails_without_the_fix(lab: Lab) -> None:
+    lab.start()
+    lab.say_nothing(1)
+    n = lab.start()  # 두 번째 건 — 관점 security 는 버그 수정이다
+    lab.to_review(n, FIX)
+    lab.act("reviewer", n, "accept", note="ok")
+    lab.ci()
+    assert "adds or changes no test" in lab.last(n)["note"]
+    lab.push("patcher", n, f"fix/case-{n}", TEST_PASSES_ON_MAIN)
+    lab.act("patcher", n, "submit", note="test")
+    lab.act("reviewer", n, "accept", note="ok")
+    lab.ci()
+    assert "passes on main — none shows the bug" in lab.last(n)["note"]
+    lab.push("patcher", n, f"fix/case-{n}", TEST_FAILS_ON_MAIN)
+    lab.act("patcher", n, "submit", note="test")
+    lab.act("reviewer", n, "accept", note="ok")
+    assert "— now summary" in lab.ci()
+    assert "on main: " in lab.last(n)["note"]
+
+
+def test_accept_that_does_not_merge_goes_back(lab: Lab) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    other = lab.tmp / "other"
+    git(lab.tmp, "clone", "-q", str(lab.dir / "repo.git"), str(other))
+    lab.write(other, {"pkg/a.py": "def add(a, b):\n    return b + a\n"})
+    lab.commit(other, "meanwhile on main")
+    git(other, "push", "-q", "origin", "main")
+    assert "approve return — now patch" in lab.human(1, "accept")
+    last = lab.last(1)
+    assert (last["name"], last["role"]) == ("approve return", "human")
+    assert (
+        "did not merge fix/case-1 into main" in last["note"]
+        and "pkg/a.py" in last["note"]
+    )
+    assert "approve accept" not in [e["name"] for e in lab.events(1)]
+    assert lab.main_log().splitlines()[0] == "meanwhile on main"
+
+
+def test_human_return_goes_back_and_is_not_counted(lab: Lab) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    for i in range(3):
+        lab.to_approve(1)
+        lab.human(1, "return", note=f"rename {i}")
+        assert (
+            lab.state(1) == "patch"
+        )  # back = "patch", 세 번째에도 needs-human 이 아니다
+        lab.act("patcher", 1, "submit", note="renamed")
+    assert "patch 0 of 3" in lab.ok("show", case=1)
+
+
+def test_human_return_and_drop_at_needs_human(lab: Lab) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.act("reviewer", 1, "return", note="add a test")
+    lab.act("patcher", 1, "escalate", note="cannot")
+    assert lab.state(1) == "needs-human"
+    assert "needs-human return — now patch" in lab.human(1, "return", note="try this")
+    lab.act("patcher", 1, "escalate", note="still cannot")
+    lab.human(1, "drop", note="not worth it")
+    assert lab.state(1) == "closed"
+    assert "closed (needs-human drop)" in lab.ok("status", "all")
+    assert "Merge case" not in lab.main_log()
+
+
+def test_human_drop_at_approve(lab: Lab) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    lab.human(1, "drop", note="no")
+    assert "closed (approve drop)" in lab.ok("status", "all")
+
+
+def test_open_case_limit(lab: Lab) -> None:
+    assert [lab.start() for _ in range(3)] == [1, 2, 3]
+    out = lab.forge("start")
+    assert out.returncode == 1
+    assert "3 cases are open (limit 3)" in out.stdout
+    lab.say_nothing(1)
+    assert lab.start() == 4
+
+
+def test_todo_oldest_first_and_next_sees_its_own_case(lab: Lab) -> None:
+    for _ in range(3):
+        lab.start()
+    lab.report(2)
+    todo = [x.split(" ", 2) for x in lab.ok("todo").splitlines()]
+    assert [(c, r) for c, r, _ in todo] == [
+        ("1", "finder"),
+        ("2", "patcher"),
+        ("3", "finder"),
+    ]
+    assert todo[1][2].startswith("STEP verify — case #2 problem 2")
+    assert lab.act("patcher", 1, "next").startswith("NOTHING — case #1 is report")
+    assert lab.act("patcher", 2, "next").startswith("STEP verify — case #2")
+    said = lab.act("finder", 3, "next")
+    assert "lens: corner-case" in said and "#2 problem 2 [verify]" in said
+
+
+def test_role_text_commands_come_from_the_steps(lab: Lab) -> None:
+    text = lab.ok("role-text", role="patcher")
+    rows = [x for x in text.splitlines() if x.startswith(("| verify", "| patch"))]
+    assert rows == [
+        "| verify | `forge accept FILE` | patch |",
+        "| verify | `forge return FILE` | report (returned, with your reasons) |",
+        "| patch | `forge submit FILE` | review |",
+        "| patch | `forge escalate FILE` | needs-human (only after a return) |",
+    ]
+    assert "| report | `forge nothing FILE` | closed (nothing to report) |" in lab.ok(
+        "role-text", role="finder"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ('name = "verify"', 'name = "report"', "step 'report': the name is used twice"),
+        (
+            'name = "report"\nkind = "make"',
+            'name = "report"\nkind = "judge"\nby = "model"',
+            "step 'report': the first step must be a make step",
+        ),
+        (
+            'back = "patch"',
+            'back = "review"',
+            "back = 'review' is not a make step before it",
+        ),
+        (
+            'by = "human"\nback',
+            'by = "model"\nrole = "approver"\nback',
+            "step 'approve': the last step must be a human judge step",
+        ),
+        (
+            'check = ["branch_pushed"]',
+            'check = ["branch_pushd"]',
+            "step 'patch': check names 'branch_pushd', which the engine does not have",
+        ),
+        (
+            'role = "reviewer"',
+            'role = "critic"',
+            "step 'review': the role text roles/critic.md does not exist",
+        ),
+    ],
+)
+def test_a_wrong_table_is_refused(lab: Lab, old: str, new: str, said: str) -> None:
+    lab.edit_table(old, new)
+    assert said in lab.refused("status")
+
+
+def test_ledger_refuses_a_stale_from_state(tmp_path: Path) -> None:
+    led = Ledger(tmp_path / "ledger.db")
+    n = led.new_case("a", "refactor", ".")
+    led.record(n, "x", "first", "a", "b", "")
+    with pytest.raises(Moved):
+        led.record(n, "x", "stale", "a", "c", "written against an old state")
+    assert led.case(n)["state"] == "b"
+    assert [e["name"] for e in led.events(n)] == ["first"]
+
+
+def test_every_lens_meets_every_area(lab: Lab) -> None:
+    """구역 수가 관점 수의 배수여도(실험실의 모양) A*L 건이 모든 (관점, 구역) 짝을 한 번씩 돈다."""
+    areas = [".", "sub", "a", "b", "c", "d", "e", "f", "g", "h"]
+    toml = lab.dir / "lab.toml"
+    toml.write_text(
+        toml.read_text()
+        .replace('areas = [".", "sub"]', f"areas = {json.dumps(areas)}")
+        .replace("open_cases = 3", "open_cases = 1000")
+    )
+    lenses = list(tomllib.loads(lab.table.read_text())["assign"]["lens"])
+    assert len(areas) % len(lenses) == 0
+    for _ in range(len(areas) * len(lenses)):
+        lab.start()
+    pairs = [
+        (r["lens"], r["area"])
+        for r in lab.db().execute("SELECT * FROM cases ORDER BY n")
+    ]
+    assert sorted(pairs) == sorted((k, a) for k in lenses for a in areas)
+
+
+def test_the_engine_names_no_flow_and_no_role() -> None:
+    words = {"code-improve", "test-reinforce"}
+    for table in (PACKAGE / "flow" / "flows").glob("*/flow.toml"):
+        words |= {
+            s["role"] for s in tomllib.loads(table.read_text())["step"] if "role" in s
+        }
+    for f in ENGINE_FILES:
+        text = (PACKAGE / "flow" / f).read_text()
+        found = [w for w in sorted(words) if re.search(rf"\b{re.escape(w)}\b", text)]
+        assert found == [], f
+
+
+# ── test-reinforce ───────────────────────────────────────────────────────
+
+
+def tr_report(lab: Lab, n: int, files: dict[str, str] = BREAK) -> None:
+    lab.push("finder", n, f"break/case-{n}", files)
+    lab.act(
+        "finder",
+        n,
+        "submit",
+        note=f"# double unguarded\n\nbreak/case-{n} keeps tests green",
+    )
+
+
+def tr_test(lab: Lab, n: int, files: dict[str, str]) -> None:
+    lab.push("writer", n, f"test/case-{n}", files)
+    lab.act("writer", n, "submit", note="added a test")
+
+
+def test_reinforce_end_to_end(tlab: Lab) -> None:
+    lab = tlab
+    assert lab.start() == 1
+    said = lab.act("finder", 1, "next")
+    assert said.startswith("STEP report — case #1") and "lens: untested" in said
+    tr_report(lab, 1)
+    assert lab.act("writer", 1, "next").startswith(
+        "STEP test — case #1 double unguarded"
+    )
+    assert (
+        "See the breaking change: git diff origin/main...origin/break/case-1"
+        in lab.ok("show", case=1)
+    )
+    tr_test(lab, 1, GUARDS)
+    assert "ci accept — now review" in lab.ci()
+    assert "with break/case-1: " in lab.last(1)["note"]
+    lab.act("reviewer", 1, "accept", note="guards it")
+    lab.human(1, "accept")
+    assert lab.state(1) == "closed"
+    main = lab.dir / "repo.git"
+    assert "double(2) == 4" in git(main, "show", "main:tests/test_double.py")
+    assert "2 * x" in git(main, "show", "main:pkg/c.py")  # 망가뜨리기는 병합되지 않는다
+    assert [e["name"] for e in lab.events(1)] == [
+        "report submit",
+        "test submit",
+        "ci accept",
+        "review accept",
+        "approve accept",
+    ]
+
+
+def test_reinforce_ci_wants_a_test_that_passes_on_main_and_fails_when_broken(
+    tlab: Lab,
+) -> None:
+    lab = tlab
+    lab.start()
+    tr_report(lab, 1)
+    tr_test(lab, 1, WRONG_ON_MAIN)
+    assert "ci return (return 1 of 3 to test) — now test" in lab.ci()
+    assert "the new tests fail on main's code" in lab.last(1)["note"]
+    tr_test(lab, 1, BITES_NOTHING)
+    lab.ci()
+    assert "passes with break/case-1 — none guards it" in lab.last(1)["note"]
+    tr_test(lab, 1, GUARDS)
+    assert "— now review" in lab.ci()
+
+
+def test_reinforce_test_branch_may_not_touch_the_source(tlab: Lab) -> None:
+    lab = tlab
+    lab.start()
+    tr_report(lab, 1)
+    lab.push("writer", 1, "test/case-1", {**GUARDS, **FIX})
+    why = lab.act("writer", 1, "submit", note="added", ok=False)
+    assert (
+        "test/case-1 may change only files under tests/; it also changes: pkg/a.py"
+        in why
+    )
+    assert lab.state(1) == "test"
+
+
+def test_reinforce_breaking_change_must_touch_only_the_source(tlab: Lab) -> None:
+    lab = tlab
+    lab.start()
+    note = "# x\n\nreport"
+    why = lab.act("finder", 1, "submit", note=note, ok=False)
+    assert "break/case-1 is not in the lab repository yet" in why
+    lab.push("finder", 1, "break/case-1", {**BREAK, **GUARDS})
+    why = lab.act("finder", 1, "submit", note=note, ok=False)
+    assert (
+        "may change only files under pkg/ (never tests); it also changes: tests/" in why
+    )
+    assert lab.events(1) == []
+
+
+def test_todo_leaves_out_the_human_turns(lab: Lab) -> None:
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    lab.start()
+    lab.to_review(2, FIX)
+    lab.act("reviewer", 2, "return", note="add a test")
+    lab.act("patcher", 2, "escalate", note="cannot")
+    assert (lab.state(1), lab.state(2)) == ("approve", "needs-human")
+    lab.start()
+    assert [x.split(" ", 2)[:2] for x in lab.ok("todo").splitlines()] == [
+        ["3", "finder"]
+    ]
+
+
+def test_a_script_judge_stops_at_the_first_failing_check(lab: Lab) -> None:
+    lab.start()
+    lab.say_nothing(1)
+    n = lab.start()  # security — fails_without_fix 가 돌 관점
+    lab.to_review(n, {**FIX, **TEST_FAILS_ON_MAIN, "pkg/broken.py": "x = 1\n"})
+    lab.act("reviewer", n, "accept", note="ok")
+    assert "ci return" in lab.ci()
+    note = lab.last(n)["note"]
+    assert "| broken | **FAIL** |" in note
+    assert "tests fail without the fix" not in note
+
+
+# ── 방의 서버·모델·사고 (lab.toml [rooms]) ──────────────────────────────
+
+
+def rooms_of(lab: Lab) -> dict[str, str]:
+    roles = ("finder", "patcher", "reviewer", "approver")
+    return {r: lab.ok("room-settings", role=r).strip() for r in roles}
+
+
+def add_rooms(lab: Lab, sections: str) -> None:
+    """lab.toml 끝에 [rooms.<역할>] 들을 붙인다."""
+    toml = lab.dir / "lab.toml"
+    toml.write_text(toml.read_text() + sections)
+
+
+def test_rooms_default_applies_to_every_role(lab: Lab) -> None:
+    assert set(rooms_of(lab).values()) == {"local m1 on"}
+    assert "the human role has no rooms" in lab.refused("room-settings", role="human")
+
+
+def test_rooms_override_changes_only_that_role_and_its_keys(lab: Lab) -> None:
+    add_rooms(lab, '\n[rooms.reviewer]\nendpoint = "company"\nmodel = "m2"\n')
+    assert rooms_of(lab) == {
+        "finder": "local m1 on",
+        "patcher": "local m1 on",
+        "reviewer": "company m2 on",
+        "approver": "local m1 on",
+    }
+
+
+def test_rooms_same_endpoint_different_models_is_accepted(lab: Lab) -> None:
+    """무엇을 올릴지는 lab.toml 을 쓰는 사람의 선택이다 — 같은 서버에 모델이 달라도 받는다."""
+    add_rooms(lab, '\n[rooms.reviewer]\nmodel = "m2"\n')
+    assert lab.ok("status") == ""
+    assert rooms_of(lab)["reviewer"] == "local m2 on"
+    assert rooms_of(lab)["patcher"] == "local m1 on"
+
+
+def test_rooms_section_for_a_role_without_rooms_is_refused(lab: Lab) -> None:
+    add_rooms(lab, '\n[rooms.writer]\nmodel = "m1"\n')
+    why = lab.refused("status")
+    assert "[rooms.writer] is not a role with rooms in the flow code-improve" in why
+
+
+def test_rooms_missing_value_is_refused(lab: Lab) -> None:
+    toml = lab.dir / "lab.toml"
+    toml.write_text(toml.read_text().replace('thinking = "on"\n', ""))
+    assert "the approver rooms have no thinking" in lab.refused("status")
+
+
+def test_marker_files_are_not_read(lab: Lab) -> None:
+    """흐름·역할·건 번호는 환경 값에서만 온다 — 방 폴더의 옛 표식 파일은 읽지 않는다."""
+    lab.start()
+    d = lab.room("finder", 1)
+    for name, value in (("lab", "t"), ("flow", "t"), ("role", "finder"), ("case", "1")):
+        (d / f".forge-{name}").write_text(value)
+    assert "this room has no role (FORGE_ROLE)" in lab.refused("next", cwd=d)
+    assert "there is no case here (FORGE_CASE)" in lab.refused(
+        "show", role="finder", cwd=d
+    )
+    no_flow = subprocess.run(
+        [sys.executable, "-m", "agent_board.flow", "status"],
+        cwd=d,
+        env=lab.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert no_flow.returncode == 2 and "no flow named ''" in no_flow.stderr
