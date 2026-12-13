@@ -463,3 +463,39 @@ def test_the_flow_screen_refuses_a_form_from_another_site(tmp_path):
         assert started.exists()
     finally:
         serve.close()
+
+
+# ── Stop ──
+
+
+class WorkingBoard(RoomBoard):
+    """방 하나가 일하는 중인 가짜 보드 — 건 1 의 finder 방."""
+
+    def __init__(self, workspaces: Path) -> None:
+        super().__init__(workspaces)
+        self.created.append(
+            {
+                "post_id": "p9",
+                "topic": "t #1 finder",
+                "flow": {"name": "t", "role": "finder", "case": 1},
+                "status": "working",
+            }
+        )
+
+
+def test_stop_leaves_the_working_room_running_today(lab: Lab) -> None:
+    wb = WorkingBoard(lab.tmp / "ws")
+    toml = lab.dir / "lab.toml"
+    toml.write_text(
+        toml.read_text().replace('"http://127.0.0.1:9"', json.dumps(wb.url))
+    )
+    lab.start()
+    serve = Serve(lab)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_for("A room is working: #1 finder")
+        assert serve.call("POST", "/stop")[0] == 303  # 멈춤 요청은 응답 전에 끝난다
+    finally:
+        serve.close()
+        wb.close()
+    assert not [r for r in wb.requests if r.endswith("/api/stop")]
