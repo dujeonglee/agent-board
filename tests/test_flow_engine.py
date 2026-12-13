@@ -1195,3 +1195,35 @@ def test_a_refused_push_says_what_the_server_said(lab: Lab) -> None:
     assert note.startswith("the seed did not take the change: ! [remote rejected]")
     assert "refs/for/main (pre-receive hook declined)" in note
     assert lab.pushed() is None and lab.state(1) == "patch"
+
+
+# ── 받아들임이 남기는 것·옛 git (2d 추가) ─────────────────────────────────
+
+
+def fake_git(lab: Lab, version: str) -> None:
+    """PATH 앞에 `git --version` 만 ``version`` 이라고 답하는 git 을 둔다(나머지는 진짜 git 이 한다)."""
+    bin_dir = lab.tmp / f"old-git-{version}"
+    bin_dir.mkdir()
+    real = shutil.which("git", path=ENV["PATH"])
+    (bin_dir / "git").write_text(
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "git version '
+        f'{version}"; exit 0; fi\nexec {real} "$@"\n'
+    )
+    (bin_dir / "git").chmod(0o755)
+    lab.env["PATH"] = f"{bin_dir}{os.pathsep}{lab.env['PATH']}"
+
+
+def test_a_do_scripts_output_is_not_kept_today(lab: Lab) -> None:
+    script = lab.dir / "flow" / "scripts" / "say"
+    script.write_text("#!/bin/sh\necho went somewhere\n")
+    script.chmod(0o755)
+    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["scripts/say"]')
+    lab.start()
+    lab.to_review(1, FIX)
+    accepted(lab, 1)
+    assert lab.last(1)["note"] == ""
+
+
+def test_an_old_git_is_not_noticed_today(lab: Lab) -> None:
+    fake_git(lab, "2.30.0")
+    assert lab.start() == 1
