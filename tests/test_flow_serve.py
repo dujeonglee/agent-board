@@ -412,3 +412,46 @@ def test_one_form_carries_the_reason_for_all_commands(lab: Lab, serve: Serve) ->
     # 같은 칸의 글을 보낸 accept — 글을 받지 않는 명령이라 엔진에 넘기지 않고, 받아들여진다
     code, _ = serve.call("POST", "/case/1/accept", {"note": "typed before deciding"})
     assert code == 303 and lab.state(1) == "closed"
+
+
+# ── 요청 출처(흐름 화면) ──
+
+EVIL = "https://evil.example"
+
+
+def _flow_call(
+    serve: Serve, method: str, path: str, headers: dict, body: str = ""
+) -> int:
+    conn = http.client.HTTPConnection(serve.host, serve.port, timeout=30)
+    conn.putrequest(method, path, skip_host=True)
+    for k, v in {"Content-Length": str(len(body)), **headers}.items():
+        conn.putheader(k, v)
+    conn.endheaders(body.encode() if body else None)
+    status = conn.getresponse().status
+    conn.close()
+    return status
+
+
+def test_the_flow_screen_answers_a_spoofed_host_today(tmp_path):
+    lab = Lab(tmp_path)
+    serve = Serve(lab)
+    try:
+        assert (
+            _flow_call(serve, "GET", "/api/state", {"Host": "evil.example:8791"}) == 200
+        )
+    finally:
+        serve.close()
+
+
+def test_the_flow_screen_takes_a_form_from_another_site_today(tmp_path):
+    lab = Lab(tmp_path)
+    serve = Serve(lab)
+    try:
+        headers = {
+            "Host": f"127.0.0.1:{serve.port}",
+            "Origin": EVIL,
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        assert _flow_call(serve, "POST", "/start", headers) == 303
+    finally:
+        serve.close()
