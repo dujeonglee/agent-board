@@ -617,10 +617,9 @@ def create_app(
                 status_code=400,
                 detail="A flow name is lowercase letters, digits and dashes (up to 40)",
             )
-        if body.name in flows.names():
-            raise HTTPException(
-                status_code=409, detail=f"There is already a flow named {body.name}"
-            )
+        why = drafts.taken(config, body.name)
+        if why:
+            raise HTTPException(status_code=409, detail=why)
         if body.template not in drafts.templates():
             raise HTTPException(
                 status_code=400,
@@ -669,12 +668,15 @@ def create_app(
             ]
             for name in names
         }
+        name = json.loads((folder / "steps.json").read_text())["name"]
         given = {
             "base": f"/draft/{room}",
             "sel": sel,
             "error": error,
             "open": opened,
             "servers": servers,
+            "taken": drafts.taken(config, name)
+            or "",  # Create 한 뒤 — Create 는 그 문장으로 꺼진다
         }
         try:
             got = drafts.run(folder, "page", given)

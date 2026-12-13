@@ -18,7 +18,14 @@ import sys
 from pathlib import Path
 
 from agent_board.config import Config
-from agent_board.flow_env import CASE_ENV, FLOW_ENV, FLOWS_ENV, ROLE_ENV, python_problem
+from agent_board.flow_env import (
+    CASE_ENV,
+    FLOW_ENV,
+    FLOWS_ENV,
+    ROLE_ENV,
+    python_problem,
+    seed_git_env,
+)
 
 TEMPLATES = (
     Path(__file__).resolve().parent / "flow" / "flows"
@@ -65,14 +72,26 @@ def run(folder: Path, verb: str, given: dict | None = None) -> dict:
     return json.loads(out.stdout)
 
 
+def taken(config: Config, name: str) -> str | None:
+    """그 이름의 흐름이 이미 있으면 그 문장 — 새 초안·초안 줄·Create 가 이 하나로 읽는다.
+
+    이름이 있으면 초안 줄은 그리지 않는다(Create 한 뒤의 초안 — 파일은 지우지 않는다)."""
+    if (config.flows_root / name).exists():
+        return f"There is already a flow named {name}"
+    return None
+
+
 def rows(config: Config, posts) -> list[dict]:
-    """목록의 초안 줄 — `draft/steps.json` 이 있는 방마다. 검사 결과는 `draft/check.json`(검사가 쓴 것)."""
+    """목록의 초안 줄 — `draft/steps.json` 이 있는 방마다, 같은 이름의 흐름이 없는 것만.
+    검사 결과는 `draft/check.json`(검사가 쓴 것)."""
     out = []
     for post in posts:
         folder = folder_of(config, post.post_id)
         try:
             draft = json.loads((folder / "steps.json").read_text())
         except (OSError, ValueError):
+            continue
+        if taken(config, draft["name"]):
             continue
         try:
             checked = json.loads((folder / "check.json").read_text())
@@ -102,16 +121,17 @@ def create(config: Config, folder: Path) -> str:
     if not got["ok"]:
         raise DraftProblem(got["said"])
     name = json.loads((folder / "steps.json").read_text())["name"]
+    why = taken(config, name)
+    if why:
+        raise DraftProblem(why)
     dest = config.flows_root / name
-    if dest.exists():
-        raise DraftProblem(f"There is already a flow named {name}")
     dest.mkdir(parents=True)
     try:
         shutil.copy2(folder / "lab.toml", dest / "lab.toml")
         shutil.copy2(folder / "house-rules.md", dest / "house-rules.md")
         shutil.copytree(folder / "flow", dest / "flow")
-        env = {
-            **os.environ,
+        env = {  # clone 은 검사의 ls-remote 와 같은 환경으로(한쪽만 되는 일이 없게)
+            **seed_git_env(),
             FLOWS_ENV: str(config.flows_root),
             FLOW_ENV: name,
             ROLE_ENV: "",
@@ -121,6 +141,7 @@ def create(config: Config, folder: Path) -> str:
             [sys.executable, "-m", "agent_board.flow", "init"],
             cwd=dest,
             env=env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=INIT_TIMEOUT_S,

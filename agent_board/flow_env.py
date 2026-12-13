@@ -28,6 +28,14 @@ def python_problem(version: tuple[int, ...]) -> str | None:
     return f"Flows need Python 3.11 or newer; this is Python {have}."
 
 
+def seed_git_env() -> dict:
+    """원본(seed)에 닿는 git 의 환경 — 초안 검사의 `ls-remote` 와 Create 의 clone 이 같은 것을 쓴다.
+
+    입력을 기다리지 않는다(비밀번호를 묻는 대신 실패). ssh 는 건드리지 않는다 — 사용자의 `core.sshCommand`·
+    `~/.ssh/config` 를 그대로 쓴다(환경 변수로 덮으면 그 설정보다 앞서 버린다)."""
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+
+
 def write_forge(bin_dir: Path) -> Path:
     """`forge` 실행 파일 하나만 든 폴더 — 보드를 돌리는 파이썬으로 `-m agent_board.flow` 를 그대로 부른다."""
     bin_dir.mkdir(parents=True, exist_ok=True)

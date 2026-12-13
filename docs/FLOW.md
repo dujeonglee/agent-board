@@ -297,7 +297,9 @@ newer; this is git 2.34.1`). 최소는 그 스크립트가 쓰는 가장 새 옵
   (`draft.edit`, 파일 잠금 하나), `lab.toml`·`flow/flow.toml`·`house-rules.md`(머리줄만)는 `steps.json` 에서 만들어 낸다
   (같은 입력이면 같은 출력), `flow/roles/*.md`·`flow/scripts/*` 는 방의 것(지금은 템플릿에서 복사한 것), `check.json` 은
   검사의 결과. 단계의 서술은 `steps.json` 이 주인이고 flow.toml 의 `about` 은 그 결과다(엔진은 `about` 을 읽지 않는다).
-- **목록의 초안 줄**: `draft/steps.json` 이 있는 방마다 — 저장하지 않고 파일에서 그린다. 📝 이름 · `draft · from the room
+- **목록의 초안 줄**: `draft/steps.json` 이 있는 방마다, 같은 이름의 흐름이 `flows/` 에 없는 것만 — 저장하지 않고 파일에서
+  그린다. "같은 이름이 있는가" 는 한 함수(`drafts.taken`)가 새 초안·초안 줄·Create 에 함께 답한다. Create 한 뒤에는 그래서
+  초안 줄이 사라진다(파일은 그대로 — 초안 화면은 주소로 열리고 Create 는 같은 이름 거절 문장으로 꺼진다). 📝 이름 · `draft · from the room
   "<방>"` · `Draft` · `Open`(초안 화면) · `Create`(검사가 통과할 때만), 그 아래 검사의 한 문장.
 - **초안 화면 `/draft/<방>/`**: 그림(steps.json 에서 자동, 되돌림은 위의 점선 호, 단계를 누르면 고른다), `+ Add step after`·
   `← Move`·`Move →`·`Remove`, 흐름 설정(받을 주소·기준 브랜치·방의 서버·모델·사고와 역할별 모델·열린 건 상한·스크립트가
@@ -307,7 +309,8 @@ newer; this is git 2.34.1`). 최소는 그 스크립트가 쓰는 가장 새 옵
   단계는 쓰인 것으로 시작한다. 서술·역할·종류를 고치거나 단계를 더하면 쓰이지 않은 것이 되어 Create 가 꺼진다. 순서·되돌림의
   갈 곳·상한에서 할 일·흐름 설정은 쓰였다를 건드리지 않는다.
 - **검사** — 따로 된 검증기는 없다. 차례로: 모든 단계가 쓰였는가 → 엔진이 만들어 낸 폴더를 흐름으로 읽는가(못 읽으면 엔진의
-  문장 그대로) → `git ls-remote <seed> refs/heads/<base>`(입력을 기다리지 않음, 60초 상한). 고칠 때마다 돈다.
+  문장 그대로) → `git ls-remote <seed> refs/heads/<base>`(60초 상한). 고칠 때마다 돈다. 검사와 Create 의 clone 은 같은
+  환경으로 git 을 부른다(`GIT_TERMINAL_PROMPT=0`, 입력 없음 — ssh 는 사용자의 `core.sshCommand`·`~/.ssh/config` 그대로).
 - **Create** (확인 화면 `/draft/<방>/create` → `Create flow`): 받을 주소·기준 브랜치·받아들일 때 도는 스크립트·방·
   `Stopped`, 그리고 설치될 파일 — 스크립트마다 `template`(패키지의 것과 글자까지 같음) 또는 `written by the room`, 방이
   쓴 것은 펼쳐 둔다. 스크립트는 가둠 없이 사람의 권한으로 돈다. 누르면 검사 → `flows/<이름>/` 에 `lab.toml`·

@@ -150,6 +150,8 @@ def draft_view(folder: Path, given: dict) -> dict:
     steps = d["steps"]
     sel = min(max(int(given.get("sel", 0)), 0), len(steps) - 1)
     s, got = steps[sel], checked(folder)
+    if given.get("taken"):  # 그 이름의 흐름이 이미 있다(보드가 본다) — 검사보다 앞선다
+        got = {"ok": False, "said": given["taken"]}
     act = f"{base}/edit"
     create = (
         f"<form method='get' action='{base}/create'><button class='primary'>Create</button></form>"

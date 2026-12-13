@@ -27,6 +27,8 @@ from pathlib import Path
 
 import tomllib
 
+from agent_board.flow_env import seed_git_env
+
 TEMPLATES = Path(__file__).resolve().parent / "flows"
 NEEDS_HUMAN = "needs-human"
 SEED_TIMEOUT_S = 60  # 원본에 기준 브랜치가 있는지 볼 때의 시간 상한
@@ -239,19 +241,13 @@ def engine_says(folder: Path) -> str | None:
 
 
 def seed_says(seed: str, base: str) -> str | None:
-    """원본에 기준 브랜치가 있는가(`git ls-remote`) — 입력을 기다리지 않는다(사용자의 ssh 명령은 그대로 쓴다)."""
+    """원본에 기준 브랜치가 있는가(`git ls-remote`) — Create 의 clone 과 같은 환경(`seed_git_env`), 60초 상한."""
     if not seed or not base:
         return "set the git address and the base branch in Flow settings"
-    ssh = os.environ.get("GIT_SSH_COMMAND", "ssh")
-    env = {
-        **os.environ,
-        "GIT_TERMINAL_PROMPT": "0",
-        "GIT_SSH_COMMAND": f"{ssh} -o BatchMode=yes",
-    }
     try:
         out = subprocess.run(
             ["git", "ls-remote", seed, f"refs/heads/{base}"],
-            env=env,
+            env=seed_git_env(),
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,

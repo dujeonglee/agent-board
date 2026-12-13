@@ -488,3 +488,18 @@ def test_delete_flow_stops_ends_removes_its_rooms_and_moves_the_folder(tmp_path,
     assert moved.name.startswith("t-") and (moved / "lab.toml").is_file()
     assert (moved / "state" / "ledger.db").is_file()  # 장부가 남아 되옮기면 돌아온다
     assert c.get("/api/flows").json() == []
+
+
+def test_after_create_the_draft_row_is_gone_but_its_screen_says_why(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    c.post(f"/draft/{room}/create", headers=ORIGIN)
+    assert c.get("/api/drafts").json()["drafts"] == []  # 같은 이름의 흐름이 있다
+    assert (tmp_path / "ws" / room / "draft" / "steps.json").is_file()  # 파일은 그대로
+    html = c.get(f"/draft/{room}/").text
+    assert "<button disabled>Create</button>" in html
+    assert "There is already a flow named wifi" in html
+    assert new_draft(c).status_code == 409  # 새 초안도 같은 함수로 거절
+    assert not (
+        tmp_path / "flows" / "wifi" / "serve.json"
+    ).exists()  # 이 시험은 인스턴스를 띄우지 않는다
