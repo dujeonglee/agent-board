@@ -948,3 +948,23 @@ def test_a_label_for_a_command_the_step_does_not_have_is_refused(lab: Lab) -> No
         "step 'approve': labels names 'submit', which is not a command of this step"
         in why
     )
+
+
+# ── 기준 브랜치와 승인 때의 스크립트 (2d) ────────────────────────────────
+
+
+def test_lab_toml_needs_no_base_today(lab: Lab) -> None:
+    assert not [
+        x
+        for x in (lab.dir / "lab.toml").read_text().splitlines()
+        if x.startswith("base")
+    ]
+    assert lab.forge("status").returncode == 0
+
+
+def test_do_names_an_engine_function_today(lab: Lab) -> None:
+    lab.edit_table('do = ["merge"]', 'do = ["scripts/merge-local"]')
+    assert (
+        "do names 'scripts/merge-local', which the engine does not have"
+        in lab.refused("status")
+    )
