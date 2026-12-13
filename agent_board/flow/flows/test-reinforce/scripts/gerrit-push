@@ -21,6 +21,7 @@ case_branch, description.
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -94,7 +95,13 @@ commit = git("commit-tree", tree.stdout.split()[0], "-p", upstream, "-m", messag
 if commit.returncode != 0:
     fail(f"could not write the commit: {git_said(commit.stderr)}")
 
-pushed = git("push", "-q", seed, f"{commit.stdout.strip()}:refs/for/{base}", env=quiet)
+pushed = git("push", seed, f"{commit.stdout.strip()}:refs/for/{base}", env=quiet)
 if pushed.returncode != 0:
     fail(f"the seed did not take the change: {git_said(pushed.stderr)}")
+# 표준 출력은 받아들임 사건의 글이 된다 — 무엇을 어디로 올렸나. 주소는 서버가 `remote:` 줄로 말한 것만
+# (Gerrit 은 새 change 의 주소를 거기 적는다). 짐작해 만들지 않는다.
 print(f"pushed {change_id} to refs/for/{base}")
+for line in pushed.stderr.splitlines():
+    if line.startswith("remote:"):
+        for address in re.findall(r"https?://\S+", line):
+            print(address)

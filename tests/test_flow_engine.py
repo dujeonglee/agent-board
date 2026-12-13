@@ -341,6 +341,8 @@ def test_one_case_end_to_end(lab: Lab) -> None:
     assert up and "return a + b" in git(seed, "show", f"{up}:pkg/a.py")
     assert lab.main_log().splitlines()[0] == "seed"  # 흐름의 저장소에는 병합하지 않는다
     assert "closed (approve accept)" in lab.ok("status", "all")
+    # 주소를 말하지 않는 원본 — "pushed …" 한 줄만(주소를 짐작하지 않는다)
+    assert re.fullmatch(r"pushed I[0-9a-f]{40} to refs/for/main", lab.last(1)["note"])
     assert lab.ok("status") == ""
 
     ev = lab.events(1)
@@ -1213,15 +1215,58 @@ def fake_git(lab: Lab, version: str) -> None:
     lab.env["PATH"] = f"{bin_dir}{os.pathsep}{lab.env['PATH']}"
 
 
-def test_a_do_scripts_output_is_not_kept_today(lab: Lab) -> None:
-    script = lab.dir / "flow" / "scripts" / "say"
-    script.write_text("#!/bin/sh\necho went somewhere\n")
+def test_what_do_scripts_print_goes_to_the_accept_note(lab: Lab) -> None:
+    """성공한 `do` 스크립트의 표준 출력(앞뒤 공백을 뗀)이 받아들임 사건의 글에 붙는다 — 아무것도 안 찍으면 아무것도."""
+    flow = lab.dir / "flow" / "scripts"
+    (flow / "say").write_text("#!/bin/sh\necho\necho '  went somewhere  '\necho\n")
+    (flow / "quiet").write_text("#!/bin/sh\nexit 0\n")
+    for name in ("say", "quiet"):
+        (flow / name).chmod(0o755)
+    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["scripts/quiet"]')
+    for n in (1, 2):
+        lab.start()
+        lab.to_review(n, {**FIX, **TEST_FAILS_ON_MAIN})
+    accepted(lab, 1)
+    assert (lab.last(1)["name"], lab.last(1)["note"]) == ("approve accept", "")
+    lab.edit_table('do = ["scripts/quiet"]', 'do = ["scripts/say", "scripts/quiet"]')
+    accepted(lab, 2)
+    assert lab.last(2)["note"] == "went somewhere"
+
+
+def test_a_do_scripts_output_is_cut_at_the_bound(lab: Lab) -> None:
+    script = lab.dir / "flow" / "scripts" / "loud"
+    script.write_text("#!/bin/sh\nprintf 'x%.0s' $(seq 5000)\n")
     script.chmod(0o755)
-    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["scripts/say"]')
+    lab.edit_table('do = ["scripts/gerrit-push"]', 'do = ["scripts/loud"]')
     lab.start()
     lab.to_review(1, FIX)
     accepted(lab, 1)
-    assert lab.last(1)["note"] == ""
+    assert lab.last(1)["note"] == "x" * 4000 + "\n… (cut at 4000 characters)"
+
+
+GERRIT_ANSWER = """#!/bin/sh
+echo "" >&2
+echo "New Changes:" >&2
+echo "  http://gerrit.example.invalid/c/project/+/101 problem 1 [NEW]" >&2
+exit 0
+"""
+
+
+def answering_seed(lab: Lab) -> None:
+    """원본이 Gerrit 처럼 `remote:` 줄로 새 change 의 주소를 말한다(받는 hook 의 표준 오류)."""
+    hook = lab.tmp / "seed" / ".git" / "hooks" / "pre-receive"
+    hook.write_text(GERRIT_ANSWER)
+    hook.chmod(0o755)
+
+
+def test_gerrit_push_keeps_where_the_change_went(lab: Lab) -> None:
+    answering_seed(lab)
+    lab.start()
+    lab.to_review(1, FIX)
+    assert "approve accept — now closed" in accepted(lab, 1)
+    lines = lab.last(1)["note"].splitlines()
+    assert re.fullmatch(r"pushed I[0-9a-f]{40} to refs/for/main", lines[0])
+    assert lines[1:] == ["http://gerrit.example.invalid/c/project/+/101"]
 
 
 def test_an_old_git_is_not_noticed_today(lab: Lab) -> None:

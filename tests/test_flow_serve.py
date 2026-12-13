@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from test_flow_engine import FIX, TEST_FAILS_ON_MAIN, Lab
+from test_flow_engine import FIX, TEST_FAILS_ON_MAIN, Lab, answering_seed
 
 BASE = "/f/t"  # 보드가 흐름 t 를 넘기는 길 — 화면의 링크·폼 주소가 단다
 
@@ -250,6 +250,16 @@ def test_accept_pushes_and_closes_like_forge(lab: Lab, serve: Serve) -> None:
     assert code == 303
     assert lab.state(1) == "closed" and lab.pushed()
     assert (lab.last(1)["name"], lab.last(1)["role"]) == ("approve accept", "human")
+
+
+def test_the_case_screen_shows_where_the_change_went(lab: Lab, serve: Serve) -> None:
+    answering_seed(lab)
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    assert serve.call("POST", "/case/1/accept")[0] == 303
+    html = serve.get("/case/1")
+    assert "http://gerrit.example.invalid/c/project/+/101" in html
 
 
 def test_return_needs_a_reason(lab: Lab, serve: Serve) -> None:

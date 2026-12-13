@@ -84,6 +84,9 @@ STEP = {s["name"]: s for s in STEPS}
 LIMITS = FLOW["limits"]
 REPO = LAB_DIR / "repo.git"  # 실험실의 코드 저장소(bare). 방은 이것을 복제한다
 SCRIPT_TIMEOUT_S = 300  # 흐름의 스크립트 하나의 시간 상한 — 넘으면 실패
+SCRIPT_SAID_MAX = (
+    4000  # `do` 스크립트의 표준 출력 중 받아들임 사건의 글에 붙이는 최대 글자 수
+)
 WORK = LAB_DIR / "work"  # 엔진 소유의 작업 복제본 — 스크립트 판정이 쓴다
 
 
@@ -609,11 +612,14 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
     elif cmd == "escalate":
         to = NEEDS_HUMAN
     elif cmd == "accept":
+        said = []  # 성공한 스크립트가 표준 출력에 남긴 말 — 받아들임 사건의 글에 붙는다(어디로 갔나)
         for script in step.get("do", []):
-            why = run_script(script, case_facts(case, step, events))
+            why, out = run_script(script, case_facts(case, step, events))
             if why:  # 하지 못했다 — 받아들이지 않고 그 까닭으로 되돌린다
                 act(case, events, "return", why, role)
                 return
+            said.append(out)
+        note = "\n\n".join(x for x in (note, *said) if x)
         to = after(step)
     elif cmd == "return":
         to = sent_to_human_by(events) if step is None else back_of(step)
@@ -696,7 +702,7 @@ def cmd_start(_args) -> None:
     for script in FLOW.get(
         "start", []
     ):  # 건을 만들기 전에 — 하나라도 실패하면 만들지 않는다
-        why = run_script(script, facts())
+        why, _out = run_script(script, facts())
         if why:
             die(why)
     k, lenses, areas = LEDGER.case_count(), list(FLOW["assign"]["lens"]), LAB["areas"]
@@ -773,10 +779,12 @@ def case_facts(case: dict, step: dict, events: list[dict]) -> dict:
     }
 
 
-def run_script(script: str, given: dict) -> str | None:
-    """흐름 폴더의 스크립트 하나를 돌린다. 실패면 그 이유 한 줄(표준 오류의 마지막 줄), 성공이면 None.
+def run_script(script: str, given: dict) -> tuple[str | None, str]:
+    """흐름 폴더의 스크립트 하나를 돌린다 → (실패의 이유, 표준 출력).
 
-    엔진은 스크립트가 무엇을 하는지 모른다 — 사실을 넘기고 성공·실패만 본다."""
+    실패면 이유는 표준 오류의 마지막 줄, 성공이면 None. 표준 출력은 앞뒤 공백을 떼고
+    ``SCRIPT_SAID_MAX`` 자까지(넘으면 자르고 그렇게 적는다). 엔진은 스크립트가 무엇을 하는지 모른다 —
+    사실을 넘기고 성공·실패와 남긴 말만 본다."""
     try:
         out = subprocess.run(
             [str(FLOW_DIR / script)],
@@ -788,15 +796,19 @@ def run_script(script: str, given: dict) -> str | None:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return f"{script} timed out after {SCRIPT_TIMEOUT_S} s"
+        return f"{script} timed out after {SCRIPT_TIMEOUT_S} s", ""
     if out.returncode == 0:
-        return None
+        said = out.stdout.strip()
+        if len(said) > SCRIPT_SAID_MAX:
+            said = f"{said[:SCRIPT_SAID_MAX]}\n… (cut at {SCRIPT_SAID_MAX} characters)"
+        return None, said
     lines = [x for x in out.stderr.splitlines() if x.strip()]
-    return (
+    why = (
         lines[-1].strip()
         if lines
         else f"{script} failed with exit code {out.returncode}"
     )
+    return why, ""
 
 
 def cmd_init(_args) -> None:
