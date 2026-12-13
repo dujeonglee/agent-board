@@ -53,6 +53,13 @@ LAB_DIR = FLOWS_ROOT / LAB_NAME
 if not LAB_NAME or not (LAB_DIR / "lab.toml").is_file():
     die(f"no flow named {LAB_NAME!r} ({FLOW_ENV}); flows are in {FLOWS_ROOT}")
 LAB = tomllib.loads((LAB_DIR / "lab.toml").read_text())
+if (
+    "port" in LAB or "board" in LAB
+):  # 흐름 인스턴스의 포트·보드 주소는 보드가 띄울 때 준다
+    die(
+        f"{LAB_DIR / 'lab.toml'}: `port` and `board` are given by the board now; "
+        "remove them from lab.toml"
+    )
 # 이 흐름이 도는 정의(flow.toml, roles/, scripts/) — 흐름마다 고쳐 쓸 수 있게 흐름의 폴더에 있다.
 # `forge init` 이 패키지의 템플릿(lab.toml 의 `flow`)에서 한 번만 복사한다. 엔진은 여기서만 읽는다.
 FLOW_DIR = LAB_DIR / "flow"
@@ -422,6 +429,14 @@ def _check_table() -> None:
             for x in s.get(key, []):
                 if x not in names:
                     bad(s, f"{key} names {x!r}, which the engine does not have")
+        # 판정의 버튼 글자(흐름을 정의하는 사람이 쓴다) — 그 판정의 명령에만
+        if s["kind"] == "judge":
+            commands = ["accept", "return"] + (["drop"] if s["by"] == HUMAN else [])
+            for name, label in s.get("labels", {}).items():
+                if name not in commands or not isinstance(label, str):
+                    bad(
+                        s, f"labels names {name!r}, which is not a command of this step"
+                    )
     last = STEPS[-1]
     if last["kind"] != "judge" or last["by"] != HUMAN:
         bad(last, "the last step must be a human judge step")
@@ -831,9 +846,14 @@ def cmd_view(_args) -> None:
         return {"n": c["n"], "title": c["title"], "state": c["state"], "since": since}
 
     columns = [
-        {"name": s["name"], "by": s.get("by", ""), "human": whose(s["name"]) == HUMAN}
+        {
+            "name": s["name"],
+            "by": s.get("by", ""),
+            "role": s.get("role", ""),
+            "human": whose(s["name"]) == HUMAN,
+        }
         for s in STEPS
-    ] + [{"name": NEEDS_HUMAN, "by": HUMAN, "human": True}]
+    ] + [{"name": NEEDS_HUMAN, "by": HUMAN, "role": "", "human": True}]
     for col in columns:
         col["cases"] = [brief(c) for c in cases if c["state"] == col["name"]]
     view = {
@@ -856,12 +876,15 @@ def cmd_view_case(_args) -> None:
     n, state, events = case["n"], case["state"], LEDGER.events(case["n"])
     human = whose(state) == HUMAN
     branch = branch_of(n)
+    labels = (
+        STEP[state].get("labels", {}) if state in STEP else {}
+    )  # 버튼 글자 — 표의 것, 없으면 명령 이름
     view = {
         **case,
         "area": area_text(case["area"]),
         "branch": branch,
         "commands": [
-            {"name": c, "file": takes_file(state, c)}
+            {"name": c, "file": takes_file(state, c), "label": labels.get(c, c.title())}
             for c in (commands_now(state, events) if human else [])
         ],
         "events": [{**e, "kind": event_kind(e["role"])} for e in events],
@@ -958,6 +981,9 @@ def cmd_ci_run(_args) -> None:
         git("config", "user.name", SCRIPT)
         git("config", "user.email", f"{SCRIPT}@localhost.invalid")
     git("fetch", "-q", "--prune", "origin")
+    git(
+        "merge", "--abort", check=False
+    )  # Stop 이 끊은 지난 판정의 병합이 남아 있을 수 있다
     git("checkout", "-q", "-f", "--detach", f"origin/{branch}")
     git("clean", "-qfdx")
     head = git("rev-parse", "--short", "HEAD").stdout.strip()

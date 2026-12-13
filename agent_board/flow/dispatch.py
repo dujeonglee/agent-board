@@ -15,8 +15,6 @@ import time
 import urllib.request
 from pathlib import Path
 
-import tomllib
-
 from agent_board.flow_env import CASE_ENV, FLOW_ENV, FLOWS_ENV, ROLE_ENV
 
 WAKE = "Read ROLE.md and run one cycle."
@@ -29,10 +27,6 @@ class RoomError(Exception):
 
 def flow_dir(name: str) -> Path:
     return Path(os.environ[FLOWS_ENV]) / name
-
-
-def lab_config(name: str) -> dict:
-    return tomllib.loads((flow_dir(name) / "lab.toml").read_text())
 
 
 def board(url: str, method: str, path: str, body: dict | None = None):

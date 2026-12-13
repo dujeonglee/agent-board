@@ -19,6 +19,10 @@
 > 표시되고, `Router` ABC + `tests/test_router_parity.py` 가 두 구현의 파리티를 강제한다.
 > 자세히는 [DESIGN.md](DESIGN.md) §9.
 
+> **흐름(실험 기능)은 caddy 게이트웨이에서 아직 돌지 않는다** — 흐름 인스턴스는 방에 보드의 `/s/…` 프록시로 말하는데
+> caddy 게이트웨이의 보드에는 그 프록시가 없다. 흐름을 쓰려면 기본 게이트웨이(`board-proxy`)로 띄운다.
+> [FLOW.md](FLOW.md).
+
 ## ★ 브라우저가 부르는 이름 — `AGENT_BOARD_ALLOWED_HOSTS`
 
 보드와 방은 요청의 `Host` 이름이 IP 주소·`localhost`·이 컴퓨터의 이름(과 `.local`)이 아니면 403 으로 거절한다

@@ -5,7 +5,7 @@
 
 import sys
 
-from agent_board.flow import python_problem
+from agent_board.flow_env import python_problem
 
 problem = python_problem(sys.version_info)
 if problem:

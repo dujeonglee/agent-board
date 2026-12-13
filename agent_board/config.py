@@ -34,6 +34,8 @@ class Config:
     port_max: int = 60000
     # 요청의 `Host` 로 받는 이름 — IP 리터럴·localhost·이 컴퓨터의 이름 밖에서 (v1.52.0, request_origin)
     allowed_hosts: tuple[str, ...] = ()
+    # 보드 자신의 주소(루프백) — 흐름 인스턴스에 `--board` 로 준다 (v1.53.0). main 이 포트를 고른 뒤 채운다.
+    self_url: str = ""
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir).resolve()

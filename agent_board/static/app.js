@@ -3,6 +3,7 @@
 // toggles force-active, deletes. All over /api/posts*.
 (function () {
   const $posts = document.getElementById("posts");
+  const $flows = document.getElementById("flows");
   const $topic = document.getElementById("new-topic");
   const $model = document.getElementById("new-model");
   const $endpoint = document.getElementById("new-endpoint");
@@ -394,14 +395,138 @@
   }
 
   async function load() {
-    const posts = await fetch("/api/posts").then((r) => r.json());
+    const [flows, posts] = await Promise.all([
+      fetch("/api/flows").then((r) => r.json()),
+      fetch("/api/posts").then((r) => r.json()),
+    ]);
+    renderFlows(flows);
+    $flows.querySelectorAll(".flow-room-list").forEach((box) => (box.innerHTML = ""));
     $posts.innerHTML = "";
-    if (!posts.length) {
+    // 흐름의 방은 그 흐름의 줄 아래로 — 건 번호·역할 순
+    const byCase = (a, b) =>
+      a.flow.case - b.flow.case || a.flow.role.localeCompare(b.flow.role);
+    posts.filter((p) => !roomBox(p)).forEach((p) => $posts.appendChild(card(p)));
+    posts
+      .filter((p) => roomBox(p))
+      .sort(byCase)
+      .forEach((p) => roomBox(p).appendChild(card(p)));
+    countRooms();
+    if (!$posts.querySelector(".post")) {
       $posts.innerHTML = '<div class="empty">No posts yet. Create one.</div>';
+    }
+  }
+
+  // ── 흐름 (v1.53.0, 실험 기능) — 보드는 흐름의 거울이다: 흐름마다 한 줄(상태·한 문장·열린 건·사람을
+  // 기다리는 건·Open). 흐름을 움직이는 버튼은 없다 — 흐름 화면(`/f/<이름>/`) 하나에서 움직인다.
+  // 그 흐름의 방(글의 `flow.name`)은 일반 목록에서 빠지고 줄 아래에 접혀 있다. 줄은 그 자리에서 고쳐
+  // 써서 펼쳐 둔 방 목록이 다시 그릴 때 닫히지 않는다.
+  function flowRow(name) {
+    let row = $flows.querySelector(`.flow[data-flow="${CSS.escape(name)}"]`);
+    if (row) return row;
+    row = document.createElement("div");
+    row.className = "flow";
+    row.dataset.flow = name;
+    row.innerHTML =
+      `<div class="flow-top"></div><div class="flow-sub"></div><div class="flow-err"></div>` +
+      `<details class="flow-rooms"><summary></summary><div class="flow-room-list"></div></details>`;
+    $flows.appendChild(row);
+    return row;
+  }
+
+  function renderFlows(flows) {
+    const names = new Set(flows.map((f) => f.name));
+    $flows.querySelectorAll(".flow").forEach((row) => {
+      if (!names.has(row.dataset.flow)) row.remove();
+    });
+    flows.forEach((f) => {
+      const row = flowRow(f.name);
+      const st = f.problem
+        ? { cls: "stop", label: "Not running" }
+        : f.running
+          ? { cls: "run", label: "Running" }
+          : { cls: "stop", label: "Stopped" };
+      // 시안의 줄: 🔁 이름(→ 흐름 화면) · flow · 정의 · [Needs you] [Running/Stopped] [Start/Stop]
+      // Start·Stop 은 흐름 화면의 버튼과 같은 요청(POST /f/<이름>/start·stop) — 스위치 하나, 자리 둘
+      const act = f.running ? "stop" : "start";
+      row.querySelector(".flow-top").innerHTML =
+        `<span class="flow-icon" aria-hidden="true">🔁</span>` +
+        `<a class="flow-name" href="${esc(f.url)}"${$sameTab.checked ? "" : ' target="_blank"'}>${esc(f.name)}</a>` +
+        (f.flow ? `<span class="flow-kind">flow · ${esc(f.flow)}</span>` : "") +
+        `<span class="flow-spacer"></span>` +
+        (f.needs_you ? `<span class="flow-chip you">Needs you: ${f.needs_you}</span>` : "") +
+        `<span class="flow-chip ${st.cls}">${st.label}</span>` +
+        `<button class="flow-switch btn-ghost" type="button" data-act="${act}">${act === "stop" ? "Stop" : "Start"}</button>`;
+      row.querySelector(".flow-sub").textContent = f.problem
+        ? f.problem
+        : `${f.sentence} · Open cases ${f.open} of ${f.open_cases}`;
+    });
+    countRooms();
+  }
+
+  function roomBox(p) {
+    if (!p.flow) return null;
+    const row = $flows.querySelector(`.flow[data-flow="${CSS.escape(p.flow.name)}"]`);
+    return row ? row.querySelector(".flow-room-list") : null;
+  }
+
+  function countRooms() {
+    $flows.querySelectorAll(".flow").forEach((row) => {
+      const n = row.querySelectorAll(".flow-room-list > .post").length;
+      row.querySelector("summary").textContent = `${n} room${n === 1 ? "" : "s"} of this flow`;
+    });
+  }
+
+  // 흐름의 줄은 목록의 갱신 신호(/api/events)와 같은 주기로 다시 그린다 — 한 번에 하나, 도는 중에 또
+  // 불리면 끝난 뒤 한 번 더(Start·Stop 직후의 새 상태를 놓치지 않게)
+  let flowsPending = false;
+  let flowsAgain = false;
+  function refreshFlows() {
+    if (flowsPending) {
+      flowsAgain = true;
       return;
     }
-    posts.forEach((p) => $posts.appendChild(card(p)));
+    flowsPending = true;
+    fetch("/api/flows")
+      .then((r) => r.json())
+      .then(renderFlows)
+      .catch(() => {})
+      .finally(() => {
+        flowsPending = false;
+        if (flowsAgain) {
+          flowsAgain = false;
+          refreshFlows();
+        }
+      });
   }
+
+  // 줄의 Start·Stop — 흐름 화면의 폼과 같은 요청을 보드의 길(/f/<이름>/)로 보낸다. 거절은 줄에 한 문장으로
+  async function refusalText(r) {
+    try {
+      const body = await r.json();
+      if (body && body.detail) return String(body.detail);
+    } catch {
+      /* JSON 이 아니다 — 흐름 화면의 거절 페이지 */
+    }
+    return `HTTP ${r.status}`;
+  }
+  $flows.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".flow-switch");
+    if (!btn) return;
+    const row = btn.closest(".flow");
+    btn.disabled = true;
+    let why = "";
+    try {
+      const r = await fetch(`/f/${encodeURIComponent(row.dataset.flow)}/${btn.dataset.act}`, {
+        method: "POST",
+      });
+      if (!r.ok) why = await refusalText(r);
+    } catch (err) {
+      why = String(err);
+    }
+    row.querySelector(".flow-err").textContent = why ? `Not switched — ${why}` : "";
+    btn.disabled = false;
+    refreshFlows();
+  });
 
   // status → {dot css class, label}. working = main 의 작업 구간이 도는 중(모델 호출·도구, 제자리 대기도 —
   // 그것은 `p.waiting` 이 가른다), running = 떠 있고 한가, idle = 꺼짐
@@ -968,7 +1093,7 @@
   }
 
   function showCloneOnCard(id, c) {
-    const el = $posts.querySelector(`[data-id="${id}"]`);
+    const el = document.querySelector(`.post[data-id="${id}"]`);
     if (!el) return;
     const label = el.querySelector(".clone-label");
     const bar = el.querySelector(".clone-card-bar");
@@ -1179,10 +1304,13 @@
   let watchdog = null;
 
   function upsertCard(p) {
-    const existing = $posts.querySelector(`[data-id="${p.post_id}"]`);
+    const existing = document.querySelector(`.post[data-id="${p.post_id}"]`);
     const fresh = card(p);
     if (existing) {
       existing.replaceWith(fresh);
+    } else if (roomBox(p)) {
+      roomBox(p).appendChild(fresh); // 흐름의 새 방 — 그 흐름의 줄 아래
+      countRooms();
     } else {
       const empty = $posts.querySelector(".empty");
       if (empty) empty.remove();
@@ -1191,8 +1319,9 @@
   }
 
   function removeCard(postId) {
-    const el = $posts.querySelector(`[data-id="${postId}"]`);
+    const el = document.querySelector(`.post[data-id="${postId}"]`);
     if (el) el.remove();
+    countRooms();
     if (!$posts.querySelector(".post")) {
       $posts.innerHTML =
         '<div class="empty">No posts yet. Create one.</div>';
@@ -1225,6 +1354,7 @@
       if (msg.type === "post_update") upsertCard(msg.post);
       else if (msg.type === "post_removed") removeCard(msg.post_id);
       // type === "ping" → watchdog already fed above
+      refreshFlows();
     };
     // onerror: EventSource auto-reconnects; the watchdog covers half-open.
   }

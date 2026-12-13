@@ -132,6 +132,7 @@ class BoardStack:
         stuck=None,
         jobs=None,
         status=None,
+        flow=None,
     ):
         """게시글 + 라이브 인스턴스 사이드카. ``agents``=status.json 의
         상주 에이전트 요약, ``alive_pid``=pid_alive 통과용(기본 이 프로세스),
@@ -139,9 +140,12 @@ class BoardStack:
         ``open_items``=status.json 의 ``open_items`` (v1.44.0),
         ``stuck``=status.json 의 ``stuck`` (v1.45.0),
         ``jobs``=status.json 의 ``jobs`` (v1.46.0),
-        ``status``=status.json 에 덮어쓸 그 밖의 키(``busy``·``waiting``·``awaiting_input`` 등 — v1.49.0).
+        ``status``=status.json 에 덮어쓸 그 밖의 키(``busy``·``waiting``·``awaiting_input`` 등 — v1.49.0),
+        ``flow``=흐름의 방이면 그 소속 ``{name, role, case}`` (v1.53.0).
         반환: post_id."""
-        post = self.store.create_post(topic=topic, knobs=knobs or {"model": "m"})
+        post = self.store.create_post(
+            topic=topic, knobs=knobs or {"model": "m"}, flow=flow
+        )
         sid = str(int_from(post.post_id))
         self.store.set_session_id(post.post_id, sid)
         sdir = self.cfg.workspace_for(post.post_id) / ".agent-cli" / "sessions" / sid

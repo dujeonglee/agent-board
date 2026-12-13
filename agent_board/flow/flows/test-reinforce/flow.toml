@@ -47,3 +47,4 @@ name = "approve"
 kind = "judge"
 by = "human"
 do = ["merge"]
+labels = { accept = "Accept and merge", return = "Return to writer" }   # 결정 버튼의 글자(없는 명령은 이름 그대로)
