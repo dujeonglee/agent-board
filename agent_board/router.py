@@ -85,6 +85,53 @@ async def _relay_body(upstream: httpx.Response):
         return  # upstream vanished mid-stream — end the relay cleanly
 
 
+async def proxy_to(
+    client: httpx.AsyncClient,
+    request: Request,
+    port: int,
+    path: str,
+    *,
+    body_stream: bool,
+) -> StreamingResponse:
+    """요청 하나를 ``127.0.0.1:<port>/<path>`` 로 넘기고 응답을 흘려 돌려준다 — 방(`/s/…`)과 흐름 화면
+    (`/f/…`, v1.53.0)이 함께 쓰는 길."""
+    url = httpx.URL(f"http://127.0.0.1:{port}/{path}")
+    if request.url.query:
+        url = url.copy_with(query=request.url.query.encode("utf-8"))
+    # `Host` 와 `Origin` 은 넘기지 않는다 — 출처는 보드가 이미 봤고(request_origin), 방은 127.0.0.1:<포트>
+    # 로 Origin 없이 오는 요청을 받는다(방도 같은 규칙으로 다른 Origin 을 거절한다).
+    fwd_headers = {
+        k: v for k, v in request.headers.items() if k.lower() not in ("host", "origin")
+    }
+
+    # stream the request body UP (uploads) and the response DOWN (SSE). On a
+    # retry (GET/HEAD) the body is already gone, so skip it.
+    content = request.stream() if body_stream else None
+    upstream_req = client.build_request(
+        request.method, url, headers=fwd_headers, content=content
+    )
+    upstream = await client.send(upstream_req, stream=True)
+
+    resp_headers = {
+        k: v for k, v in upstream.headers.items() if k.lower() not in _DROP_RESP_HEADERS
+    }
+
+    # Close the upstream via a BackgroundTask, NOT a generator ``finally``:
+    # on client disconnect Starlette cancels the body iterator, and an
+    # ``await aclose()`` inside the cancelled ``finally`` can itself be
+    # interrupted before it completes — leaking the upstream SSE so agent-cli
+    # keeps counting a viewer that has gone (roster grows on every browser
+    # reconnect). The background task runs after the response ends (incl.
+    # disconnect), outside the cancelled scope, so it always closes.
+    return StreamingResponse(
+        _relay_body(upstream),
+        status_code=upstream.status_code,
+        headers=resp_headers,
+        media_type=upstream.headers.get("content-type"),
+        background=BackgroundTask(upstream.aclose),
+    )
+
+
 class BoardProxyRouter(Router):
     def __init__(self):
         self._routes: dict[str, int] = {}  # post_id → upstream port
@@ -149,7 +196,7 @@ class BoardProxyRouter(Router):
                 status_code=503, detail="instance stopped — reopen from the board"
             )
         try:
-            return await self._proxy(request, post_id, path, port, body_stream=True)
+            return await proxy_to(self._client, request, port, path, body_stream=True)
         except httpx.TransportError:
             # upstream 이 사라진 두 경로가 모두 여기로 온다:
             #  ① idle-reap 된 dead 포트로 신규 연결 → ConnectError,
@@ -165,55 +212,12 @@ class BoardProxyRouter(Router):
             if request.method in ("GET", "HEAD"):
                 port = await self._revive(post_id)
                 if port is not None:
-                    return await self._proxy(
-                        request, post_id, path, port, body_stream=False
+                    return await proxy_to(
+                        self._client, request, port, path, body_stream=False
                     )
             raise HTTPException(
                 status_code=502, detail="instance stopped — reopen from the board"
             ) from None
-
-    async def _proxy(
-        self, request: Request, post_id: str, path: str, port: int, *, body_stream: bool
-    ):
-        url = httpx.URL(f"http://127.0.0.1:{port}/{path}")
-        if request.url.query:
-            url = url.copy_with(query=request.url.query.encode("utf-8"))
-        # `Host` 와 `Origin` 은 넘기지 않는다 — 출처는 보드가 이미 봤고(request_origin), 방은 127.0.0.1:<포트>
-        # 로 Origin 없이 오는 요청을 받는다(방도 같은 규칙으로 다른 Origin 을 거절한다).
-        fwd_headers = {
-            k: v
-            for k, v in request.headers.items()
-            if k.lower() not in ("host", "origin")
-        }
-
-        # stream the request body UP (uploads) and the response DOWN (SSE). On a
-        # retry (GET/HEAD) the body is already gone, so skip it.
-        content = request.stream() if body_stream else None
-        upstream_req = self._client.build_request(
-            request.method, url, headers=fwd_headers, content=content
-        )
-        upstream = await self._client.send(upstream_req, stream=True)
-
-        resp_headers = {
-            k: v
-            for k, v in upstream.headers.items()
-            if k.lower() not in _DROP_RESP_HEADERS
-        }
-
-        # Close the upstream via a BackgroundTask, NOT a generator ``finally``:
-        # on client disconnect Starlette cancels the body iterator, and an
-        # ``await aclose()`` inside the cancelled ``finally`` can itself be
-        # interrupted before it completes — leaking the upstream SSE so agent-cli
-        # keeps counting a viewer that has gone (roster grows on every browser
-        # reconnect). The background task runs after the response ends (incl.
-        # disconnect), outside the cancelled scope, so it always closes.
-        return StreamingResponse(
-            _relay_body(upstream),
-            status_code=upstream.status_code,
-            headers=resp_headers,
-            media_type=upstream.headers.get("content-type"),
-            background=BackgroundTask(upstream.aclose),
-        )
 
 
 class CaddyRouter(Router):

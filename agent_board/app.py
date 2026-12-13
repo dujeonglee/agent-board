@@ -17,8 +17,14 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    RedirectResponse,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -34,6 +40,7 @@ from agent_board import (
 from agent_board import clone as clone_mod
 from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
+from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
     KeepAliveManager,
     default_port_for,
@@ -42,7 +49,7 @@ from agent_board.keepalive import (
 from agent_board.live_events import LiveEvents
 from agent_board.orchestrator import Orchestrator, RealBackend
 from agent_board.request_origin import allowed_hosts, refusal
-from agent_board.router import BoardProxyRouter, CaddyRouter, Router
+from agent_board.router import BoardProxyRouter, CaddyRouter, Router, proxy_to
 from agent_board.store import Store
 
 log = logging.getLogger("agent_board.app")
@@ -553,13 +560,18 @@ def create_app(
         )
         await restore_state(config, store, router, keepalive, reviver.revive)
         scanner = asyncio.create_task(live.run())
+        # 흐름마다 인스턴스를 잇거나 띄운다 — 보드의 기동을 막지 않게 뒤에서 (v1.53.0)
+        flows_up = asyncio.create_task(flows.ensure_all())
         try:
             yield
         finally:
             scanner.cancel()
+            flows_up.cancel()
             if hasattr(router, "aclose"):
                 await router.aclose()  # release the router's httpx client
+            await flows.aclose()  # 인스턴스는 남는다 — 방처럼 보드가 내려가도 돈다
 
+    flows = Flows(config)
     app = FastAPI(title="agent-board", lifespan=lifespan)
     app.add_middleware(_OriginGate, allowed=allowed_hosts(config.allowed_hosts))
     # 테스트 표면 (v1.18.1): death-edge→라우트 제거 배선(on_death=
@@ -569,6 +581,48 @@ def create_app(
     app.state.schedule_reviver = reviver
     app.state.clone_jobs = clones  # 테스트가 만료 시계를 당긴다
     router.mount(app)  # /s/<post_id>/* reverse proxy
+
+    # ── 흐름 (v1.53.0, 실험 기능) — 게이트웨이와 무관하게 보드가 `/f/<이름>/…` 를 인스턴스로 넘긴다.
+    # 흐름 화면은 가볍고 스트림이 없다 — 길이 하나면 규칙도 하나다(방의 프록시와 같은 `proxy_to`).
+    @app.get("/api/flows")
+    async def list_flows():
+        return await flows.rows()
+
+    @app.get("/f/{name}")
+    async def flow_root(name: str):
+        if name not in flows.names():
+            raise HTTPException(status_code=404, detail="no such flow")
+        return RedirectResponse(f"/f/{name}/")
+
+    @app.api_route(
+        "/f/{name}/{path:path}",
+        methods=["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"],
+    )
+    async def flow_proxy(name: str, path: str, request: Request):
+        if name not in flows.names():
+            raise HTTPException(status_code=404, detail="no such flow")
+        try:
+            got = await flows.ensure(name)  # 죽었으면 여기서 되살린다
+            return await proxy_to(
+                flows.client, request, got["port"], path, body_stream=True
+            )
+        except FlowProblem as e:
+            raise HTTPException(status_code=503, detail=str(e)) from None
+        except httpx.TransportError:
+            # serve.json 은 살아 있다는데 닿지 않는다 — 안전한 메서드만 한 번 더(본문은 다시 보낼 수 없다)
+            if request.method not in ("GET", "HEAD"):
+                raise HTTPException(
+                    status_code=502, detail="the flow instance is not answering"
+                ) from None
+        try:
+            got = await flows.ensure(name)
+            return await proxy_to(
+                flows.client, request, got["port"], path, body_stream=False
+            )
+        except (FlowProblem, httpx.TransportError) as e:
+            raise HTTPException(
+                status_code=502, detail=f"the flow instance is not answering: {e}"
+            ) from None
 
     # no-cache — plain StaticFiles 는 Cache-Control 미설정이라 브라우저가
     # HTML/JS 를 휴리스틱 캐시 → 코드 교체 후에도 옛 UI 가 보임 (v1.11.0
@@ -1059,6 +1113,11 @@ def main() -> None:  # pragma: no cover
     # prefer 0xCAFE but dynamically fall back to a free port if it's taken.
     explicit = os.environ.get("AGENT_BOARD_PORT")
     port = int(explicit) if explicit else pick_board_port(host, DEFAULT_PORT)
+    # 흐름 인스턴스가 보드에 닿는 주소 — 와일드카드 바인드면 루프백으로
+    loopback = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    config.self_url = (
+        f"http://{f'[{loopback}]' if ':' in loopback else loopback}:{port}"
+    )
     config.data_dir.mkdir(parents=True, exist_ok=True)  # so the log file can open
     print(
         f"agent-board → http://localhost:{port}  (workspaces: {config.workspaces_root})"

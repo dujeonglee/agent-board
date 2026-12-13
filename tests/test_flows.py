@@ -1,28 +1,201 @@
 """보드가 흐름을 비춘다 (v1.53.0) — 흐름의 목록(`GET /api/flows`), 인스턴스를 띄우고 잇고 되살리기,
 흐름 화면으로 가는 길(`/f/<이름>/…`).
 
-흐름은 시험 안의 흐름 폴더(`tests/test_flow_engine.py` 의 `Lab`)이고, 보드가 띄우는 인스턴스는 그 폴더의
-엔진 사본(패키지 전체)을 `PYTHONPATH` 로 부른다. 모델·네트워크는 쓰지 않는다."""
+흐름은 시험 안의 흐름 폴더(`tests/test_flow_engine.py` 의 `Lab` — `<tmp>/flows/t`)이고, 보드가 띄우는
+인스턴스는 그 `Lab` 의 엔진 사본(패키지 전체)을 `PYTHONPATH` 로 부른다. 모델·네트워크는 쓰지 않는다.
+보드가 띄운 인스턴스는 별도 세션이라 시험이 끝날 때 serve.json 의 pid 로 직접 거둔다."""
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import shutil
+import signal
+import time
+
+import pytest
 from fastapi.testclient import TestClient
 from test_app import FakeKeepalive, FakeOrch, _registry
-from test_flow_engine import Lab
+from test_flow_engine import FIX, Lab
 
+from agent_board import flows as flows_mod
+from agent_board import instances
 from agent_board.app import create_app
 from agent_board.config import Config
+from agent_board.flows import Flows
 from agent_board.store import Store
 
 BOARD_URL = "http://localhost"
 
 
-def _board(tmp_path):
-    cfg = Config(
-        data_dir=tmp_path,
+def _config(tmp_path) -> Config:
+    return Config(
+        data_dir=tmp_path,  # 흐름의 뿌리 = <tmp>/flows — Lab 이 만드는 곳
         workspaces_root=tmp_path / "ws",
         models_json=_registry(tmp_path),
         agent_cli_config_json=tmp_path / "config.json",
+        self_url="http://127.0.0.1:9",  # 흐름에 줄 보드 주소 — 시험의 흐름은 배차를 켜지 않는다
+    )
+
+
+def _app(tmp_path):
+    cfg = _config(tmp_path)
+    return create_app(
+        cfg,
+        store=Store(cfg.db_path),
+        orchestrator=FakeOrch(),
+        keepalive=FakeKeepalive(),
+    )
+
+
+def _pid(lab: Lab) -> int | None:
+    try:
+        return json.loads((lab.dir / "serve.json").read_text())["pid"]
+    except (OSError, ValueError):
+        return None
+
+
+def _kill(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    deadline = time.monotonic() + 10
+    while instances.pid_alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+def _wait_pid(lab: Lab, other_than: int | None = None) -> int:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        pid = _pid(lab)
+        if pid and pid != other_than and instances.pid_alive(pid):
+            return pid
+        time.sleep(0.05)
+    raise AssertionError("no flow instance came up")
+
+
+@pytest.fixture
+def lab(tmp_path, monkeypatch):
+    lab = Lab(tmp_path)
+    # 보드가 띄우는 인스턴스는 이 Lab 의 엔진 사본을 부른다
+    for k, v in lab.env.items():
+        monkeypatch.setenv(k, v)
+    yield lab
+    pid = _pid(lab)
+    if pid:
+        _kill(pid)  # 이 시험이 띄운 인스턴스
+
+
+def test_the_folders_are_the_list(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    (row,) = c.get("/api/flows").json()
+    assert row["name"] == "t" and row["url"] == "/f/t/" and row["problem"] is None
+    assert (row["flow"], row["running"], row["open"]) == ("code-improve", False, 0)
+    assert row["sentence"] == "Stopped"
+    _kill(_pid(lab))
+    shutil.rmtree(lab.dir)
+    assert c.get("/api/flows").json() == []
+
+
+def test_the_row_counts_open_cases_and_human_turns(tmp_path, lab):
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.act("reviewer", 1, "accept", note="ok")
+    lab.ci()
+    lab.act("approver", 1, "submit", note="summary")
+    lab.start()
+    (row,) = TestClient(_app(tmp_path), base_url=BOARD_URL).get("/api/flows").json()
+    assert (row["open"], row["needs_you"], row["open_cases"]) == (2, 1, 3)
+
+
+def test_boot_spawns_a_dead_instance_and_adopts_a_live_one(tmp_path, lab):
+    with TestClient(_app(tmp_path), base_url=BOARD_URL):
+        first = _wait_pid(lab)
+    assert instances.pid_alive(first)  # 보드가 내려가도 산다
+    with TestClient(_app(tmp_path), base_url=BOARD_URL) as c:
+        c.get("/api/flows")
+        assert _pid(lab) == first  # 살아 있는 것을 그대로 잇는다
+
+
+def test_a_killed_instance_comes_back_on_a_request_and_on_the_list(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    assert c.get("/f/t/").status_code == 200
+    first = _pid(lab)
+    _kill(first)
+    assert c.get("/f/t/").status_code == 200  # 길에서 되살린다
+    second = _wait_pid(lab, other_than=first)
+    _kill(second)
+    assert c.get("/api/flows").json()[0]["problem"] is None  # 목록에서 되살린다
+    assert _wait_pid(lab, other_than=second) != second
+
+
+def test_one_spawn_for_concurrent_requests(tmp_path, lab):
+    f = Flows(_config(tmp_path))
+
+    async def both():
+        try:
+            return await asyncio.gather(f.ensure("t"), f.ensure("t"))
+        finally:
+            await f.aclose()
+
+    a, b = asyncio.run(both())
+    assert a == b
+    assert (lab.dir / "serve.log").read_text().count("listening on") == 1
+
+
+def test_the_flow_screens_work_under_f(tmp_path, lab):
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.act("reviewer", 1, "accept", note="ok")
+    lab.ci()
+    lab.act("approver", 1, "submit", note="summary")
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL, follow_redirects=False)
+    assert c.get("/f/t").headers["location"] == "/f/t/"
+    html = c.get("/f/t/").text
+    assert "href='/f/t/case/1'" in html and "action='/f/t/start'" in html
+    assert "formaction='/f/t/case/1/accept'" in c.get("/f/t/case/1").text
+    same = {"Origin": BOARD_URL}  # 브라우저의 같은 출처 — 보드가 Origin 을 떼고 넘긴다
+    r = c.post("/f/t/start", headers=same)
+    assert (r.status_code, r.headers["location"]) == (303, "/f/t/")
+    assert (lab.dir / "state" / "started").exists()
+    r = c.post("/f/t/stop", headers=same)
+    assert r.status_code == 303 and not (lab.dir / "state" / "started").exists()
+    r = c.post("/f/t/case/1/accept", headers=same)
+    assert (r.status_code, r.headers["location"]) == (303, "/f/t/case/1")
+    assert lab.state(1) == "closed"
+    assert (
+        c.post("/f/t/start", headers={"Origin": "https://evil.example"}).status_code
+        == 403
+    )
+
+
+def test_port_and_board_in_lab_toml_show_on_the_row(tmp_path, lab):
+    toml = lab.dir / "lab.toml"
+    toml.write_text("port = 8791\n" + toml.read_text())
+    (row,) = TestClient(_app(tmp_path), base_url=BOARD_URL).get("/api/flows").json()
+    assert "`port` and `board` are given by the board now" in row["problem"]
+
+
+def test_python_310_starts_no_instance_and_says_why(tmp_path, lab, monkeypatch):
+    monkeypatch.setattr(flows_mod, "PYTHON", (3, 10, 14))
+    (row,) = TestClient(_app(tmp_path), base_url=BOARD_URL).get("/api/flows").json()
+    assert row["problem"] == "Flows need Python 3.11 or newer; this is Python 3.10."
+    assert _pid(lab) is None
+
+
+def test_an_unknown_flow_is_404(tmp_path, lab):
+    assert (
+        TestClient(_app(tmp_path), base_url=BOARD_URL).get("/f/nope/").status_code
+        == 404
+    )
+
+
+def test_f_goes_through_the_board_under_the_caddy_gateway_too(tmp_path, lab):
+    cfg = _config(tmp_path)
+    cfg.gateway = (
+        "caddy"  # 방의 /s/ 는 Caddy 가 방으로 바로 넘기지만, /f/ 는 보드가 넘긴다
     )
     app = create_app(
         cfg,
@@ -30,11 +203,6 @@ def _board(tmp_path):
         orchestrator=FakeOrch(),
         keepalive=FakeKeepalive(),
     )
-    return TestClient(app, base_url=BOARD_URL)
-
-
-def test_the_board_does_not_show_flows_today(tmp_path):
-    Lab(tmp_path)  # tmp_path/flows/t
-    c = _board(tmp_path)
-    assert c.get("/api/flows").status_code == 404
-    assert c.get("/f/t/").status_code == 404
+    assert (
+        "action='/f/t/start'" in TestClient(app, base_url=BOARD_URL).get("/f/t/").text
+    )

@@ -1,0 +1,171 @@
+"""흐름의 거울 (v1.53.0, 실험 기능) — 보드는 방을 비추듯 흐름을 비춘다.
+
+- **흐름의 목록 = 폴더**: ``<data_dir>/flows/<이름>/lab.toml`` 이 있으면 흐름이다. 보드는 흐름을 저장하지 않는다.
+- **인스턴스**: 흐름마다 ``python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>``.
+  방처럼 별도 세션의 프로세스라 보드가 내려가도 계속 돈다. 인스턴스가 흐름 폴더에 쓰는 ``serve.json``
+  ``{pid, port}`` 이 방의 ``web.json`` 자리다 — 보드가 다시 뜨면 살아 있는 것을 그대로 잇는다.
+  포트는 방과 같은 함수(:func:`instances.pick_free_port`)로, 살아 있음은 같은 함수(:func:`instances.pid_alive`)로
+  본다. 죽은 인스턴스는 보드가 뜰 때, ``/f/<이름>/…`` 요청이 올 때, 목록을 그릴 때 다시 띄운다 — 한 흐름에
+  둘이 동시에 뜨지 않게 흐름마다 잠금 하나.
+- **목록의 한 줄**(``GET /api/flows``): 인스턴스의 ``/api/state`` 를 읽어 만든다(저장하지 않는다).
+
+보드는 엔진 패키지를 import 하지 않는다 — 함께 쓰는 이름은 :mod:`agent_board.flow_env`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+from agent_board import instances
+from agent_board.config import Config
+from agent_board.flow_env import FLOWS_ENV, python_problem
+
+READY_S = 20.0  # 띄운 인스턴스가 serve.json 을 쓰고 답하기까지 기다리는 상한
+PYTHON = sys.version_info  # 인스턴스를 돌릴 파이썬 — 보드를 돌리는 그것
+
+
+def _last_line(log: Path) -> str:
+    try:
+        lines = [
+            x.strip() for x in log.read_text(errors="replace").splitlines() if x.strip()
+        ]
+    except OSError:
+        lines = []
+    return lines[-1] if lines else "see serve.log"
+
+
+class FlowProblem(Exception):
+    """인스턴스를 띄우거나 잇지 못했다 — 글은 목록의 줄에 보이는 한 문장."""
+
+
+class Flows:
+    def __init__(self, config: Config):
+        self.config = config
+        self._locks: dict[str, asyncio.Lock] = {}
+        # 방의 프록시와 같은 설정의 클라이언트 — 흐름 화면에는 스트림이 없지만 길은 같다(router.proxy_to)
+        self.client = httpx.AsyncClient(
+            timeout=httpx.Timeout(10.0, read=None, write=None, pool=None),
+            trust_env=False,
+        )
+
+    # ── 폴더 ──
+    def names(self) -> list[str]:
+        root = self.config.flows_root
+        if not root.is_dir():
+            return []
+        return sorted(d.name for d in root.iterdir() if (d / "lab.toml").is_file())
+
+    def folder(self, name: str) -> Path:
+        return self.config.flows_root / name
+
+    # ── 인스턴스 ──
+    def running(self, name: str) -> dict | None:
+        """살아 있는 인스턴스의 ``{pid, port}`` — serve.json 의 pid 가 살아 있으면. 아니면 None."""
+        try:
+            info = json.loads((self.folder(name) / "serve.json").read_text())
+        except (OSError, ValueError):
+            return None
+        pid, port = info.get("pid"), info.get("port")
+        if not (pid and port and instances.pid_alive(pid)):
+            return None
+        return {"pid": pid, "port": port}
+
+    def spawn(self, name: str) -> dict:
+        """인스턴스를 띄우고 serve.json 을 쓸 때까지 기다린다 → ``{pid, port}``. 못 하면 :class:`FlowProblem`."""
+        problem = python_problem(PYTHON)
+        if problem:
+            raise FlowProblem(problem)
+        if not self.config.self_url:
+            raise FlowProblem(
+                "The board does not know its own address to give the flow."
+            )
+        folder = self.folder(name)
+        port = instances.pick_free_port(self.config.port_min, self.config.port_max)
+        cmd = [sys.executable, "-m", "agent_board.flow", "serve", name]
+        cmd += ["--port", str(port), "--board", self.config.self_url]
+        cmd += ["--base-path", f"/f/{name}"]
+        with (folder / "serve.log").open("a", encoding="utf-8") as log:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=folder,
+                env={**os.environ, FLOWS_ENV: str(self.config.flows_root)},
+                # 방처럼 자기 세션 — 보드가 내려가도(Ctrl+C 포함) 계속 돈다
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+        deadline = time.monotonic() + READY_S
+        while time.monotonic() < deadline:
+            got = self.running(name)
+            if got and got["pid"] == proc.pid:
+                return got
+            if proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        if proc.poll() is None:
+            proc.terminate()
+        raise FlowProblem(
+            f"The flow instance did not start: {_last_line(folder / 'serve.log')}"
+        )
+
+    async def ensure(self, name: str) -> dict:
+        """살아 있는 인스턴스를 잇거나, 없으면 띄운다 → ``{pid, port}``. 흐름마다 한 번에 하나만 띄운다."""
+        async with self._locks.setdefault(name, asyncio.Lock()):
+            got = self.running(name)
+            if got is not None:
+                return got
+            return await asyncio.get_running_loop().run_in_executor(
+                None, self.spawn, name
+            )
+
+    async def ensure_all(self) -> None:
+        """보드가 뜰 때 — 흐름마다 잇거나 띄운다. 못 한 것은 목록의 줄이 말한다."""
+        for name in self.names():
+            try:
+                await self.ensure(name)
+            except FlowProblem:
+                continue
+
+    # ── 목록의 한 줄 ──
+    async def row(self, name: str) -> dict:
+        row = {"name": name, "url": f"/f/{name}/"}
+        try:
+            got = await self.ensure(name)
+        except FlowProblem as e:
+            return {**row, "problem": str(e)}
+        try:
+            r = await self.client.get(f"http://127.0.0.1:{got['port']}/api/state")
+        except httpx.HTTPError:
+            return {**row, "problem": "The flow instance is not answering."}
+        try:
+            state = r.json()
+        except ValueError:
+            state = {}
+        if r.status_code != 200:
+            why = state.get("error") or f"HTTP {r.status_code}"
+            return {**row, "problem": f"The flow instance answered: {why}"}
+        return {
+            **row,
+            "problem": None,
+            "flow": state["flow"],
+            "running": state["running"],
+            "sentence": state["sentence"],
+            "open": state["open"],
+            "open_cases": state["open_cases"],
+            "needs_you": state["needs_you"],
+        }
+
+    async def rows(self) -> list[dict]:
+        return [await self.row(name) for name in self.names()]
+
+    async def aclose(self) -> None:
+        await self.client.aclose()
