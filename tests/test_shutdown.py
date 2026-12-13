@@ -17,10 +17,12 @@ from pathlib import Path
 
 import pytest
 
+from agent_board.app import SHUTDOWN_GRACE_S
+
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="SIGTERM to a child process")
 
 BOOT_S = 30  # 보드가 답할 때까지 기다리는 상한
-STILL_ALIVE_S = 10  # 지금(고치기 전) 클라이언트가 있으면 이만큼 지나도 살아 있다
+MARGIN_S = 10  # 상한 뒤 프로세스가 실제로 끝나기까지의 여유(느린 CI)
 
 
 def _free_port() -> int:
@@ -84,18 +86,29 @@ def _reap(proc: subprocess.Popen) -> None:
     proc.wait(timeout=10)
 
 
-def test_sigterm_waits_for_an_open_event_stream(tmp_path: Path) -> None:
+def test_sigterm_exits_within_the_grace_despite_an_open_event_stream(
+    tmp_path: Path,
+) -> None:
     proc, port = _start_board(tmp_path)
     sock = None
     try:
         sock = _hold_events(port)
+        sent = time.monotonic()
         proc.send_signal(signal.SIGTERM)
-        with pytest.raises(subprocess.TimeoutExpired):
-            proc.wait(timeout=STILL_ALIVE_S)
-        sock.close()
-        sock = None
-        proc.wait(timeout=STILL_ALIVE_S)  # 클라이언트가 떠나면 곧 끝난다
+        proc.wait(
+            timeout=SHUTDOWN_GRACE_S + MARGIN_S
+        )  # 클라이언트가 붙어 있어도 끝난다
+        assert time.monotonic() - sent < SHUTDOWN_GRACE_S + MARGIN_S
     finally:
         if sock is not None:
             sock.close()
+        _reap(proc)
+
+
+def test_sigterm_without_clients_exits_promptly(tmp_path: Path) -> None:
+    proc, _port = _start_board(tmp_path)
+    try:
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=MARGIN_S)
+    finally:
         _reap(proc)

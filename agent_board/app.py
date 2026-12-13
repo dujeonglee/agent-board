@@ -63,6 +63,13 @@ _STATIC = Path(__file__).parent / "static"
 # range (50000-60000) and clear of omlx-server's 8000.
 DEFAULT_PORT = 0xCAFE
 
+# 종료(SIGTERM·Ctrl-C) 때 열린 연결을 기다리는 상한(초). uvicorn 의 기본은 "무한" 이라, 브라우저 탭의
+# /api/events 나 중계 중인 방 스트림이 열려 있는 한 보드가 끝나지 않고 — 리스너는 닫았는데 data_dir
+# 잠금은 쥔 채 — 새 보드가 "already running" 으로 거절됐다. 그 스트림들은 끊기면 페이지가 스스로
+# 다시 붙으므로 기다릴 까닭이 없다. 5초는 보통의 API 요청(밀리초)과 로컬 업로드가 끝나기에 넉넉하고,
+# 재시작을 기다리는 사람에게는 짧다.
+SHUTDOWN_GRACE_S = 5
+
 
 def pick_board_port(host: str, preferred: int) -> int:
     """``preferred`` if bindable, else an OS-assigned free port — so a second
@@ -1027,6 +1034,7 @@ def main() -> None:  # pragma: no cover
         host=host,
         port=port,
         log_config=build_log_config(config.log_file),
+        timeout_graceful_shutdown=SHUTDOWN_GRACE_S,
     )
 
 
