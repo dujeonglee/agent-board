@@ -283,10 +283,24 @@ def test_a_flow_name_outside_the_rule_is_said_first(tmp_path, seed):
     )
 
 
-def test_a_role_outside_the_rule_is_taken_today(tmp_path, seed):
+@pytest.mark.parametrize(("field", "value"), [("role", "../../x"), ("name", "a/b")])
+def test_a_role_or_step_name_outside_the_rule_is_refused(tmp_path, seed, field, value):
     folder, _ = checked(tmp_path, seed)
-    draft.edit(folder, {"op": "step", "sel": 2, "role": "../../x"})
-    assert draft.read_steps(folder)["steps"][2]["role"] == "../../x"
+    with pytest.raises(draft.DraftError, match="is not allowed"):
+        draft.edit(folder, {"op": "step", "sel": 2, field: value})
+
+
+def test_a_role_written_outside_the_rule_is_said_and_its_file_not_read(tmp_path, seed):
+    """방이 steps.json 에 직접 쓴 역할 — 검사가 말하고, "쓰였다" 는 그 이름으로 파일을 찾지 않는다."""
+    folder, _ = checked(tmp_path, seed)
+    outside = folder.parent / "x.md"
+    outside.write_text("outside the flow folder")
+    d = draft.read_steps(folder)
+    d["steps"][2]["role"] = "../../x"
+    d["steps"][2]["written"] = draft.step_hash(d["steps"][2])
+    draft.write_steps(folder, d)
+    assert not draft.written(folder, d["steps"][2])
+    assert draft.check(folder)["said"].startswith("The role '../../x' is not allowed")
 
 
 def test_a_seed_that_looks_like_an_option_is_only_an_address(tmp_path, seed):

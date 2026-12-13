@@ -60,6 +60,8 @@ def step_scripts(step: dict) -> list[str]:
 def written(folder: Path, step: dict) -> bool:
     if step.get("written") != step_hash(step):
         return False
+    if needs_role_text(step) and name_problem("role", step.get("role")):
+        return False  # 규칙 밖의 역할로는 파일을 찾지 않는다(흐름 폴더 밖을 가리킬 수 있다)
     flow = folder / "flow"
     if needs_role_text(step) and not (flow / "roles" / f"{step['role']}.md").is_file():
         return False
@@ -203,8 +205,12 @@ def check(folder: Path) -> dict:
     차례: 모든 단계가 쓰였는가 → 엔진이 읽는가(엔진이 말한 문장 그대로) → 원본에 기준 브랜치가 있는가."""
     draft = read_steps(folder)
     names = name_problem("flow name", draft["name"])
+    for s in draft["steps"]:
+        names = names or name_problem("step name", s.get("name"))
+        if needs_role_text(s):
+            names = names or name_problem("role", s.get("role"))
     missing = [s["name"] for s in draft["steps"] if not written(folder, s)]
-    if names:  # 이름이 먼저 — 폴더 이름이 된다
+    if names:  # 이름이 먼저 — 폴더·파일 이름이 된다
         said = names
     elif missing:
         n = len(missing)
@@ -368,6 +374,9 @@ def keep_backs_earlier(steps: list[dict]) -> None:
 def edit_step(steps: list[dict], sel: int, op: dict) -> None:
     step = steps[sel]
     name = op.get("name", step["name"]).strip() or step["name"]
+    for what, value in (("step name", name), ("role", op.get("role", "").strip())):
+        if value and name_problem(what, value):
+            raise DraftError(name_problem(what, value))
     if name != step["name"]:
         if name in {s["name"] for s in steps}:
             raise DraftError(f"There is already a step named {name}")
