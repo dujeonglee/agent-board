@@ -73,7 +73,18 @@ class Instance:
         return {**self.engine("view"), "sentence": self.sentence}
 
     def human(self, n: int, command: str, note: str) -> str | None:
-        """사람의 명령 하나 — `FORGE_ROLE=human forge <command> [FILE]` 그대로. 거절이면 그 문장."""
+        """사람의 명령 하나 — `FORGE_ROLE=human forge <command> [FILE]` 그대로. 거절이면 그 문장.
+
+        화면의 사유 칸은 버튼들이 함께 쓴다 — 엔진이 글을 받지 않는다고 말하는 명령에는 넘기지 않는다."""
+        try:
+            takes = {
+                x["name"]: x["file"]
+                for x in self.engine("view-case", case=n)["commands"]
+            }
+        except EngineError as e:
+            return str(e)
+        if not takes.get(command, True):
+            note = ""
         with tempfile.TemporaryDirectory() as tmp:
             args = [command]
             if note.strip():
@@ -207,10 +218,14 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--card);
   border:1px solid var(--line); border-radius:6px; padding:8px; margin:6px 0; }
 .tag { font-size:12px; border:1px solid var(--line); border-radius:10px; padding:0 6px; }
 .add { color:var(--add); } .del { color:var(--del); }
-form.cmd { margin:6px 0; }
+.buttons { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
 textarea { width:100%; min-height:70px; background:var(--bg); color:var(--fg);
   border:1px solid var(--line); border-radius:6px; }
 button { font:inherit; padding:3px 10px; }
+button.primary { background:var(--accent); color:var(--bg); border:1px solid var(--accent);
+  border-radius:6px; }
+.two { display:flex; flex-wrap:wrap; gap:0 18px; }
+.two > div { flex:1 1 320px; min-width:0; }
 section { margin:14px 0; }
 section h2 { font-size:15px; margin:0 0 6px; }
 table { border-collapse:collapse; } td { padding:0 8px 0 0; overflow-wrap:anywhere; }
@@ -296,18 +311,26 @@ def case_page(c: dict) -> str:
         f"<p>step: <strong>{escape(c['state'])}</strong> · lens: {escape(c['lens'])}"
         f" · area: {escape(c['area'])}</p>"
     )
-    forms = []
-    for cmd in c["commands"]:
-        reason = (
-            "<textarea name='note' placeholder='Reason'></textarea>"
-            if cmd["file"]
-            else ""
-        )
-        forms.append(
-            f"<form class='cmd' method='post' action='/case/{n}/{escape(cmd['name'])}'>"
-            f"{reason}<button>{escape(cmd['name'].title())}</button></form>"
-        )
-    you = f"<section><h2>Your decision</h2>{''.join(forms)}</section>" if forms else ""
+    # 결정: 사유 칸 하나를 버튼들이 함께 쓴다. 무엇을 거절할지는 엔진이 정한다(글이 필요한데 비었으면 409)
+    needs = [cmd["name"].title() for cmd in c["commands"] if cmd["file"]]
+    reason = (
+        f"<textarea name='note' placeholder='Reason (needed for {' and '.join(needs)})'>"
+        "</textarea>"
+        if needs
+        else ""
+    )
+    buttons = "".join(
+        f"<button formaction='/case/{n}/{escape(cmd['name'])}'"
+        f"{' class=primary' if cmd['name'] == 'accept' else ''}>"
+        f"{escape(cmd['name'].title())}</button>"
+        for cmd in c["commands"]
+    )
+    you = (
+        "<section><h2>Your decision</h2><form class='decide' method='post'>"
+        f"{reason}<div class='buttons'>{buttons}</div></form></section>"
+        if buttons
+        else ""
+    )
     script = "".join(note_block(e) for e in c["events"] if e["kind"] == "script")
     model = "".join(note_block(e) for e in c["events"] if e["kind"] == "model")
     rows = []
@@ -329,12 +352,16 @@ def case_page(c: dict) -> str:
         f"<pre>{escape(e['note'])}</pre></details>"
         for e in c["events"]
     )
+    nothing = "<p class=muted>Nothing yet.</p>"
+    left = (
+        f"<section><h2>Checked by script</h2>{script or nothing}</section>"
+        f"<section><h2>Changes</h2>{changes}</section>"
+    )
+    right = f"<section><h2>Written by models</h2>{model or nothing}</section>"
     body = (
         head
         + you
-        + f"<section><h2>Checked by script</h2>{script or '<p class=muted>Nothing yet.</p>'}</section>"
-        + f"<section><h2>Written by models</h2>{model or '<p class=muted>Nothing yet.</p>'}</section>"
-        + f"<section><h2>Changes</h2>{changes}</section>"
+        + f"<div class='two'><div>{left}</div><div>{right}</div></div>"
         + f"<section><h2>History</h2>{history}</section>"
     )
     return page(f"#{n} {c['title']}", body)

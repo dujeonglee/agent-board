@@ -227,11 +227,11 @@ def test_case_buttons_follow_the_state(lab: Lab, serve: Serve) -> None:
     lab.start()
     lab.to_review(1, FIX)
     html = serve.get("/case/1")
-    assert "Your decision" not in html and "action='/case/1/" not in html
+    assert "Your decision" not in html and "formaction='/case/1/" not in html
     lab.to_approve(1)
     html = serve.get("/case/1")
     for cmd in ("accept", "return", "drop"):
-        assert f"action='/case/1/{cmd}'" in html
+        assert f"formaction='/case/1/{cmd}'" in html
     assert "Checked by script" in html and "<span class='tag'>script</span>" in html
     assert "<span class='tag'>model · reviewer</span>" in html
     assert "+1" in html and "pkg/a.py" in html  # Changes
@@ -382,10 +382,33 @@ def test_a_new_room_is_created_with_its_flow_and_prepared(lab: Lab) -> None:
     assert f"POST /s/{post['post_id']}/api/input" in rb.requests
 
 
-def test_each_command_has_its_own_form_today(lab: Lab, serve: Serve) -> None:
+def test_one_form_carries_the_reason_for_all_commands(lab: Lab, serve: Serve) -> None:
     lab.start()
     lab.to_review(1, FIX)
     lab.to_approve(1)
     html = serve.get("/case/1")
-    assert html.count("<form class='cmd'") == 3
-    assert html.count("<textarea name='note'") == 2  # return·drop 마다 하나
+    assert html.count("<form class='decide'") == 1
+    assert html.count("<textarea name='note'") == 1
+    assert "placeholder='Reason (needed for Return and Drop)'" in html
+    form = html[
+        html.index("<form class='decide'") : html.index(
+            "</form>", html.index("<form class='decide'")
+        )
+    ]
+    for cmd in ("accept", "return", "drop"):
+        assert f"formaction='/case/1/{cmd}'" in form
+    assert "<button formaction='/case/1/accept' class=primary>Accept</button>" in form
+    # 왼쪽 열: Checked by script·Changes, 오른쪽 열: Written by models, 그 아래 History
+    order = [
+        "<div class='two'><div>",
+        "<h2>Checked by script</h2>",
+        "<h2>Changes</h2>",
+        "</div><div>",
+        "<h2>Written by models</h2>",
+        "<h2>History</h2>",
+    ]
+    places = [html.index(x) for x in order]
+    assert places == sorted(places)
+    # 같은 칸의 글을 보낸 accept — 글을 받지 않는 명령이라 엔진에 넘기지 않고, 받아들여진다
+    code, _ = serve.call("POST", "/case/1/accept", {"note": "typed before deciding"})
+    assert code == 303 and lab.state(1) == "closed"
