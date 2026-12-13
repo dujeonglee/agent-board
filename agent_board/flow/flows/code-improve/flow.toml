@@ -33,6 +33,7 @@ evidence = "the two code paths and the interleaving, plus a test or script that 
 # ── 단계 ──
 [[step]]
 name = "report"
+about = "Read this cycle's area through this cycle's lens and report one problem with evidence, or say there is nothing."   # 이 단계가 하는 일 — 엔진은 읽지 않는다(흐름 만들기 화면의 서술)
 kind = "make"
 role = "finder"
 assign = ["scripts/assign-lens-area"]   # 건을 만들 때 도는 스크립트 — 그 출력(관점×구역 배정)이 건에 남고 next 가 말한다
@@ -41,35 +42,41 @@ over = "close"                # 되돌림 상한에 닿으면 닫는다(없으�
 
 [[step]]
 name = "verify"
+about = "Reproduce the report. Return it when it cannot be reproduced or the evidence does not hold."
 kind = "judge"
 by = "model"
 role = "patcher"
 
 [[step]]
 name = "patch"
+about = "Make the change the report asks for on the case branch, with a test for a bug, and push it."
 kind = "make"
 role = "patcher"
 check = ["scripts/branch-pushed"]
 
 [[step]]
 name = "review"
+about = "Read the patch line by line and check it does what the report asks and nothing else."
 kind = "judge"
 by = "model"
 role = "reviewer"
 
 [[step]]
 name = "ci"
+about = "Run the project's checks on the branch merged with the base branch, and for a bug the new test without the fix."
 kind = "judge"
 by = "script"
 run = ["scripts/ci-steps", "scripts/fails-without-fix"]
 
 [[step]]
 name = "summary"
+about = "Write the summary the person reads before deciding."
 kind = "make"
 role = "approver"
 
 [[step]]
 name = "approve"
+about = "Decide whether to send the change to the seed for review."
 kind = "judge"
 by = "human"
 back = "patch"   # 되돌림의 목적지. 없으면 가장 가까운 앞의 만들기

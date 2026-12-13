@@ -18,6 +18,7 @@ evidence = "a small breaking change to that code, pushed as break/case-N, and th
 
 [[step]]
 name = "report"
+about = "Find behaviour in this cycle's area that no test notices and push a small breaking change that keeps the tests green."   # 이 단계가 하는 일 — 엔진은 읽지 않는다(흐름 만들기 화면의 서술)
 kind = "make"
 role = "finder"
 assign = ["scripts/assign-lens-area"]
@@ -26,24 +27,28 @@ nothing = ["scripts/files-in-area"]
 
 [[step]]
 name = "test"
+about = "Add tests that pass on the base branch and fail with the breaking change, changing only tests."
 kind = "make"
 role = "writer"
 check = ["scripts/branch-pushed", "scripts/tests-only"]
 
 [[step]]
 name = "ci"
+about = "Run the project's checks, and the new tests on the base branch and with the breaking change."
 kind = "judge"
 by = "script"
 run = ["scripts/ci-steps", "scripts/fails-when-broken"]
 
 [[step]]
 name = "review"
+about = "Read the new tests line by line and check they guard the reported behaviour."
 kind = "judge"
 by = "model"
 role = "reviewer"
 
 [[step]]
 name = "approve"
+about = "Decide whether to send the tests to the seed for review."
 kind = "judge"
 by = "human"
 do = ["scripts/gerrit-push"]   # 받아들일 때 도는 스크립트 — 원본에 리뷰로 올린다(refs/for/<base>). 흐름의 저장소에 병합하려면 "scripts/merge-local" 과 accept = "Accept and merge"
