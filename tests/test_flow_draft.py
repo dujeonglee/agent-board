@@ -309,3 +309,11 @@ def test_a_seed_that_looks_like_an_option_is_only_an_address(tmp_path, seed):
     said = draft.seed_says(f"--upload-pack=touch {marker}", "dev")
     assert said.startswith("could not reach the seed --upload-pack=")
     assert not marker.exists()
+
+
+# ── 템플릿의 스크립트가 읽는 설정 ──────────────────────────────────────
+
+
+def test_a_template_draft_starts_with_empty_script_settings_today(tmp_path):
+    folder = started(tmp_path)
+    assert draft.read_steps(folder)["settings"] == ""

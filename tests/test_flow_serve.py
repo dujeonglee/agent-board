@@ -716,3 +716,9 @@ def test_an_instance_ends_when_its_lab_toml_is_gone(lab: Lab, serve: Serve) -> N
     serve.call("POST", "/start")  # 바퀴를 깨운다 — 다음 바퀴가 본다
     serve.proc.wait(timeout=15)
     assert not (lab.dir / "serve.json").exists()
+
+
+def test_a_disabled_primary_button_looks_enabled_today(lab: Lab, serve: Serve) -> None:
+    assert "button:disabled" not in serve.get(
+        "/"
+    )  # 흐름 화면의 판 스타일(초안 화면도 같은 것)
