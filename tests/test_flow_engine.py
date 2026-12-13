@@ -991,9 +991,37 @@ def test_a_base_other_than_main_is_used_everywhere(tmp_path: Path) -> None:
     assert lab.main_log().splitlines()[0] == "Merge case #2: problem 2"
 
 
-def test_do_names_an_engine_function_today(lab: Lab) -> None:
-    lab.edit_table('do = ["merge"]', 'do = ["scripts/merge-local"]')
-    assert (
-        "do names 'scripts/merge-local', which the engine does not have"
-        in lab.refused("status")
+def test_a_do_script_that_is_not_there_is_a_table_error(lab: Lab) -> None:
+    lab.edit_table('do = ["scripts/merge-local"]', 'do = ["merge"]')
+    assert "do names 'merge', which is not an executable file" in lab.refused("status")
+
+
+def test_do_scripts_get_the_case_facts_and_a_failure_returns_the_case(
+    lab: Lab,
+) -> None:
+    """`do` 는 `start` 와 같은 실행 — 사실은 JSON 표준 입력, 실패의 까닭은 표준 오류의 마지막 줄."""
+    seen = lab.tmp / "facts.json"
+    script = lab.dir / "flow" / "scripts" / "record"
+    script.write_text(
+        f"#!/bin/sh\ncat > {seen}\necho first line >&2\necho push refused >&2\nexit 1\n"
     )
+    script.chmod(0o755)
+    lab.edit_table('do = ["scripts/merge-local"]', 'do = ["scripts/record"]')
+    lab.start()
+    lab.to_review(1, FIX)
+    lab.to_approve(1)
+    assert "approve return — now patch" in lab.human(1, "accept")
+    assert lab.last(1)["note"] == "push refused"
+    got = json.loads(seen.read_text())
+    assert got == {
+        "flow": "t",
+        "template": "code-improve",
+        "flow_dir": str(lab.dir),
+        "repo": str(lab.dir / "repo.git"),
+        "seed": str(lab.tmp / "seed"),
+        "base_branch": "main",
+        "case": 1,
+        "title": "problem 1",
+        "case_branch": "fix/case-1",
+        "description": "what changed",
+    }

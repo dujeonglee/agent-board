@@ -98,13 +98,9 @@ def body_of(path: str) -> str:
     return text
 
 
-def git_repo(*args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+def git_repo(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", "-C", str(REPO), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
+        ["git", "-C", str(REPO), *args], capture_output=True, text=True, check=False
     )
 
 
@@ -211,45 +207,6 @@ CHECKS = {
     "tests_only": _check_tests_only,
     "broken_pushed": _check_broken_pushed,
 }
-
-
-# ── 하는 일 — 판정의 `do` 가 받아들일 때 이름으로 부른다. 못 했으면 까닭(없으면 None) ──
-
-
-def _do_merge(ctx: dict) -> str | None:
-    """건의 브랜치를 실험실 저장소의 기준 브랜치에 병합 커밋으로 얹는다(작업 트리 없이)."""
-    branch = branch_of(ctx["n"])
-    main = git_repo("rev-parse", f"refs/heads/{BASE}").stdout.strip()
-    tree = merges_cleanly(branch)
-    if tree.returncode != 0:
-        detail = "\n".join(tree.stdout.strip().splitlines()[1:]) or tree.stderr.strip()
-        return f"accept did not merge {branch} into {BASE} — it does not apply cleanly:\n\n{detail}"
-    who = {"GIT_AUTHOR_NAME": ROLE, "GIT_AUTHOR_EMAIL": f"{ROLE}@localhost.invalid"}
-    env = {
-        **os.environ,
-        **who,
-        "GIT_COMMITTER_NAME": who["GIT_AUTHOR_NAME"],
-        "GIT_COMMITTER_EMAIL": who["GIT_AUTHOR_EMAIL"],
-    }
-    message = f"Merge case #{ctx['n']}: {ctx['case']['title']}"
-    commit = git_repo(
-        "commit-tree",
-        tree.stdout.split()[0],
-        "-p",
-        main,
-        "-p",
-        f"refs/heads/{branch}",
-        "-m",
-        message,
-        env=env,
-    )
-    moved = git_repo("update-ref", f"refs/heads/{BASE}", commit.stdout.strip(), main)
-    if commit.returncode != 0 or moved.returncode != 0:
-        return f"accept did not merge {branch} into {BASE}: {commit.stderr}{moved.stderr}".strip()
-    return None
-
-
-DOERS = {"merge": _do_merge}
 
 
 # ── 스크립트 판정의 검사 — `run` 이 이름으로 부른다. 결과 줄 (이름, 통과, 마지막 줄) 들 ──
@@ -403,6 +360,12 @@ SCRIPT_CHECKS = {
 # ── 표를 읽을 때 한 번 보는 것 ───────────────────────────────────────────
 
 
+def is_script(script: str) -> bool:
+    """흐름 폴더 기준의 경로가 실행할 수 있는 파일인가 — `start`·`do` 의 항목."""
+    path = FLOW_DIR / script
+    return path.is_file() and os.access(path, os.X_OK)
+
+
 def _check_table() -> None:
     def bad(step: dict, what: str) -> None:
         die(f"{FLOW_DIR / 'flow.toml'}: step '{step.get('name', '?')}': {what}")
@@ -430,12 +393,14 @@ def _check_table() -> None:
         for key, names in (
             ("check", CHECKS),
             ("nothing", CHECKS),
-            ("do", DOERS),
             ("run", SCRIPT_CHECKS),
         ):
             for x in s.get(key, []):
                 if x not in names:
                     bad(s, f"{key} names {x!r}, which the engine does not have")
+        for x in s.get("do", []):  # 받아들일 때 도는 이 흐름의 스크립트
+            if not is_script(x):
+                bad(s, f"do names {x!r}, which is not an executable file in {FLOW_DIR}")
         # 판정의 버튼 글자(흐름을 정의하는 사람이 쓴다) — 그 판정의 명령에만
         if s["kind"] == "judge":
             commands = ["accept", "return"] + (["drop"] if s["by"] == HUMAN else [])
@@ -448,10 +413,7 @@ def _check_table() -> None:
     if last["kind"] != "judge" or last["by"] != HUMAN:
         bad(last, "the last step must be a human judge step")
     for script in FLOW.get("start", []):
-        if (
-            not os.access(FLOW_DIR / script, os.X_OK)
-            or not (FLOW_DIR / script).is_file()
-        ):
+        if not is_script(script):
             die(
                 f"{FLOW_DIR / 'flow.toml'}: start names {script!r}, "
                 f"which is not an executable file in {FLOW_DIR}"
@@ -647,8 +609,8 @@ def act(case: dict, events: list[dict], cmd: str, note: str, role: str) -> None:
     elif cmd == "escalate":
         to = NEEDS_HUMAN
     elif cmd == "accept":
-        for name in step.get("do", []):
-            why = DOERS[name](ctx)
+        for script in step.get("do", []):
+            why = run_script(script, case_facts(case, step, events))
             if why:  # 하지 못했다 — 받아들이지 않고 그 까닭으로 되돌린다
                 act(case, events, "return", why, role)
                 return
@@ -793,6 +755,21 @@ def facts() -> dict:
         "repo": str(REPO),
         "seed": LAB["seed"],
         "base_branch": BASE,
+    }
+
+
+def case_facts(case: dict, step: dict, events: list[dict]) -> dict:
+    """판정의 `do` 스크립트가 받는 사실 — `start` 의 것 + 건.
+
+    ``description`` 은 그 판정이 되돌리는 만들기(`back`)에 마지막으로 낸 글 — 변경을 만든 쪽의 설명이다."""
+    made = f"{back_of(step)} submit"
+    notes = [e["note"] for e in events if e["name"] == made]
+    return {
+        **facts(),
+        "case": case["n"],
+        "title": case["title"],
+        "case_branch": branch_of(case["n"]),
+        "description": notes[-1] if notes else "",
     }
 
 

@@ -73,5 +73,5 @@ name = "approve"
 kind = "judge"
 by = "human"
 back = "patch"   # 되돌림의 목적지. 없으면 가장 가까운 앞의 만들기
-do = ["merge"]   # 받아들일 때 하는 일. 못 하면 받아들이지 않고 그 까닭으로 되돌린다
+do = ["scripts/merge-local"]   # 받아들일 때 도는 이 흐름의 스크립트(이 폴더 기준). 실패하면 받아들이지 않고 그 까닭으로 되돌린다
 labels = { accept = "Accept and merge", return = "Return to patcher" }   # 결정 버튼의 글자(없는 명령은 이름 그대로)
