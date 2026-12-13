@@ -1322,3 +1322,20 @@ def test_flow_scripts_run_on_the_engines_python(lab: Lab) -> None:
     lab.to_review(1, FIX)
     accepted(lab, 1)
     assert lab.last(1)["note"] == f"{sys.prefix} {sys.version_info[:2]}\n\nshell ran"
+
+
+# ── 단계가 하는 일은 모두 스크립트 (4a) ───────────────────────────────────
+
+
+def test_check_cannot_name_a_script_today(lab: Lab) -> None:
+    lab.edit_table('check = ["branch_pushed"]', 'check = ["scripts/branch-pushed"]')
+    assert (
+        "check names 'scripts/branch-pushed', which the engine does not have"
+        in lab.refused("status")
+    )
+
+
+def test_the_ledger_keeps_lens_and_area_today(lab: Lab) -> None:
+    lab.start()
+    row = lab.db().execute("SELECT lens, area FROM cases WHERE n = 1").fetchone()
+    assert (row["lens"], row["area"]) == ("refactor", ".")
