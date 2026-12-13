@@ -659,7 +659,22 @@ def create_app(
         return folder
 
     def _draft_page(room: str, folder, sel: int, error: str = "", opened: str = ""):
-        given = {"base": f"/draft/{room}", "sel": sel, "error": error, "open": opened}
+        names, _default = models_registry.server_names(config.agent_cli_config_json)
+        servers = {  # 방의 서버·모델 선택지 — 새 방 폼과 같이 방언이 정해진 모델만
+            name: [
+                m["id"]
+                for m in models_registry.list_models(config.models_json, name)
+                if m["dialect"]
+            ]
+            for name in names
+        }
+        given = {
+            "base": f"/draft/{room}",
+            "sel": sel,
+            "error": error,
+            "open": opened,
+            "servers": servers,
+        }
         try:
             got = drafts.run(folder, "page", given)
         except drafts.DraftProblem as e:

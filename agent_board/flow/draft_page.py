@@ -177,7 +177,8 @@ def draft_view(folder: Path, given: dict) -> dict:
         f"<button name='op' value='right'{' disabled' if off['right'] else ''}>Move →</button>"
         f"<button name='op' value='remove'{' disabled' if off['remove'] else ''}>Remove</button></form>"
     )
-    body += settings_panel(d, act, sel, given.get("open") == "settings")
+    servers = given.get("servers", {})
+    body += settings_panel(d, act, sel, given.get("open") == "settings", servers)
     body += step_panel(folder, d, s, sel, act)
     return {
         "html": page(
@@ -190,7 +191,9 @@ def crumbs(here: str) -> str:
     return f"<a href='/'>agent-board</a> <span class='mute'>›</span> <span>{escape(here)}</span>"
 
 
-def settings_panel(d: dict, act: str, sel: int, opened: bool) -> str:
+def settings_panel(
+    d: dict, act: str, sel: int, opened: bool, given_servers: dict
+) -> str:
     """흐름 설정 — 받을 주소, 기준 브랜치, 방, 열린 건 상한, 스크립트가 읽는 설정(TOML 글)."""
 
     def row(label: str, field: str) -> str:
@@ -206,11 +209,44 @@ def settings_panel(d: dict, act: str, sel: int, opened: bool) -> str:
         "<table style='margin-top:6px'>"
         + row("Takes from (git address)", text("seed", d["seed"]))
         + row("Base branch", text("base", d["base"]))
-        + row("Rooms", escape(rooms_text(d["rooms"])))
+        + rooms_rows(d, given_servers)
         + row("Open cases at most", text("open_cases", d["open_cases"]))
         + "</table><p class='mute' style='margin:8px 0 2px'>Settings the scripts read</p>"
         f"<textarea name='settings'>{escape(d['settings'])}</textarea></form></details>"
     )
+
+
+def options(choices: list[str], current: str, blank: str = "") -> str:
+    """select 의 선택지 — 지금 값이 목록에 없어도 보인다(설정이 바뀌었을 수 있다)."""
+    seen = (
+        ([""] if blank else [])
+        + choices
+        + ([current] if current and current not in choices else [])
+    )
+    return "".join(
+        f"<option value='{escape(c)}'{' selected' if c == current else ''}>{escape(c or blank)}</option>"
+        for c in seen
+    )
+
+
+def rooms_rows(d: dict, servers: dict) -> str:
+    """방의 서버·모델·사고(기본)와 역할별 모델 덮어쓰기 — 보드가 준 서버·모델 목록(`servers`)에서 고른다."""
+    rooms = d["rooms"]
+    models = servers.get(rooms["endpoint"], [])
+    default = (
+        f"<select name='rooms_endpoint' style='{SELECT}'>{options(sorted(servers), rooms['endpoint'])}</select> "
+        f"<select name='rooms_model' style='{SELECT}'>{options(models, rooms['model'])}</select> "
+        f"<select name='rooms_thinking' style='{SELECT}'>{options(['on', 'off'], rooms['thinking'])}</select>"
+    )
+    out = f"<tr><td class='mute'>Rooms</td><td>{default}</td></tr>"
+    roles = sorted({s["role"] for s in d["steps"] if needs_role_text(s)})
+    for role in roles:
+        mine = rooms.get("roles", {}).get(role, {}).get("model", "")
+        out += (
+            f"<tr><td class='mute'>Rooms · {escape(role)}</td><td><select name='role_model.{escape(role)}' "
+            f"style='{SELECT}'>{options(models, mine, blank='(same as above)')}</select></td></tr>"
+        )
+    return out
 
 
 def step_panel(folder: Path, d: dict, s: dict, sel: int, act: str) -> str:

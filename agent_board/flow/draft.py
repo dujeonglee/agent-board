@@ -331,6 +331,17 @@ def apply(draft: dict, op: dict) -> int:
         for k in ("seed", "base", "settings"):
             if k in op:
                 draft[k] = op[k].strip() if k != "settings" else op[k]
+        rooms = draft["rooms"]
+        for k in ("endpoint", "model", "thinking"):  # 방의 기본 — 서버·모델·사고
+            if op.get(f"rooms_{k}"):
+                rooms[k] = op[f"rooms_{k}"]
+        for k, v in op.items():  # 역할별 모델 덮어쓰기 — 비우면 기본을 쓴다
+            if k.startswith("role_model."):
+                role = k.removeprefix("role_model.")
+                if v:
+                    rooms.setdefault("roles", {})[role] = {"model": v}
+                else:
+                    rooms.get("roles", {}).pop(role, None)
         if "open_cases" in op:
             if not str(op["open_cases"]).isdigit() or int(op["open_cases"]) < 1:
                 raise DraftError("Open cases at most is a whole number from 1")

@@ -336,3 +336,29 @@ def test_returns_checked_on_the_screen_become_the_tables_back(tmp_path, lab):
         "steps"
     ]
     assert steps[3]["back"] == []
+
+
+def test_rooms_are_chosen_from_the_boards_servers_and_models(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    html = c.get(f"/draft/{room}/").text
+    assert (
+        "<select name='rooms_endpoint'" in html
+        and "<option value='home' selected>home</option>" in html
+    )
+    assert "<td class='mute'>Rooms · reviewer</td>" in html
+    assert "<option value='' selected>(same as above)</option>" in html
+    c.post(
+        f"/draft/{room}/edit",
+        data={"op": "settings", "sel": "0", "role_model.reviewer": "m"},
+    )
+    lab_toml = (tmp_path / "ws" / room / "draft" / "lab.toml").read_text()
+    assert '[rooms.reviewer]\nmodel = "m"' in lab_toml
+    c.post(
+        f"/draft/{room}/edit",
+        data={"op": "settings", "sel": "0", "role_model.reviewer": ""},
+    )
+    assert (
+        "[rooms.reviewer]"
+        not in (tmp_path / "ws" / room / "draft" / "lab.toml").read_text()
+    )
