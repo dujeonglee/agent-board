@@ -272,3 +272,17 @@ def test_write_prompt_needs_text_first(client):
     draft_with(client, " ")
     r = client.post("/api/draft/write-prompt", json={"step": 1})
     assert r.json()["detail"] == "Write what the step should do first."
+
+
+TAIL = (
+    "You review the change.\n\n"
+    "Checked: Verified the prompt uses only the given commands.\n"
+    "Not checked: Nothing was executed.\n"
+)
+
+
+def test_the_answers_checked_lines_stay_in_the_prompt_today(client, monkeypatch):
+    monkeypatch.setenv("FAKE_ANSWER", TAIL)
+    draft_with(client)
+    got = client.post("/api/draft/write-prompt", json={"step": 1}).json()["prompt"]
+    assert got == TAIL.strip()
