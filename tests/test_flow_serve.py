@@ -716,3 +716,12 @@ def test_a_task_added_behind_the_instance_is_seen_by_the_next_lap_within_seconds
         time.sleep(0.2)
     assert serve.state()["sentence"] != "Nothing to do — add a task"
     assert "POST /api/posts" in fake_board.requests
+
+
+def test_a_board_refusal_reads_as_unreachable_today(
+    bench: Bench, fake_board: FakeBoard, serve: Serve
+) -> None:
+    """가짜 보드는 POST 를 404 로 거절한다 — 방을 만들다 거절되면 지금은 "닿지 않는다" 고 말한다."""
+    bench.new()
+    serve.call("POST", "/start")
+    serve.wait_for("Board is not reachable")
