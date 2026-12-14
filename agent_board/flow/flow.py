@@ -1,4 +1,4 @@
-"""flow — 흐름의 엔진. 방·사람·인스턴스가 장부와 말하는 유일한 길(`forge`)이다.
+"""flow — 흐름의 엔진. 방·사람·인스턴스가 장부와 말하는 유일한 길(`flow`)이다.
 
 흐름은 그 폴더 `<뿌리>/<이름>/flow.json` 의 단계 목록이다(`definition`). 규칙 하나:
 **단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다. 곳이 하나면 그곳, 여럿이면 보내는 쪽이 적는다.**
@@ -9,8 +9,8 @@
 - 사건 하나 = 명령 하나: `"<상태> send|accept|drop"`, 누가(단계 이름 또는 `human`), 어디서 어디로, 글.
 - 건은 `send`·`accept`·`drop` 으로만 움직인다. 방의 답을 읽어 처리하는 길은 없다.
 
-흐름 이름·단계·건 번호는 환경 값(`FORGE_FLOW`·`FORGE_STEP`·`FORGE_CASE`)에서만 읽는다 — 보드가 흐름의 방을 띄울 때
-넣고, 사람을 대신하는 호출은 `FORGE_STEP=human`.
+흐름 이름·단계·건 번호는 환경 값(`FLOW_NAME`·`FLOW_STEP`·`FLOW_CASE`)에서만 읽는다 — 보드가 흐름의 방을 띄울 때
+넣고, 사람을 대신하는 호출은 `FLOW_STEP=human`.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from agent_board.flow.definition import (
     problem,
 )
 from agent_board.flow.ledger import Ledger, Moved
-from agent_board.flow_env import CASE_ENV, FLOW_ENV, FLOWS_ENV, STEP_ENV
+from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
 
 COMMON = (
     Path(__file__).resolve().parent / "common.md"
@@ -37,17 +37,17 @@ COMMON = (
 
 
 def die(msg: str) -> None:
-    print(f"forge: {msg}", file=sys.stderr)
+    print(f"flow: {msg}", file=sys.stderr)
     sys.exit(2)
 
 
 if not os.environ.get(FLOWS_ENV):
     die(f"{FLOWS_ENV} is not set (the folder that holds the flows)")
 FLOWS_ROOT = Path(os.environ[FLOWS_ENV])
-NAME = os.environ.get(FLOW_ENV, "")
+NAME = os.environ.get(NAME_ENV, "")
 DIR = FLOWS_ROOT / NAME
 if not NAME or not (DIR / FLOW_FILE).is_file():
-    die(f"no flow named {NAME!r} ({FLOW_ENV}); flows are in {FLOWS_ROOT}")
+    die(f"no flow named {NAME!r} ({NAME_ENV}); flows are in {FLOWS_ROOT}")
 try:
     FLOW = json.loads((DIR / FLOW_FILE).read_text())
 except ValueError as e:
@@ -86,7 +86,7 @@ def goes(state: str) -> list[str]:
 
 def usage(state: str) -> str:
     """그 단계의 `send` 의 모양 — 곳이 여럿이면 곳을 적는다."""
-    return "forge send <step> FILE" if len(goes(state)) > 1 else "forge send FILE"
+    return "flow send <step> FILE" if len(goes(state)) > 1 else "flow send FILE"
 
 
 def body_of(path: str) -> str:
@@ -120,9 +120,9 @@ def record(case: dict, cmd: str, to: str, note: str) -> None:
 def cmd_new(args: list[str]) -> None:
     """A new task (human only): FILE's text is its body, its first line the title. Prints its number."""
     if ACTOR != HUMAN:
-        die("only a person starts a task (FORGE_STEP=human)")
+        die("only a person starts a task (FLOW_STEP=human)")
     if len(args) != 1:
-        die("usage: forge new FILE")
+        die("usage: flow new FILE")
     body = body_of(args[0])
     title = body.splitlines()[0].lstrip("#").strip()
     print(LEDGER.new_case(STEPS[0]["name"], title, body))
@@ -150,7 +150,7 @@ def cmd_send(args: list[str]) -> None:
     if to not in places:
         said = f"{to!r} is not one of them" if to else "it names none"
         die(
-            f"{state} sends to one of: {', '.join(places)} — name it: forge send <step> FILE ({said})"
+            f"{state} sends to one of: {', '.join(places)} — name it: flow send <step> FILE ({said})"
         )
     record(case, "send", to, body_of(file))
 
@@ -159,9 +159,9 @@ def cmd_accept(args: list[str]) -> None:
     """Accept the task at the last step (human only) — it closes."""
     case = case_now()
     if ACTOR != HUMAN:
-        die("only a person accepts a task (FORGE_STEP=human)")
+        die("only a person accepts a task (FLOW_STEP=human)")
     if args:
-        die("usage: forge accept")
+        die("usage: flow accept")
     if case["state"] != LAST:
         die(
             f"case #{case['n']} is at {case['state']}; only the last step ({LAST}) accepts"
@@ -173,9 +173,9 @@ def cmd_drop(args: list[str]) -> None:
     """Drop the task wherever it is (human only) — it closes, with the reason."""
     case = case_now()
     if ACTOR != HUMAN:
-        die("only a person drops a task (FORGE_STEP=human)")
+        die("only a person drops a task (FLOW_STEP=human)")
     if len(args) != 1:
-        die("usage: forge drop FILE")
+        die("usage: flow drop FILE")
     if case["state"] == CLOSED:
         die(f"case #{case['n']} is closed")
     record(case, "drop", CLOSED, body_of(args[0]))
@@ -191,7 +191,7 @@ def line_for(case: dict, events: list[dict]) -> str:
     when = "first time" if not k else f"back here after {k} earlier time(s)"
     return (
         f"STEP {state} — case #{case['n']} {case['title']}; {when}. "
-        f"Read it with: forge show. Finish with: {usage(state)}"
+        f"Read it with: flow show. Finish with: {usage(state)}"
     )
 
 
@@ -220,7 +220,7 @@ def cmd_show(_args) -> None:
 def cmd_status(args) -> None:
     """Open cases; with `all`, closed ones too."""
     if args not in ([], ["all"]):
-        die("usage: forge status [all]")
+        die("usage: flow status [all]")
     for c in LEDGER.cases(closed=bool(args)):
         print(f"#{c['n']} {c['state']:<20} {c['title']}")
 
@@ -236,12 +236,12 @@ def cmd_todo(_args) -> None:
 def cmd_step_text(_args) -> None:
     """이 방의 STEP.md — ① 단계의 프롬프트 ② 명령 표(갈 곳마다 한 줄) ③ 공통 글 ④ 흐름의 rules."""
     if ACTOR not in STEP or STEP[ACTOR]["by"] != MODEL:
-        die("step-text is for a model step's room (FORGE_STEP)")
+        die("step-text is for a model step's room (FLOW_STEP)")
     places = goes(ACTOR)
     if len(places) == 1:
-        rows = f"| `forge send FILE` | {places[0]} |"
+        rows = f"| `flow send FILE` | {places[0]} |"
     else:
-        rows = "\n".join(f"| `forge send {p} FILE` | {p} |" for p in places)
+        rows = "\n".join(f"| `flow send {p} FILE` | {p} |" for p in places)
     parts = [
         STEP[ACTOR]["prompt"].strip(),
         "## Your commands\n\n| command | the task then goes to |\n|---|---|\n" + rows,
@@ -255,7 +255,7 @@ def cmd_step_text(_args) -> None:
 def cmd_room_settings(_args) -> None:
     """This step's room settings for the board, on one line: ENDPOINT MODEL THINKING."""
     if ACTOR not in STEP or STEP[ACTOR]["by"] != MODEL:
-        die("room-settings is for a model step (FORGE_STEP)")
+        die("room-settings is for a model step (FLOW_STEP)")
     s = STEP[ACTOR]
     print(f"{s['endpoint']} {s['model']} {s.get('thinking') or 'off'}")
 
@@ -324,7 +324,7 @@ def main() -> None:
     if argv and argv[0] in READERS:
         fn, counts, use = READERS[argv[0]]
         if len(argv) - 1 not in counts:
-            die(f"usage: forge {argv[0]} {use}".rstrip())
+            die(f"usage: flow {argv[0]} {use}".rstrip())
         fn(argv[1:])
         return
     if argv and argv[0] in VERBS:
@@ -332,8 +332,8 @@ def main() -> None:
         return
     print("usage:", file=sys.stderr)
     for name, (_f, _n, use) in READERS.items():
-        print(f"  forge {name} {use}".rstrip(), file=sys.stderr)
-    print("  forge new FILE | send [<step>] FILE | accept | drop FILE", file=sys.stderr)
+        print(f"  flow {name} {use}".rstrip(), file=sys.stderr)
+    print("  flow new FILE | send [<step>] FILE | accept | drop FILE", file=sys.stderr)
     print(
         f"  (the case comes from {CASE_ENV}, who you are from {STEP_ENV})",
         file=sys.stderr,

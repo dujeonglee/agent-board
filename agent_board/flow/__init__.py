@@ -1,6 +1,6 @@
 """agent_board.flow — 흐름 엔진(실험 기능). 보드가 흐름마다 인스턴스를 띄우고 비춘다.
 
-- `python -m agent_board.flow <명령…>` 이 엔진 명령(방 안에서는 `forge`), `python -m agent_board.flow serve <이름>
+- `python -m agent_board.flow <명령…>` 이 엔진 명령(방 안에서는 `flow`), `python -m agent_board.flow serve <이름>
   --port N --board URL --base-path /f/<이름>` 이 흐름 인스턴스(배차·화면) — 보드가 띄운다.
 - 흐름 하나의 데이터는 `<보드 데이터 폴더>/flows/<이름>/` — `flow.json`(이름·rules·단계), `state/`(장부·스위치),
   `serve.json`(인스턴스가 떠 있는 동안).

@@ -1,7 +1,7 @@
-"""흐름 엔진(`python -m agent_board.flow`, 방 안의 `forge`) 시험 — 모델·네트워크 없이.
+"""흐름 엔진(`python -m agent_board.flow`, 방 안의 `flow`) 시험 — 모델·네트워크 없이.
 
 `Lab` 은 시험 안의 흐름 하나(`<tmp>/flows/t/flow.json`)와 엔진 사본(패키지 전체)이다. 방은 `<tmp>/rooms/<건>-<단계>/`
-폴더 하나(`tmp/` 에 글을 쓴다), 사람은 `FORGE_STEP=human`. 다른 시험(인스턴스·보드)도 이 `Lab` 을 쓴다.
+폴더 하나(`tmp/` 에 글을 쓴다), 사람은 `FLOW_STEP=human`. 다른 시험(인스턴스·보드)도 이 `Lab` 을 쓴다.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ FLOW = {
     ],
 }
 
-ENV = {k: v for k, v in os.environ.items() if not k.startswith("FORGE_")}
+ENV = {k: v for k, v in os.environ.items() if not k.startswith("FLOW_")}
 
 
 class Lab:
@@ -75,16 +75,16 @@ class Lab:
         (self.dir / "flow.json").write_text(json.dumps(flow))
 
     # ── 부르기 ──
-    def forge(
+    def run(
         self,
         *args: str,
         step: str = "",
         case: int | None = None,
         cwd: Path | None = None,
     ):
-        env = {**self.env, "FORGE_FLOW": "t", "FORGE_STEP": step}
+        env = {**self.env, "FLOW_NAME": "t", "FLOW_STEP": step}
         if case is not None:
-            env["FORGE_CASE"] = str(case)
+            env["FLOW_CASE"] = str(case)
         return subprocess.run(
             [sys.executable, "-m", "agent_board.flow", *args],
             cwd=cwd or self.tmp,
@@ -95,12 +95,12 @@ class Lab:
         )
 
     def ok(self, *args: str, **kw) -> str:
-        out = self.forge(*args, **kw)
+        out = self.run(*args, **kw)
         assert out.returncode == 0, out.stderr + out.stdout
         return out.stdout
 
     def refused(self, *args: str, **kw) -> str:
-        out = self.forge(*args, **kw)
+        out = self.run(*args, **kw)
         assert out.returncode == 2, out.stdout
         return out.stderr
 
@@ -113,7 +113,7 @@ class Lab:
         return int(self.ok("new", self.note(self.tmp / "human", text), step="human"))
 
     def send(self, step: str, case: int, *to: str, note: str = "done", ok: bool = True):
-        """방 (단계, 건) 의 `forge send [<to>] tmp/note.md`. ``ok`` 가 거짓이면 거절의 까닭(stderr)."""
+        """방 (단계, 건) 의 `flow send [<to>] tmp/note.md`. ``ok`` 가 거짓이면 거절의 까닭(stderr)."""
         room = self.tmp / "rooms" / f"{case}-{step}"
         args = ("send", *to, self.note(room, note))
         if ok:
@@ -204,10 +204,10 @@ def test_a_step_back_goes_back_and_next_says_how_many_times(lab: Lab) -> None:
     assert lab.state(n) == "write"
     line = lab.ok("next", step="write", case=n)
     assert "back here after 1 earlier time(s)" in line
-    assert line.strip().endswith("Finish with: forge send FILE")
+    assert line.strip().endswith("Finish with: flow send FILE")
     lab.send("write", n)
     review = lab.ok("next", step="review", case=n)
-    assert review.strip().endswith("Finish with: forge send <step> FILE")
+    assert review.strip().endswith("Finish with: flow send <step> FILE")
 
 
 # ── 누가 무엇을 ──
@@ -278,7 +278,7 @@ def test_drop_closes_from_any_state_with_the_reason(lab: Lab) -> None:
     (e,) = lab.events(n)
     assert (e["name"], e["note"], e["role"]) == ("write drop", "not needed", "human")
     assert "is closed" in lab.human(n, "drop", note="again", ok=False)
-    assert "usage: forge drop FILE" in lab.human(n, "drop", ok=False)
+    assert "usage: flow drop FILE" in lab.human(n, "drop", ok=False)
 
 
 def test_a_closed_case_does_not_move(lab: Lab) -> None:
@@ -351,12 +351,12 @@ def test_status_lists_open_cases_and_all_with_closed(lab: Lab) -> None:
 def test_step_text_is_prompt_commands_common_and_rules(lab: Lab) -> None:
     text = lab.ok("step-text", step="review")
     assert text.startswith("Review the change.\n\n## Your commands")
-    assert "| `forge send write FILE` | write |" in text
-    assert "| `forge send check FILE` | check |" in text
+    assert "| `flow send write FILE` | write |" in text
+    assert "| `flow send check FILE` | check |" in text
     assert "## How a cycle goes" in text
     assert text.rstrip().endswith("## Rules for every step\n\nBe brief.")
     one = lab.ok("step-text", step="write")
-    assert "| `forge send FILE` | review |" in one and "forge send review" not in one
+    assert "| `flow send FILE` | review |" in one and "flow send review" not in one
     assert "a model step" in lab.refused("step-text", step="check")
 
 

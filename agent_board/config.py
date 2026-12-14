@@ -58,7 +58,7 @@ class Config:
 
     @property
     def flow_bin(self) -> Path:
-        """흐름의 방이 ``PATH`` 앞에 받는 폴더 — ``forge`` 실행 파일 하나만 든다."""
+        """흐름의 방이 ``PATH`` 앞에 받는 폴더 — ``flow`` 실행 파일 하나만 든다."""
         return self.data_dir / "flow-bin"
 
     def workspace_for(self, post_id: str) -> Path:

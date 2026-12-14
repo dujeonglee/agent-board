@@ -15,7 +15,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from agent_board.flow_env import CASE_ENV, FLOW_ENV, FLOWS_ENV, STEP_ENV
+from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
 
 WAKE = "Read STEP.md and run one cycle."
 READY_S = 30  # 새 방이 뜨기를 기다리는 상한
@@ -52,16 +52,16 @@ def rooms(url: str, name: str) -> list[dict]:
     return found
 
 
-def forge_env(name: str, step: str = "", case: int | None = None) -> dict:
+def command_env(name: str, step: str = "", case: int | None = None) -> dict:
     case_text = "" if case is None else str(case)
-    return {**os.environ, FLOW_ENV: name, STEP_ENV: step, CASE_ENV: case_text}
+    return {**os.environ, NAME_ENV: name, STEP_ENV: step, CASE_ENV: case_text}
 
 
-def forge_cmd(*args: str) -> list[str]:
+def command_args(*args: str) -> list[str]:
     return [sys.executable, "-m", "agent_board.flow", *args]
 
 
-def forge(
+def command(
     name: str,
     *args: str,
     step: str = "",
@@ -70,8 +70,8 @@ def forge(
 ) -> subprocess.CompletedProcess:
     """엔진 명령 하나 — 기본은 흐름의 폴더에서."""
     return subprocess.run(
-        forge_cmd(*args),
-        env=forge_env(name, step, case),
+        command_args(*args),
+        env=command_env(name, step, case),
         cwd=cwd or flow_dir(name),
         capture_output=True,
         text=True,
@@ -80,12 +80,12 @@ def forge(
 
 
 def new_room(url: str, name: str, step: str, case: int) -> str:
-    """흐름의 방 하나를 만들고 준비해 띄운다 → 글 id. 서버·모델·사고는 그 단계의 값(`forge room-settings`).
+    """흐름의 방 하나를 만들고 준비해 띄운다 → 글 id. 서버·모델·사고는 그 단계의 값(`flow room-settings`).
 
-    준비: 방 폴더에 `STEP.md`(`forge step-text`)와 `tmp/`. 방은 준비될 때까지 기다린다. 못 하면 `RoomError`."""
-    settings = forge(name, "room-settings", step=step)
+    준비: 방 폴더에 `STEP.md`(`flow step-text`)와 `tmp/`. 방은 준비될 때까지 기다린다. 못 하면 `RoomError`."""
+    settings = command(name, "room-settings", step=step)
     if settings.returncode != 0:
-        raise RoomError(settings.stderr.strip().removeprefix("forge: "))
+        raise RoomError(settings.stderr.strip().removeprefix("flow: "))
     endpoint, model, thinking = settings.stdout.split()
     post = board(
         url,
@@ -100,9 +100,9 @@ def new_room(url: str, name: str, step: str, case: int) -> str:
     )
     post_id, ws = post["post_id"], Path(post["workspace"])
     (ws / "tmp").mkdir(parents=True, exist_ok=True)
-    text = forge(name, "step-text", step=step, case=case, cwd=ws)
+    text = command(name, "step-text", step=step, case=case, cwd=ws)
     if text.returncode != 0:
-        raise RoomError(text.stderr.strip().removeprefix("forge: "))
+        raise RoomError(text.stderr.strip().removeprefix("flow: "))
     (ws / "STEP.md").write_text(text.stdout)
     board(url, "POST", f"/api/posts/{post_id}/open")
     deadline = time.monotonic() + READY_S

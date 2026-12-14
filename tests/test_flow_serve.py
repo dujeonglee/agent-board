@@ -339,7 +339,7 @@ def test_a_closed_case_says_done(lab: Lab, serve: Serve) -> None:
     assert "<form class='decide'" not in screen
 
 
-def test_decisions_go_through_forge_as_the_person(lab: Lab, serve: Serve) -> None:
+def test_decisions_go_through_flow_as_the_person(lab: Lab, serve: Serve) -> None:
     n = to_check(lab)
     code, _ = serve.call("POST", f"/case/{n}/send", {"to": "you", "note": "ok"})
     assert code == 303 and lab.state(n) == "you"

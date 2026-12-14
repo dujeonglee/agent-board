@@ -3,7 +3,7 @@
 
 한 프로세스가 둘을 함께 돈다.
 - 배차 바퀴(1분마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고, 방이 일하는 중이면 기다리고,
-  아니면 모델 단계의 차례인 가장 오래된 건(`forge todo` 의 첫 줄)의 방을 (없으면 만들어) 깨운다. 한 번에 방
+  아니면 모델 단계의 차례인 가장 오래된 건(`flow todo` 의 첫 줄)의 방을 (없으면 만들어) 깨운다. 한 번에 방
   하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`, 새 일 `POST /task`,
   사람의 결정 `POST /case/<n>/send|accept|drop`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
@@ -14,8 +14,8 @@
 `state/started` 가 "배차를 도는가" 의 스위치다. 없으면(Stopped) 방을 깨우지 않는다 — 화면과 사람의 명령은 된다.
 Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 `POST /s/<id>/api/stop`).
 
-화면의 값은 모두 엔진의 `forge view`·`forge view-case`(JSON)에서 오고, 사람의 명령은 `forge` 를 그대로 부른다
-(`FORGE_STEP=human`) — 이 파일에는 판정 규칙이 없다. 그림은 `definition.picture` 하나(초안 화면과 같은 것).
+화면의 값은 모두 엔진의 `flow view`·`flow view-case`(JSON)에서 오고, 사람의 명령은 `flow` 를 그대로 부른다
+(`FLOW_STEP=human`) — 이 파일에는 판정 규칙이 없다. 그림은 `definition.picture` 하나(초안 화면과 같은 것).
 """
 
 from __future__ import annotations
@@ -39,8 +39,8 @@ from agent_board.flow.dispatch import (
     WAKE,
     RoomError,
     board,
+    command,
     flow_dir,
-    forge,
     new_room,
     rooms,
 )
@@ -75,9 +75,9 @@ class Instance:
 
     # ── 엔진 ──
     def engine(self, *args: str, case: int | None = None) -> dict:
-        out = forge(self.name, *args, case=case)
+        out = command(self.name, *args, case=case)
         if out.returncode != 0:
-            raise EngineError(out.stderr.strip().removeprefix("forge: "))
+            raise EngineError(out.stderr.strip().removeprefix("flow: "))
         return json.loads(out.stdout)
 
     def state(self) -> dict:
@@ -85,16 +85,16 @@ class Instance:
         return {**self.engine("view"), "sentence": self.sentence}
 
     def human(self, *args: str, note: str = "", case: int | None = None) -> str | None:
-        """사람의 명령 하나 — `FORGE_STEP=human forge <args…> [FILE]`. 글이 있으면 FILE 로 넘긴다. 거절이면 그 문장."""
+        """사람의 명령 하나 — `FLOW_STEP=human flow <args…> [FILE]`. 글이 있으면 FILE 로 넘긴다. 거절이면 그 문장."""
         with tempfile.TemporaryDirectory() as tmp:
             extra = []
             if note.strip():
                 (Path(tmp) / "note.md").write_text(note)
                 extra.append(str(Path(tmp) / "note.md"))
-            out = forge(self.name, *args, *extra, step=HUMAN, case=case)
+            out = command(self.name, *args, *extra, step=HUMAN, case=case)
         self.wake.set()  # 건이 움직였다 — 바퀴가 곧바로 본다
         return (
-            None if out.returncode == 0 else out.stderr.strip().removeprefix("forge: ")
+            None if out.returncode == 0 else out.stderr.strip().removeprefix("flow: ")
         )
 
     def switch(self, on: bool) -> None:
@@ -153,7 +153,7 @@ class Instance:
         working = [r for r in here if r["status"] == "working"]
         if working:
             return f"A room is working: #{working[0]['case']} {working[0]['step']}"
-        todo = forge(self.name, "todo").stdout.splitlines()
+        todo = command(self.name, "todo").stdout.splitlines()
         if not todo:
             if view["need_you"]:
                 return f"Waiting for you: {view['need_you']} task(s)"
@@ -383,7 +383,7 @@ def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
 def case_page(c: dict, base: str, name: str, error: str = "", reason: str = "") -> str:
     """건 화면(시안의 casescreen) — 일(본문), 사람의 결정(차례일 때), 지금까지 쓴 것(새것이 위).
 
-    `Drop the task` 는 닫히지 않은 건이면 언제나 있다 — `forge drop` 은 어느 상태에서든 된다."""
+    `Drop the task` 는 닫히지 않은 건이면 언제나 있다 — `flow drop` 은 어느 상태에서든 된다."""
     n, state = c["n"], c["state"]
     chip = "done" if c["closed"] else state
     head = (
@@ -514,7 +514,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             elif path == "/stop":
                 inst.stop()
                 self.see_other(f"{inst.base}/")
-            elif path == "/task":  # 새 일 — 첫 단계의 차례가 된다(`forge new`)
+            elif path == "/task":  # 새 일 — 첫 단계의 차례가 된다(`flow new`)
                 refused = inst.human("new", note=form.get("task", [""])[0])
                 if refused is None:
                     self.see_other(f"{inst.base}/")
@@ -523,12 +523,12 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                         409, message_page("Not added", refused, inst.name, inst.base)
                     )
             elif m:
-                n, command = int(m.group(1)), m.group(2)
+                n, verb = int(m.group(1)), m.group(2)
                 note = form.get("note", [""])[0]
                 to = form.get("to", [""])[0]
-                args = [command, *([to] if command == "send" and to else [])]
+                args = [verb, *([to] if verb == "send" and to else [])]
                 # Accept 는 글을 받지 않고, 그 밖의 버튼은 사유가 글이 된다(화면의 칸 하나를 함께 쓴다)
-                if command == "accept":
+                if verb == "accept":
                     refused = inst.human(*args, case=n)
                 elif not note.strip():
                     refused = "Write a reason first."
@@ -536,7 +536,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     refused = inst.human(*args, note=note, case=n)
                 if refused is None:
                     if (
-                        command == "drop"
+                        verb == "drop"
                     ):  # 닫힌 건의 방이 일하고 있으면 멈춘다(Stop 과 같은 요청)
                         inst.stop_rooms(n)
                     self.see_other(f"{inst.base}/")

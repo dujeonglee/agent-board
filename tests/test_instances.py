@@ -416,7 +416,7 @@ class TestSpawnAllowedHosts:
 
 
 class TestSpawnEnvironment:
-    """흐름의 방은 보드가 띄울 때 환경에 흐름 이름·역할·건 번호와 `forge` 폴더를 받는다."""
+    """흐름의 방은 보드가 띄울 때 환경에 흐름 이름·단계·건 번호와 `flow` 명령의 폴더를 받는다."""
 
     @staticmethod
     def _spawn_env(tmp_path, monkeypatch, post: Post):
@@ -436,16 +436,18 @@ class TestSpawnEnvironment:
     def test_a_plain_room_inherits_the_board_environment(self, tmp_path, monkeypatch):
         assert self._spawn_env(tmp_path, monkeypatch, Post("p1", "t")) is None
 
-    def test_a_flow_room_gets_its_flow_step_case_and_forge(self, tmp_path, monkeypatch):
+    def test_a_flow_room_gets_its_name_step_case_and_the_flow_command(
+        self, tmp_path, monkeypatch
+    ):
         flow = {"name": "agent-cli", "step": "review", "case": 3}
         env = self._spawn_env(tmp_path, monkeypatch, Post("p1", "t", flow=flow))
         cfg = _cfg(tmp_path)
-        assert env["FORGE_FLOW"] == "agent-cli"
-        assert env["FORGE_STEP"] == "review"
-        assert env["FORGE_CASE"] == "3"
+        assert env["FLOW_NAME"] == "agent-cli"
+        assert env["FLOW_STEP"] == "review"
+        assert env["FLOW_CASE"] == "3"
         assert env["AGENT_BOARD_FLOWS"] == str(cfg.flows_root)
         assert env["PATH"].split(os.pathsep)[0] == str(cfg.flow_bin)
-        assert sorted(p.name for p in cfg.flow_bin.iterdir()) == ["forge"]
-        forge = cfg.flow_bin / "forge"
-        assert os.access(forge, os.X_OK)
-        assert f'"{sys.executable}" -m agent_board.flow "$@"' in forge.read_text()
+        assert sorted(p.name for p in cfg.flow_bin.iterdir()) == ["flow"]
+        flow = cfg.flow_bin / "flow"
+        assert os.access(flow, os.X_OK)
+        assert f'"{sys.executable}" -m agent_board.flow "$@"' in flow.read_text()
