@@ -647,3 +647,10 @@ def test_write_is_off_for_a_step_without_text(tmp_path, lab):
         "<p class='err' style='margin:4px 0 0'>Write what this step does first"
         in html.unescape(r.text)
     )
+
+
+def test_the_flow_making_room_asks_for_approval_today(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    post = next(p for p in c.get("/api/posts").json() if p["post_id"] == room)
+    assert "auto_approve" not in post["knobs"]

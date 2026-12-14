@@ -497,3 +497,24 @@ def test_a_script_judge_needs_a_script_in_run(tmp_path, seed):
         out.returncode == 2
         and "The step lint needs at least one script in run" in out.stderr
     )
+
+
+def test_judged_goes_on_after_a_pass_today(tmp_path):
+    folder = started(tmp_path)
+    script = folder / "flow" / "scripts" / "probe"
+    script.write_text(
+        "#!/usr/bin/env python3\nfrom _flowlib import judged, read_facts\n"
+        "facts = read_facts()\njudged(facts, ['| probe | pass | `ok` |'])\nprint('after')\n"
+    )
+    script.chmod(0o755)
+    out = subprocess.run(
+        [str(script)],
+        input=json.dumps({"log": str(tmp_path / "log")}),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert out.returncode == 0 and out.stdout.splitlines() == [
+        "| probe | pass | `ok` |",
+        "after",
+    ]
