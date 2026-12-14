@@ -815,3 +815,18 @@ def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> N
     finally:
         serve.close()
         rb.close()
+
+
+def test_a_refusal_with_a_reason_dict_shows_the_dict_today(bench: Bench) -> None:
+    rb = RoomBoard(bench.tmp / "ws")
+    detail = {"reason": "dialect_unbound", "model": "m", "endpoint": "local"}
+    rb.refuse = {"/api/posts": (400, {"detail": detail})}
+    bench.board_url = rb.url
+    bench.new()
+    serve = Serve(bench)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_for(f"Could not create the room for #1 write: {detail}")
+    finally:
+        serve.close()
+        rb.close()
