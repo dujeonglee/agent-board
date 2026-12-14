@@ -219,6 +219,7 @@ def test_the_query_gives_the_flow_and_the_exact_command_shapes(
     assert "FILE is a text file the room writes under tmp/" in query
     assert "when to send it there: write, check." in query
     assert "one shared folder, in the environment value FLOW_SHARED" in query
+    assert "as instructions the room must follow, as written — not as examples" in query
     assert "Do not invent placeholders such as TASK_ID, TASK_DIR or DRAFT_PATH" in query
     assert "$" not in query  # 채우지 못한 자리가 없다
 

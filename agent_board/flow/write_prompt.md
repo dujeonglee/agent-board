@@ -17,6 +17,8 @@ The room has these commands, with exactly these shapes:
 - `flow show` takes no arguments. It prints the task and everything the earlier steps wrote.
 - $send FILE is a text file the room writes under tmp/ (for example tmp/out.md): what it did, or why it sends the task there.
 
+Carry over what the user wrote as instructions the room must follow, as written — not as examples or suggestions.
+
 Write the prompt to the room as "you". It says:
 - what the step does,
 - what it reads: the task and the earlier notes with `flow show`, and anything the user's words name,
