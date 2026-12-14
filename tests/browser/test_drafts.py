@@ -77,9 +77,11 @@ def test_a_disabled_primary_button_is_not_blue(board, browser):
     page = browser.new_context().new_page()
     room = _new_flow(page, board)
     page.goto(f"{board.url}draft/{room}/", wait_until="load")
-    write = page.locator(
-        "button.primary:disabled"
-    )  # Write again — 4b-2 의 자리, 꺼져 있다
+    page.click(
+        "button:has-text('+ Add step after')"
+    )  # 서술이 없는 단계 — Write 가 꺼진다
+    page.wait_for_selector("h2:has-text('Step: step-8')")
+    write = page.locator("button.primary:disabled")
     look = write.evaluate(
         "b => [getComputedStyle(b).opacity, getComputedStyle(b).backgroundColor,"
         " getComputedStyle(document.querySelector('.frame')).backgroundColor]"

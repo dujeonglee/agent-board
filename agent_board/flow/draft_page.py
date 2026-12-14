@@ -183,7 +183,7 @@ def draft_view(folder: Path, given: dict) -> dict:
     )
     servers = given.get("servers", {})
     body += settings_panel(d, act, sel, given.get("open") == "settings", servers)
-    body += step_panel(folder, d, s, sel, act)
+    body += step_panel(folder, d, s, sel, act, f"{base}/write", bool(given.get("sent")))
     return {
         "html": page(
             f"draft {d['name']}", crumbs(f"draft {d['name']}"), body, AUTO_SUBMIT
@@ -253,7 +253,9 @@ def rooms_rows(d: dict, servers: dict) -> str:
     return out
 
 
-def step_panel(folder: Path, d: dict, s: dict, sel: int, act: str) -> str:
+def step_panel(
+    folder: Path, d: dict, s: dict, sel: int, act: str, write: str, sent: bool
+) -> str:
     """고른 단계 — 이름, 역할(모델 단계), 서술, 결과를 누가 정하는지, 되돌림의 갈 곳(판정)·상한에서 할 일(만들기)."""
     mode, steps = mode_of(s), d["steps"]
     left = (
@@ -306,11 +308,28 @@ def step_panel(folder: Path, d: dict, s: dict, sel: int, act: str) -> str:
             "</select>"
         )
     done = written(folder, s)
-    # 4b-2 의 자리 — 만드는 방이 위의 글에서 쓴다. 4b-1 에서는 꺼 둔다
+    # 만드는 방에게 보내는 보통의 요청 하나(사람만). 서술이 없으면 보낼 것이 없다 — 꺼 두고 까닭 한 문장.
+    # 보낸 뒤의 문장은 그 응답의 쓰임새뿐(`?sent=1`) — 보냈다는 상태는 저장하지 않는다
+    label = "Write again" if done else "Write prompt and script"
+    if not s["about"].strip():
+        note, button = (
+            "Write what this step does first — the room writes from that text.",
+            (f"<button class='primary' disabled>{label}</button>"),
+        )
+    else:
+        note = (
+            "Sent to the room — it records the step with forge draft-set when done. "
+            "Reload this page to see it."
+            if sent
+            else "the flow-making room writes them from the text above"
+        )
+        button = (
+            f"<form method='post' action='{write}' style='display:inline'>"
+            f"<input type='hidden' name='sel' value='{sel}'><button class='primary'>{label}</button></form>"
+        )
     left += (
-        "</form><div class='btns' style='margin-top:10px'><button class='primary' disabled>"
-        f"{'Write again' if done else 'Write prompt and script'}</button> <span class='mute' "
-        "style='font-size:12px'>the flow-making room writes them from the text above</span></div>"
+        f"</form><div class='btns' style='margin-top:10px'>{button} <span class='mute' "
+        f"style='font-size:12px'>{note}</span></div>"
     )
     right = ""
     if done:
@@ -402,6 +421,54 @@ def confirm_view(folder: Path, given: dict) -> dict:
     }
 
 
+def request_text(folder: Path, given: dict) -> dict:
+    """`Write prompt and script` 이 만드는 방에 보내는 보통의 요청 글 — 고른 단계(`sel`)의 서술·종류·역할·되돌림과
+    그 종류가 요구하는 것. 서술이 빈 단계는 보낼 것이 없다."""
+    d = read_steps(folder)
+    steps = d["steps"]
+    s = steps[min(max(int(given.get("sel", 0)), 0), len(steps) - 1)]
+    if not s["about"].strip():
+        raise DraftError(
+            "Write what this step does first — the room writes from that text."
+        )
+    mode, name = mode_of(s), s["name"]
+    lines = [
+        f'Write the prompt and scripts for the step "{name}" of the flow draft in ./draft.',
+        "Read MAKER.md first: it says what the draft folder holds, which files you may write,",
+        "how a script is called, and how to record your work.",
+        "",
+        f"Step: {name}",
+        f"What it does: {s['about'].strip()}",
+        f"Who decides the result: {MODE_TEXT[mode]}",
+    ]
+    if mode in ("make", "judge-model"):
+        lines.append(f"Room (role): {s['role']}")
+    if s["kind"] == "judge":
+        lines.append(f"A return may go to: {', '.join(s['back']) or 'nowhere'}")
+    else:
+        limit = d["table"].get("limits", {}).get("returns", 3)
+        over = "close the case" if s["over"] == "close" else "send it to the person"
+        lines.append(f"When it has been returned {limit} times: {over}")
+    need = {
+        "make": f"- draft/flow/roles/{s.get('role')}.md — how the room does this step and what it submits;\n"
+        "  and, if a submission must pass a check first, scripts for `check`.",
+        "judge-model": f"- draft/flow/roles/{s.get('role')}.md — what to read and when to accept or return.",
+        "judge-script": "- executable scripts in draft/flow/scripts/ for `run`\n"
+        "  (with more than one return destination, each entry names its `back`, and set `merge_back`).",
+        "judge-human": "- scripts for `do` only if accepting must do something.",
+    }[mode]
+    lines += [
+        "",
+        "This step needs:",
+        need,
+        "",
+        f"When the files are written, record them with: forge draft-set {name} FILE",
+        "(FILE is a JSON file with this step's script keys — see MAKER.md). That marks the step",
+        "written on the draft screen. Ask the person here if something is unclear.",
+    ]
+    return {"text": "\n".join(lines) + "\n", "step": name}
+
+
 def draft_set(args: list[str]) -> None:
     """`forge draft-set <step> FILE` — 만드는 방이 단계를 쓴 뒤 그 단계의 스크립트 키(FILE, JSON)를 적고 "썼다" 를
     남기는 단 하나의 길. 초안 폴더는 보드가 방에 준 `FORGE_DRAFT`. 화면의 고침과 같은 함수(draft.edit, 잠금 하나)."""
@@ -453,6 +520,7 @@ VERBS = {
     "start": start,
     "edit": edit,
     "page": draft_view,
+    "request": request_text,
     "confirm": confirm_view,
 }
-TAKES_INPUT = {"start", "edit", "page", "confirm"}
+TAKES_INPUT = {"start", "edit", "page", "confirm", "request"}

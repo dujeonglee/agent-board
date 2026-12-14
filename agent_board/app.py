@@ -656,7 +656,14 @@ def create_app(
             raise HTTPException(status_code=404, detail="no such draft")
         return folder
 
-    def _draft_page(room: str, folder, sel: int, error: str = "", opened: str = ""):
+    def _draft_page(
+        room: str,
+        folder,
+        sel: int,
+        error: str = "",
+        opened: str = "",
+        sent: bool = False,
+    ):
         names, _default = models_registry.server_names(config.agent_cli_config_json)
         servers = {  # 방의 서버·모델 선택지 — 새 방 폼과 같이 방언이 정해진 모델만
             name: [
@@ -673,8 +680,9 @@ def create_app(
             "error": error,
             "open": opened,
             "servers": servers,
-            "taken": drafts.taken(config, name)
-            or "",  # Create 한 뒤 — Create 는 그 문장으로 꺼진다
+            # Create 한 뒤 — Create 는 그 문장으로 꺼진다
+            "taken": drafts.taken(config, name) or "",
+            "sent": sent,  # 방에게 요청을 보낸 직후의 화면 — 그 문장만(상태 저장 없음)
         }
         try:
             got = drafts.run(folder, "page", given)
@@ -688,9 +696,46 @@ def create_app(
         return RedirectResponse(f"/draft/{room}/")
 
     @app.get("/draft/{room}/")
-    async def draft_screen(room: str, sel: int = 0, open: str = ""):
+    async def draft_screen(room: str, sel: int = 0, open: str = "", sent: int = 0):
         folder = _draft_folder(room)
-        return await asyncio.to_thread(_draft_page, room, folder, sel, "", open)
+        return await asyncio.to_thread(
+            _draft_page, room, folder, sel, "", open, bool(sent)
+        )
+
+    room_port = default_port_for(config, store)
+
+    @app.post("/draft/{room}/write")
+    async def draft_write(room: str, request: Request):
+        """`Write prompt and script` — 사람만. 만드는 방에게 보내는 보통의 요청 하나(흐름 인스턴스가 방을 깨우는 것과
+        같은 `api/input` chat). 방이 내려가 있으면 보드의 방 띄우기(open)로 띄운다. 방의 답을 읽는 코드는 없다 —
+        "썼다" 는 방이 `forge draft-set` 으로만 남긴다."""
+        _need_origin(request)
+        folder = _draft_folder(room)
+        sel = int((await request.form()).get("sel") or 0)
+        try:
+            got = await asyncio.to_thread(drafts.run, folder, "request", {"sel": sel})
+        except drafts.DraftProblem as e:
+            return await asyncio.to_thread(_draft_page, room, folder, sel, str(e))
+        drafts.write_guide(config, room)
+        try:
+            await open_post(room)
+        except HTTPException as e:
+            why = f"The room did not come up: {e.detail}"
+            return await asyncio.to_thread(_draft_page, room, folder, sel, why)
+        port = room_port(room)
+        try:
+            if port is None:
+                raise httpx.ConnectError("the room has no address yet")
+            async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+                r = await client.post(
+                    f"http://127.0.0.1:{port}/api/input",
+                    json={"kind": "chat", "content": got["text"]},
+                )
+                r.raise_for_status()
+        except httpx.HTTPError as e:
+            why = f"Could not send to the room: {e}"
+            return await asyncio.to_thread(_draft_page, room, folder, sel, why)
+        return RedirectResponse(f"/draft/{room}/?sel={sel}&sent=1", status_code=303)
 
     @app.post("/draft/{room}/edit")
     async def draft_edit(room: str, request: Request):

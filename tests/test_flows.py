@@ -13,7 +13,9 @@ import json
 import os
 import shutil
 import signal
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from fastapi.testclient import TestClient
@@ -296,7 +298,9 @@ def test_the_draft_screen_draws_the_steps_and_follows_the_mockup(tmp_path, lab):
     )  # verify·review·ci·approve 의 되돌림
     assert "solid: next step · dashed: return" in html
     assert "<h2>Step: report</h2>" in html and "Write prompt and script" not in html
-    assert "<button class='primary' disabled>Write again</button>" in html
+    assert (
+        "<button class='primary'>Write again</button>" in html
+    )  # 템플릿의 단계 — 쓰였다, 서술이 있다
     assert c.get("/draft/nope/").status_code == 404
 
 
@@ -533,15 +537,109 @@ def test_create_reads_the_name_rule_again(tmp_path, lab):
     assert not (tmp_path / "evil").exists()
 
 
-def test_the_write_button_is_off_and_the_room_has_no_forge_today(tmp_path, lab):
+class FakeRoom:
+    """만드는 방의 자리 — `POST /api/input` 을 받아 적는다. web.json 이 이 서버와 이 프로세스의 pid 를 가리킨다."""
+
+    def __init__(self, tmp_path, room: str):
+        self.got: list[dict] = []
+        me = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # /api/health — 살아 있는 방
+                body = b'{"status": "ok", "busy": false}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                me.got.append({"path": self.path, **json.loads(body)})
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                return
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        sid = "1700000000"
+        Store(_config(tmp_path).db_path).set_session_id(
+            room, sid
+        )  # 보드와 같은 장부 파일
+        web = tmp_path / "ws" / room / ".agent-cli" / "sessions" / sid / "web.json"
+        web.parent.mkdir(parents=True)
+        port = self.server.server_address[1]
+        web.write_text(
+            json.dumps(
+                {
+                    "session_id": sid,
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "token": "t",
+                    "pid": os.getpid(),
+                }
+            )
+        )
+
+    def close(self):
+        self.server.shutdown()
+
+
+def test_write_sends_one_plain_request_to_the_room(tmp_path, lab):
+    app = _app(tmp_path)
+    c = TestClient(app, base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    (tmp_path / "ws" / room / "MAKER.md").write_text("old")
+    fake = FakeRoom(tmp_path, room)
+    try:
+        r = c.post(
+            f"/draft/{room}/write",
+            data={"sel": "3"},
+            headers=ORIGIN,
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+        assert r.headers["location"] == f"/draft/{room}/?sel=3&sent=1"
+        ((sent),) = fake.got
+        assert sent["path"] == "/api/input" and sent["kind"] == "chat"
+        text = sent["content"]
+        assert text.startswith(
+            'Write the prompt and scripts for the step "review" of the flow draft in ./draft.'
+        )
+        assert (
+            "Who decides the result: A model judges" in text
+            and "Room (role): reviewer" in text
+        )
+        assert "A return may go to: patch" in text
+        assert (
+            "- draft/flow/roles/reviewer.md — what to read and when to accept or return."
+            in text
+        )
+        assert "forge draft-set review FILE" in text
+        guide = (tmp_path / "ws" / room / "MAKER.md").read_text()
+        assert guide.startswith("# MAKER.md")  # 요청마다 다시 쓴다
+        screen = c.get(f"/draft/{room}/?sel=3&sent=1").text
+        assert (
+            "Sent to the room — it records the step with forge draft-set when done."
+            in screen
+        )
+        assert "Reload this page to see it." in screen
+        assert (
+            c.post(f"/draft/{room}/write", data={"sel": "3"}).status_code == 403
+        )  # 사람만
+    finally:
+        fake.close()
+
+
+def test_write_is_off_for_a_step_without_text(tmp_path, lab):
     c = TestClient(_app(tmp_path), base_url=BOARD_URL)
     room = new_draft(c).json()["room"]
-    html = c.get(f"/draft/{room}/").text
-    assert "<button class='primary' disabled>Write again</button>" in html
-    guide = (
-        tmp_path / "ws" / room / "MAKER.md"
-    )  # 초안을 시작할 때 보드가 쓴다(패키지의 maker.md)
-    assert guide.read_text().startswith(
-        "# MAKER.md — how to write a step of a flow draft"
-    )
-    assert c.post(f"/draft/{room}/write", headers=ORIGIN).status_code in (404, 405)
+    c.post(f"/draft/{room}/edit", data={"op": "add", "sel": "0"})
+    html = c.get(f"/draft/{room}/?sel=1").text
+    assert "<button class='primary' disabled>Write prompt and script</button>" in html
+    assert "Write what this step does first — the room writes from that text." in html
+    r = c.post(f"/draft/{room}/write", data={"sel": "1"}, headers=ORIGIN)
+    assert r.status_code == 409 and "Write what this step does first" in r.text
