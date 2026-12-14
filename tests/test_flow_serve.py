@@ -385,7 +385,8 @@ def test_an_unknown_case_or_command_is_404(lab: Lab, serve: Serve) -> None:
 def test_stopped_wakes_no_room(lab: Lab, fake_board: FakeBoard, serve: Serve) -> None:
     lab.new()
     serve.wait_for("Stopped")
-    assert fake_board.requests == []
+    # 화면·/api/state 는 답을 기다리는 방을 보려고 방 목록을 읽는다 — 그 밖의 요청(깨우기·만들기)은 없다
+    assert set(fake_board.requests) <= {"GET /api/posts"}
 
 
 def test_start_and_stop_switch_the_dispatch(
@@ -630,15 +631,45 @@ class AskingBoard(RoomBoard):
         )
 
 
-def test_a_room_waiting_for_an_answer_is_woken_today(lab: Lab) -> None:
+@pytest.mark.parametrize("status", ["running", "working"])
+def test_a_room_waiting_for_an_answer_is_not_woken_and_holds_the_flow(
+    lab: Lab, status: str
+) -> None:
+    """질문 중인 방은 status 가 무엇으로 보고되든(런을 끝냈으면 running, 제자리 대기면 working) 깨우지 않고,
+    그동안 다른 건(여기서는 방이 없는 건 2)도 진행하지 않는다."""
+    ab = AskingBoard(lab.tmp / "ws")
+    ab.created[-1]["status"] = status
+    lab.board_url = ab.url
+    lab.new()
+    lab.new()
+    serve = Serve(lab)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_for("Waiting for your answer: #1 write")
+        s = serve.state()
+        assert s["need_you"] == 1 and s["waiting"] == {"1": "p7"}
+    finally:
+        serve.close()
+        ab.close()
+    assert not [
+        r for r in ab.requests if r.startswith("POST")
+    ]  # 깨우지도, 새 방을 만들지도 않는다
+
+
+def test_the_screens_link_to_the_room_waiting_for_an_answer(lab: Lab) -> None:
     ab = AskingBoard(lab.tmp / "ws")
     lab.board_url = ab.url
     lab.new()
     serve = Serve(lab)
     try:
-        serve.call("POST", "/start")
-        serve.wait_for("Woke #1 write")
+        link = "<a class='chip you' href='/s/p7/'>waiting for your answer</a>"
+        screen = serve.get("/")
+        assert f"#1 Fix the parser</a> {link}</li>" in screen
+        assert "1 open · 1 need you" in screen
+        case = serve.get("/case/1")
+        assert f"<span class='chip'>write</span> {link}</div>" in case
+        assert "Send to" not in case and "/accept'" not in case  # 사람 단계가 아니다
+        assert "formaction='/f/t/case/1/drop'>Drop the task" in case
     finally:
         serve.close()
         ab.close()
-    assert "POST /s/p7/api/input" in ab.requests

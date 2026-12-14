@@ -80,9 +80,28 @@ class Instance:
             raise EngineError(out.stderr.strip().removeprefix("flow: "))
         return json.loads(out.stdout)
 
+    def asking(self) -> dict[int, str]:
+        """답을 기다리는 방(보드의 `awaiting_input`) — 건 번호 → 그 방의 글 id. 보드에 닿지 못하면 비어 있다."""
+        try:
+            here = rooms(self.board, self.name)
+        except OSError:
+            return {}
+        return {r["case"]: r["post_id"] for r in here if r.get("awaiting_input")}
+
     def state(self) -> dict:
-        """화면과 `/api/state` 가 함께 쓰는 값 — 엔진의 view 에 배차의 한 문장을 더한다."""
-        return {**self.engine("view"), "sentence": self.sentence}
+        """화면과 `/api/state` 가 함께 쓰는 값 — 엔진의 view 에 배차의 한 문장과, 답을 기다리는 방을 더한다.
+
+        답을 기다리는 방의 건은 `need_you` 에 센다(모델 단계의 건이라 사람 단계의 건과 겹치지 않는다).
+        ``waiting`` 은 건 번호(문자열) → 그 방의 글 id."""
+        view = self.engine("view")
+        open_cases = {c["n"] for col in view["steps"] for c in col["cases"]}
+        waiting = {n: p for n, p in self.asking().items() if n in open_cases}
+        return {
+            **view,
+            "need_you": view["need_you"] + len(waiting),
+            "waiting": {str(n): p for n, p in waiting.items()},
+            "sentence": self.sentence,
+        }
 
     def human(self, *args: str, note: str = "", case: int | None = None) -> str | None:
         """사람의 명령 하나 — `FLOW_STEP=human flow <args…> [FILE]`. 글이 있으면 FILE 로 넘긴다. 거절이면 그 문장."""
@@ -150,6 +169,10 @@ class Instance:
             if r["case"] not in open_cases:
                 board(self.board, "DELETE", f"/api/posts/{r['post_id']}")
         here = [r for r in here if r["case"] in open_cases]
+        # 답을 기다리는 방은 깨우지 않고, 그동안 다른 건도 진행하지 않는다 — 그 방의 status 가 무엇이든
+        asking = [r for r in here if r.get("awaiting_input")]
+        if asking:
+            return f"Waiting for your answer: #{asking[0]['case']} {asking[0]['step']}"
         working = [r for r in here if r["status"] == "working"]
         if working:
             return f"A room is working: #{working[0]['case']} {working[0]['step']}"
@@ -297,6 +320,15 @@ def first(text: str, n: int) -> str:
     return line[:n] + "…" if len(line) > n else line
 
 
+def waiting_link(post_id: str | None) -> str:
+    """답을 기다리는 방으로 가는 링크 — 흐름 화면의 건 옆과 건 화면. 방은 보드의 `/s/<글 id>/`."""
+    if not post_id:
+        return ""
+    return (
+        f" <a class='chip you' href='/s/{escape(post_id)}/'>waiting for your answer</a>"
+    )
+
+
 def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
     """흐름 화면(시안의 flowscreen) — 머리줄, 새 일, 단계마다 열과 done 열, 단계와 프롬프트(읽기만), Delete flow.
 
@@ -328,7 +360,9 @@ def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
     def items(cases: list[dict]) -> str:
         return (
             "".join(
-                f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(first(c['title'], 34))}</a></li>"
+                f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(first(c['title'], 34))}</a>"
+                + waiting_link(s["waiting"].get(str(c["n"])))
+                + "</li>"
                 for c in cases
             )
             or "<li class='mute'>—</li>"
@@ -380,7 +414,14 @@ def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
     return page(s["name"], crumbs(s["name"], base), body, "" if asking else REFRESH)
 
 
-def case_page(c: dict, base: str, name: str, error: str = "", reason: str = "") -> str:
+def case_page(
+    c: dict,
+    base: str,
+    name: str,
+    error: str = "",
+    reason: str = "",
+    waiting: str | None = None,
+) -> str:
     """건 화면(시안의 casescreen) — 일(본문), 사람의 결정(차례일 때), 지금까지 쓴 것(새것이 위).
 
     `Drop the task` 는 닫히지 않은 건이면 언제나 있다 — `flow drop` 은 어느 상태에서든 된다."""
@@ -388,7 +429,8 @@ def case_page(c: dict, base: str, name: str, error: str = "", reason: str = "") 
     chip = "done" if c["closed"] else state
     head = (
         f"<div class='bar'><h1>Task {n}</h1><span class='chip{' you' if c['human'] else ''}'>"
-        f"{escape(chip)}</span></div><section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
+        f"{escape(chip)}</span>{'' if c['closed'] else waiting_link(waiting)}</div>"
+        f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
         decision = "<section><p class='mute'>This task is done.</p></section>"
@@ -489,7 +531,10 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     self.send(200, json.dumps(inst.state()), "application/json")
                 elif m:
                     view = inst.engine("view-case", case=int(m.group(1)))
-                    self.send(200, case_page(view, inst.base, inst.name))
+                    waiting = inst.asking().get(view["n"])
+                    self.send(
+                        200, case_page(view, inst.base, inst.name, waiting=waiting)
+                    )
                 else:
                     self.send(
                         404, message_page("Not found", path, inst.name, inst.base)
@@ -544,7 +589,8 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 # 거절 — 건 화면을 그 문장과 쓰던 사유를 그대로 둔 채 다시 그린다
                 try:
                     view = inst.engine("view-case", case=n)
-                    body = case_page(view, inst.base, inst.name, refused, note)
+                    waiting = inst.asking().get(n)
+                    body = case_page(view, inst.base, inst.name, refused, note, waiting)
                 except EngineError:
                     body = message_page("Not done", refused, inst.name, inst.base)
                 self.send(409, body)
