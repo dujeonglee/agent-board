@@ -233,11 +233,17 @@ def test_the_flow_screen_follows_the_mockup(lab: Lab, serve: Serve) -> None:
     assert "To change the steps, make a new flow." in screen
 
 
-def test_stopped_shows_the_sentence_under_the_chip_today(
+def test_stopped_hides_the_sentence_unless_it_carries_a_note(
     lab: Lab, serve: Serve
 ) -> None:
     serve.wait_for("Stopped")
-    assert "<p class='sentence mute'>Stopped</p>" in serve.get("/")
+    assert "class='sentence" not in serve.get("/")
+    serve.call("POST", "/stop")  # 보드(127.0.0.1:9)에 닿지 못해 멈춤 메모가 붙는다
+    serve.wait_for("Stopped — the board was not reachable to stop the rooms")
+    assert (
+        "<p class='sentence mute'>Stopped — the board was not reachable to stop the rooms</p>"
+        in serve.get("/")
+    )
 
 
 def test_running_says_so_and_offers_stop(lab: Lab, serve: Serve) -> None:

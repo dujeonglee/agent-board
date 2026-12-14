@@ -343,7 +343,12 @@ def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
         f"<span class='chip {'run' if s['running'] else 'stop'}'>{run}</span>"
         f"<form method='post' action='{base}/{switch}'><button>{switch.title()}</button></form>"
         f"<span class='spacer'></span><span class='mute'>{counts}</span></div>"
-        f"<p class='sentence mute'>{escape(s['sentence'])}</p>"
+        # 바퀴의 한 문장 — 멈춰 있으면 칩과 같은 말이라 감춘다(멈춤 메모가 붙은 문장은 보인다)
+        + (
+            ""
+            if s["sentence"] == "Stopped"
+            else f"<p class='sentence mute'>{escape(s['sentence'])}</p>"
+        )
     )
     stopped = (
         ""
