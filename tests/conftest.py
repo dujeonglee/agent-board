@@ -76,7 +76,7 @@ FAKE_SPEC = (
         },
     },
     {
-        # agent-cli knobs.py 의 auto_approve — 흐름의 방(dispatch)과 흐름을 만드는 방(v1.57.0)이 켠다
+        # agent-cli knobs.py 의 auto_approve — 흐름의 방(dispatch)이 켠다
         "name": "auto_approve",
         "label": "Auto-approve",
         "help": "",

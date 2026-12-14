@@ -8,7 +8,7 @@
    공격자의 도메인 이름을 반드시 거친다 — IP 리터럴로는 그럴 수 없다.
 2. **출처**: 상태를 바꾸는 메서드(GET·HEAD·OPTIONS 밖)에 `Origin` 이 붙어 있으면 그 `host:port` 가 `Host` 와
    같아야 한다. `Origin: null` 은 다르다. `Origin` 이 없는 요청(curl·스크립트·흐름 배차)은 받는다 — 다만 사람만
-   하는 일(흐름의 Create·Delete, v1.56.0)은 `Origin` 이 꼭 있어야 한다(``need_origin``). 브라우저는 POST 에 늘
+   하는 일(흐름의 초안 Create·Discard 와 Delete flow)은 `Origin` 이 꼭 있어야 한다(``need_origin``). 브라우저는 POST 에 늘
    붙인다. 셸을 가진 방은 그 머리글을 적어 보낼 수 있으니 막는 것은 "모르고 보낸 요청" 까지다.
 
 보드의 모듈과 흐름 인스턴스가 함께 import 한다 — 표준 라이브러리만 쓴다.
