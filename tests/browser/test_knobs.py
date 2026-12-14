@@ -39,12 +39,18 @@ class TestCreateForm:
         names = page.evaluate(
             "() => Array.from(document.querySelectorAll('#new-knobs [data-knob]')).map(e => e.dataset.knob)"
         )
-        assert names == ["thinking", "max_agents", "stall", "auditor"]  # 모델은 제 자리
+        assert names == [
+            "thinking",
+            "max_agents",
+            "stall",
+            "auto_approve",
+            "auditor",
+        ]  # 모델은 제 자리
         # 종류별 컨트롤: choice/bool → select, number/duration → input
         tags = page.evaluate(
             "() => Array.from(document.querySelectorAll('#new-knobs [data-knob]')).map(e => e.tagName)"
         )
-        assert tags == ["SELECT", "INPUT", "INPUT", "SELECT"]
+        assert tags == ["SELECT", "INPUT", "INPUT", "SELECT", "SELECT"]
         assert "min · 0 = off" in page.inner_text("#new-knobs")  # 표의 단위
         ctx.close()
 
