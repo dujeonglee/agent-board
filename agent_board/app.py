@@ -288,17 +288,33 @@ def model_problem(
     - ``no_server``: 저장된 서버가 없다(또는 기본이 없다) — admin 에서 서버를 추가.
     - ``endpoint_missing``: 방의 서버 이름이 config.json 에 없다(지워짐).
     - ``dialect_unbound``: 모델이 그 서버의 표에 없거나 ``dialect`` 가 없다.
+
+    사유마다 사람이 읽는 문장 ``message`` 가 함께 간다(:func:`refusal_detail`).
     """
     if not model_id:
-        return {"reason": "model_required"}
+        return refusal_detail("model_required")
     names, _default = models_registry.server_names(config.agent_cli_config_json)
     if not endpoint:
-        return {"reason": "no_server"}
+        return refusal_detail("no_server")
     if endpoint not in names:
-        return {"reason": "endpoint_missing", "endpoint": endpoint}
+        return refusal_detail("endpoint_missing", endpoint=endpoint)
     if models_registry.model_binding(config.models_json, endpoint, model_id) is None:
-        return {"reason": "dialect_unbound", "model": model_id, "endpoint": endpoint}
+        return refusal_detail("dialect_unbound", model=model_id, endpoint=endpoint)
     return None
+
+
+def refusal_detail(reason: str, **facts: str) -> dict:
+    """거절의 detail ``{reason, …사실, message}`` — ``message`` 는 사람이 읽는 문장 하나. 보드 화면(app.js)과
+    흐름의 문장(흐름 인스턴스가 보드의 거절을 그대로 보인다)이 이 문장을 함께 쓴다 — 문장의 출처는 여기 하나다."""
+    messages = {
+        "model_required": "This room has no model — pick one",
+        "no_server": "No model server is set up — add one in ⚙ admin",
+        "endpoint_missing": "Server '{endpoint}' is not in the settings — add a server with that name again "
+        "in ⚙ admin, or 📋 clone the room to another server",
+        "dialect_unbound": "Model '{model}' has no dialect binding on server '{endpoint}' — set it in ⚙ admin",
+        "bad_knob": "Bad knob value: {error}",
+    }
+    return {"reason": reason, **facts, "message": messages[reason].format(**facts)}
 
 
 def room_counts(config: Config, store: Store) -> dict[str, int]:
@@ -996,7 +1012,7 @@ def create_app(
             knobs = knobs_spec.validate(spec, body.knobs)
         except ValueError as e:
             raise HTTPException(
-                status_code=400, detail={"reason": "bad_knob", "error": str(e)}
+                status_code=400, detail=refusal_detail("bad_knob", error=str(e))
             ) from e
         endpoint = (body.endpoint or "").strip() or models_registry.server_names(
             config.agent_cli_config_json

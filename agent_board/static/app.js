@@ -29,17 +29,10 @@
   const BOUND_BY_SERVER = new Map();
   const adminLink = (server, mid) =>
     `<a href="/admin#server=${encodeURIComponent(server || "")}&model=${encodeURIComponent(mid)}" title="Set this model's dialect in admin">⚙ Set up</a>`;
-  // 서버 게이트의 사유(detail.reason) → 사람 문장. 400(생성·변경)/409(열기·재실행) 공용.
+  // 서버 게이트의 거절(detail {reason, …, message}) → 사람 문장. 문장은 보드(app.refusal_detail)가 만든다 —
+  // 흐름의 문장도 같은 것을 쓴다. 400(생성·변경)/409(열기·재실행) 공용.
   function modelProblemText(detail) {
-    if (!detail || typeof detail !== "object") return null;
-    if (detail.reason === "model_required") return "This room has no model — pick one";
-    if (detail.reason === "no_server") return "No model server is set up — add one in ⚙ admin";
-    if (detail.reason === "endpoint_missing")
-      return `Server '${detail.endpoint}' is not in the settings — add a server with that name again in ⚙ admin, or 📋 clone the room to another server`;
-    if (detail.reason === "dialect_unbound")
-      return `Model '${detail.model}' has no dialect binding on server '${detail.endpoint}' — set it in ⚙ admin`;
-    if (detail.reason === "bad_knob") return `Bad knob value: ${detail.error}`;
-    return null;
+    return detail && typeof detail === "object" && detail.message ? detail.message : null;
   }
 
   // ── 노브 (v1.36.0, agent-cli ≥ 10.45.0 `agent-cli knobs --json`) ─────────

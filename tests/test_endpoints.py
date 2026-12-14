@@ -417,19 +417,28 @@ class TestApi:
             "reason": "dialect_unbound",
             "model": "m",
             "endpoint": "work",
+            "message": "Model 'm' has no dialect binding on server 'work' — set it in ⚙ admin",
         }
         assert store.list_posts() == []
 
     def test_unknown_or_no_server_is_400(self, tmp_path):
         _cfg, store, _orch, c = _client(tmp_path)
         r = c.post("/api/posts", json={"topic": "t", "knobs": {"model": "m"}})
-        assert r.status_code == 400 and r.json()["detail"] == {"reason": "no_server"}
+        assert r.status_code == 400 and r.json()["detail"] == {
+            "reason": "no_server",
+            "message": "No model server is set up — add one in ⚙ admin",
+        }
         _server(c, "home")
         r = c.post(
             "/api/posts",
             json={"topic": "t", "endpoint": "gone", "knobs": {"model": "m"}},
         )
-        assert r.json()["detail"] == {"reason": "endpoint_missing", "endpoint": "gone"}
+        assert r.json()["detail"] == {
+            "reason": "endpoint_missing",
+            "endpoint": "gone",
+            "message": "Server 'gone' is not in the settings — add a server with that name again in ⚙ admin, "
+            "or 📋 clone the room to another server",
+        }
         assert store.list_posts() == []
 
     def test_deleted_server_blocks_open_with_409(self, tmp_path):
@@ -446,7 +455,12 @@ class TestApi:
         assert c.delete("/api/admin/endpoints/work?confirm=true").status_code == 200
         r = c.post(f"/api/posts/{pid}/open")
         assert r.status_code == 409
-        assert r.json()["detail"] == {"reason": "endpoint_missing", "endpoint": "work"}
+        assert r.json()["detail"] == {
+            "reason": "endpoint_missing",
+            "endpoint": "work",
+            "message": "Server 'work' is not in the settings — add a server with that name again in ⚙ admin, "
+            "or 📋 clone the room to another server",
+        }
         assert orch.opened == []
         row = c.get("/api/posts").json()[0]
         assert row["model_bound"] is False

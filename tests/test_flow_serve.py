@@ -817,16 +817,23 @@ def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> N
         rb.close()
 
 
-def test_a_refusal_with_a_reason_dict_shows_the_dict_today(bench: Bench) -> None:
+def test_a_refusal_with_a_reason_says_the_boards_sentence(bench: Bench) -> None:
+    """보드의 사유 dict 는 사람의 문장(message)을 함께 준다 — 흐름은 보드 화면과 같은 그 문장을 보인다."""
     rb = RoomBoard(bench.tmp / "ws")
-    detail = {"reason": "dialect_unbound", "model": "m", "endpoint": "local"}
+    said = "Model 'm' has no dialect binding on server 'local' — set it in ⚙ admin"
+    detail = {
+        "reason": "dialect_unbound",
+        "model": "m",
+        "endpoint": "local",
+        "message": said,
+    }
     rb.refuse = {"/api/posts": (400, {"detail": detail})}
     bench.board_url = rb.url
     bench.new()
     serve = Serve(bench)
     try:
         serve.call("POST", "/start")
-        serve.wait_for(f"Could not create the room for #1 write: {detail}")
+        serve.wait_for(f"Could not create the room for #1 write: {said}")
     finally:
         serve.close()
         rb.close()

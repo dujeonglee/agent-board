@@ -407,7 +407,8 @@ class TestModelSelection:
         _, store, c = _client(tmp_path)
         r = c.post("/api/posts", json={"topic": "t"})
         assert r.status_code == 400 and r.json()["detail"] == {
-            "reason": "model_required"
+            "reason": "model_required",
+            "message": "This room has no model — pick one",
         }
         assert store.list_posts() == []
 
@@ -1718,6 +1719,7 @@ class TestModelGate:
             "reason": "dialect_unbound",
             "model": "unbound",
             "endpoint": "home",
+            "message": "Model 'unbound' has no dialect binding on server 'home' — set it in ⚙ admin",
         }
         assert store.list_posts() == []
 
@@ -1746,7 +1748,10 @@ class TestModelGate:
         post = store.create_post(topic="old")
         r = c.post(f"/api/posts/{post.post_id}/open")
         assert r.status_code == 409
-        assert r.json()["detail"] == {"reason": "model_required"}
+        assert r.json()["detail"] == {
+            "reason": "model_required",
+            "message": "This room has no model — pick one",
+        }
         assert orch.opened == []
 
     def test_open_and_restart_with_unbound_model_are_409(self, tmp_path):
@@ -1760,6 +1765,7 @@ class TestModelGate:
                 "reason": "dialect_unbound",
                 "model": "unbound",
                 "endpoint": "home",
+                "message": "Model 'unbound' has no dialect binding on server 'home' — set it in ⚙ admin",
             }
         assert orch.opened == [] and orch.restarted == []
 
@@ -1827,7 +1833,7 @@ class TestModelGate:
         assert (
             "/admin#server=" in js and "&model=" in js
         )  # ⚙ 설정 딥링크 (서버별, v1.48.0)
-        assert "dialect_unbound" in js and "model_required" in js  # 서버 사유 → 문장
+        assert "detail.message" in js  # 서버 사유의 문장(보드가 만든다) → 토스트
         assert ".model-warn" in css
 
 
