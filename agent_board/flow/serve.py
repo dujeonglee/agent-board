@@ -2,7 +2,7 @@
 `python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>` — 보드가 띄운다.
 
 한 프로세스가 둘을 함께 돈다.
-- 배차 바퀴(1분마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고, 방이 일하는 중이면 기다리고,
+- 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고, 방이 일하는 중이면 기다리고,
   아니면 모델 단계의 차례인 가장 오래된 건(`flow todo` 의 첫 줄)의 방을 (없으면 만들어) 깨운다. 한 번에 방
   하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`, 새 일 `POST /task`,
@@ -52,7 +52,7 @@ from agent_board.request_origin import (
     refusal,
 )
 
-LAP_SECONDS = 60
+LAP_SECONDS = 5  # 방은 10~20 초에 끝난다 — 다음 단계가 곧 깨어나게(v1.58.0, 60 → 5)
 REFRESH_SECONDS = 5
 
 

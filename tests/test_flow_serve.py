@@ -692,12 +692,17 @@ def test_the_screens_link_to_the_room_waiting_for_an_answer(lab: Lab) -> None:
         ab.close()
 
 
-def test_a_task_added_behind_the_instance_waits_for_the_next_lap_today(
+def test_a_task_added_behind_the_instance_is_seen_by_the_next_lap_within_seconds(
     lab: Lab, fake_board: FakeBoard, serve: Serve
 ) -> None:
-    """바퀴 간격 — 인스턴스를 거치지 않고(깨우지 않고) 생긴 일은 다음 바퀴가 본다. 지금은 60 초 뒤."""
+    """바퀴 간격 5 초 — 인스턴스를 거치지 않고(깨우지 않고) 생긴 일도 곧 본다(방을 만들려다 가짜 보드에 거절된다)."""
     serve.call("POST", "/start")
     serve.wait_for("Nothing to do — add a task")
     lab.new()  # 엔진을 직접 — 인스턴스의 바퀴를 깨우지 않는다
-    time.sleep(8)
-    assert serve.state()["sentence"] == "Nothing to do — add a task"
+    end = time.time() + 8
+    while (
+        serve.state()["sentence"] == "Nothing to do — add a task" and time.time() < end
+    ):
+        time.sleep(0.2)
+    assert serve.state()["sentence"] != "Nothing to do — add a task"
+    assert "POST /api/posts" in fake_board.requests
