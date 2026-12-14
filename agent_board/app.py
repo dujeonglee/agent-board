@@ -647,6 +647,7 @@ def create_app(
         except drafts.DraftProblem as e:
             await delete_post(post["post_id"])
             raise HTTPException(status_code=400, detail=str(e)) from None
+        drafts.write_guide(config, post["post_id"])
         return drafts.rows(config, [store.get(post["post_id"])])[0]
 
     def _draft_folder(room: str):

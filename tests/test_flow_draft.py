@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -452,3 +453,16 @@ def test_draft_set_names_an_existing_step_and_needs_the_draft(tmp_path, seed):
         out.returncode == 2
         and "this room has no flow draft (FORGE_DRAFT)" in out.stderr
     )
+
+
+def test_the_makers_facts_are_the_docs_facts():
+    """MAKER.md(방이 읽는 영어)와 docs/FLOW.md(사람이 읽는 한글)의 "받는 사실" 목록이 같은 키를 말한다."""
+    maker = (draft.TEMPLATES.parent / "maker.md").read_text()
+    docs = (SRC / "docs" / "FLOW.md").read_text()
+    facts = maker[maker.index("## Facts") : maker.index("## What each kind")]
+    listed = docs[docs.index("- **입력**") : docs.index("- **결과**")]
+
+    def keys(text: str) -> set[str]:
+        return set(re.findall(r"`([a-z_]+)`", text))
+
+    assert keys(facts) == keys(listed)

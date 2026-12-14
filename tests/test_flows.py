@@ -538,5 +538,10 @@ def test_the_write_button_is_off_and_the_room_has_no_forge_today(tmp_path, lab):
     room = new_draft(c).json()["room"]
     html = c.get(f"/draft/{room}/").text
     assert "<button class='primary' disabled>Write again</button>" in html
-    assert not (tmp_path / "ws" / room / "MAKER.md").exists()
+    guide = (
+        tmp_path / "ws" / room / "MAKER.md"
+    )  # 초안을 시작할 때 보드가 쓴다(패키지의 maker.md)
+    assert guide.read_text().startswith(
+        "# MAKER.md — how to write a step of a flow draft"
+    )
     assert c.post(f"/draft/{room}/write", headers=ORIGIN).status_code in (404, 405)
