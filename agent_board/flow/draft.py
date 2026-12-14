@@ -57,17 +57,28 @@ def step_scripts(step: dict) -> list[str]:
     return out
 
 
-def written(folder: Path, step: dict) -> bool:
+def unwritten(folder: Path, step: dict) -> str | None:
+    """그 단계가 쓰이지 않았으면 빠진 것 한 문장(쓰였으면 None) — "쓰였다" 의 판정은 이것 하나다.
+    검사의 "no prompt or script yet" 과 `forge draft-set` 의 거절이 여기서 나온다."""
+    name = step["name"]
     if step.get("written") != step_hash(step):
-        return False
+        return f"The step {name} has not been written since its text, kind or role last changed"
     if needs_role_text(step) and name_problem("role", step.get("role")):
-        return False  # 규칙 밖의 역할로는 파일을 찾지 않는다(흐름 폴더 밖을 가리킬 수 있다)
+        # 규칙 밖의 역할로는 파일을 찾지 않는다(흐름 폴더 밖을 가리킬 수 있다)
+        return name_problem("role", step.get("role"))
     flow = folder / "flow"
     if needs_role_text(step) and not (flow / "roles" / f"{step['role']}.md").is_file():
-        return False
+        return f"The step {name} needs its prompt first: write draft/flow/roles/{step['role']}.md"
     if step.get("by") == "script" and not step.get("run"):
-        return False  # 스크립트 판정은 스크립트가 있어야 한다
-    return all((flow / s).is_file() for s in step_scripts(step))
+        return f"The step {name} needs at least one script in run"
+    for s in step_scripts(step):
+        if not (flow / s).is_file():
+            return f"The step {name} names {s}, which is not in draft/flow"
+    return None
+
+
+def written(folder: Path, step: dict) -> bool:
+    return unwritten(folder, step) is None
 
 
 # ── 템플릿에서 ──────────────────────────────────────────────────────────
@@ -438,6 +449,11 @@ def set_scripts(folder: Path, steps: list[dict], name: str, keys: dict) -> int:
         step.pop(k, None)
     step.update(keys)
     step["written"] = step_hash(step)
+    why = unwritten(
+        folder, step
+    )  # 적은 뒤에도 쓰이지 않았으면 아무것도 바꾸지 않고 빠진 것을 말한다
+    if why:
+        raise DraftError(why)
     return sel
 
 

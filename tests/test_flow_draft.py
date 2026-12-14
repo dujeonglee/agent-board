@@ -468,12 +468,32 @@ def test_the_makers_facts_are_the_docs_facts():
     assert keys(facts) == keys(listed)
 
 
-def test_draft_set_says_written_while_the_prompt_is_missing_today(tmp_path, seed):
+def test_draft_set_refuses_until_the_step_is_really_written(tmp_path, seed):
+    """ "썼다" 의 판정은 하나(draft.unwritten) — draft-set 은 빠진 것을 그 문장으로 거절하고 아무것도 바꾸지 않는다."""
     folder, _ = checked(tmp_path, seed)
     draft.edit(
         folder, {"op": "add", "sel": 0}
     )  # make, role worker — roles/worker.md 가 없다
     draft.edit(folder, {"op": "step", "sel": 1, "about": "Collect the facts."})
+    before = (folder / "steps.json").read_text()
     out = draft_set(tmp_path, folder, "step-8", {})
-    assert out.returncode == 0 and "recorded as written" in out.stdout
-    assert not draft.written(folder, draft.read_steps(folder)["steps"][1])
+    assert out.returncode == 2
+    assert (
+        "The step step-8 needs its prompt first: write draft/flow/roles/worker.md"
+        in out.stderr
+    )
+    assert (folder / "steps.json").read_text() == before
+    (folder / "flow" / "roles" / "worker.md").write_text(
+        "## step-8\nCollect the facts.\n"
+    )
+    assert draft_set(tmp_path, folder, "step-8", {}).returncode == 0
+    assert draft.written(folder, draft.read_steps(folder)["steps"][1])
+
+
+def test_a_script_judge_needs_a_script_in_run(tmp_path, seed):
+    folder = added_lint(tmp_path, seed)
+    out = draft_set(tmp_path, folder, "lint", {})
+    assert (
+        out.returncode == 2
+        and "The step lint needs at least one script in run" in out.stderr
+    )
