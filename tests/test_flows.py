@@ -531,3 +531,12 @@ def test_create_reads_the_name_rule_again(tmp_path, lab):
         and "The flow name '../evil' is not allowed" in html.unescape(r.text)
     )
     assert not (tmp_path / "evil").exists()
+
+
+def test_the_write_button_is_off_and_the_room_has_no_forge_today(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    html = c.get(f"/draft/{room}/").text
+    assert "<button class='primary' disabled>Write again</button>" in html
+    assert not (tmp_path / "ws" / room / "MAKER.md").exists()
+    assert c.post(f"/draft/{room}/write", headers=ORIGIN).status_code in (404, 405)

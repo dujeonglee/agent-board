@@ -436,6 +436,14 @@ class TestSpawnEnvironment:
     def test_a_plain_room_inherits_the_board_environment(self, tmp_path, monkeypatch):
         assert self._spawn_env(tmp_path, monkeypatch, Post("p1", "t")) is None
 
+    def test_a_draft_room_inherits_the_board_environment_today(
+        self, tmp_path, monkeypatch
+    ):
+        draft = _cfg(tmp_path).workspace_for("p1") / "draft"
+        draft.mkdir(parents=True)
+        (draft / "steps.json").write_text("{}")
+        assert self._spawn_env(tmp_path, monkeypatch, Post("p1", "t")) is None
+
     def test_a_flow_room_gets_its_flow_role_case_and_forge(self, tmp_path, monkeypatch):
         flow = {"name": "agent-cli", "role": "reviewer", "case": 3}
         env = self._spawn_env(tmp_path, monkeypatch, Post("p1", "t", flow=flow))

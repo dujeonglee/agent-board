@@ -343,3 +343,26 @@ def test_a_template_draft_starts_with_the_settings_its_scripts_read(tmp_path, te
     for key in ("source", "ext", "python", "areas"):
         assert key in facts["settings"]
     assert set(facts["settings"]["ci"]) == {"test_dir", "test_skip", "test_cmd", "step"}
+
+
+# ── 만드는 방 (4b-2) ────────────────────────────────────────────────────
+
+
+def test_there_is_no_draft_set_today(tmp_path, seed):
+    folder, _ = checked(tmp_path, seed)
+    (tmp_path / "s.json").write_text("{}")
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent_board.flow",
+            "draft-set",
+            "review",
+            str(tmp_path / "s.json"),
+        ],
+        env={**os.environ, "FORGE_DRAFT": str(folder)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert out.returncode == 2 and "recorded" not in out.stdout
