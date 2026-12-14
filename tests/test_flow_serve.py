@@ -753,3 +753,20 @@ def test_the_boards_detail_is_the_reason(bench: Bench) -> None:
     finally:
         serve.close()
         rb.close()
+
+
+def test_a_room_that_ended_without_sending_is_woken_again_today(bench: Bench) -> None:
+    """가짜 보드의 방은 깨우면 곧 일을 마친 것처럼 보인다(running) — 건은 그 단계에 그대로. 지금은 다음 바퀴가 또 깨운다."""
+    rb = RoomBoard(bench.tmp / "ws")
+    bench.board_url = rb.url
+    bench.new()
+    serve = Serve(bench)
+    try:
+        serve.call("POST", "/start")
+        end = time.time() + 12
+        while rb.requests.count("POST /s/p1/api/input") < 2 and time.time() < end:
+            time.sleep(0.2)
+    finally:
+        serve.close()
+        rb.close()
+    assert rb.requests.count("POST /s/p1/api/input") >= 2
