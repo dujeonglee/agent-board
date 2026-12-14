@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -19,6 +20,13 @@ from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, SHARED_DIR, STEP
 
 WAKE = "Read STEP.md and run one cycle."
 READY_S = 30  # 새 방이 뜨기를 기다리는 상한
+
+
+class BoardRefused(OSError):
+    """보드가 답했지만 거절했다(4xx·5xx) — 글은 보드가 말한 까닭(`detail`), 없으면 `HTTP <코드>`.
+
+    urllib 의 HTTPError 처럼 OSError 라 "보드와 말하지 못했다" 를 받는 곳은 그대로 받는다. 바퀴의 문장만 이것을
+    먼저 잡아 "닿지 않는다" 와 가른다."""
 
 
 class RoomError(Exception):
@@ -30,15 +38,22 @@ def flow_dir(name: str) -> Path:
 
 
 def board(url: str, method: str, path: str, body: dict | None = None):
-    """보드(`url`, 흐름의 `board`)에 한 번 묻는다. 닿지 않으면 OSError."""
+    """보드(`url`, 흐름의 `board`)에 한 번 묻는다. 거절하면 `BoardRefused`, 닿지 않으면 OSError."""
     req = urllib.request.Request(
         url + path,
         method=method,
         data=None if body is None else json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=30) as r:
-        raw = r.read()
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.loads(e.read() or b"null")["detail"]
+        except (ValueError, TypeError, KeyError):
+            detail = None
+        raise BoardRefused(str(detail) if detail else f"HTTP {e.code}") from None
     return json.loads(raw) if raw else None
 
 

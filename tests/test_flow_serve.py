@@ -111,7 +111,11 @@ class RoomBoard:
         self.requests: list[str] = []
         self.created: list[dict] = []
         self.bodies: dict[str, object] = {}  # 경로 → 마지막으로 받은 본문
+        self.refuse: dict[
+            str, tuple[int, dict]
+        ] = {}  # 길 → (코드, 본문) — 보드의 거절을 흉내
         seen, created, bodies = self.requests, self.created, self.bodies
+        board_ = self
 
         class Handler(BaseHTTPRequestHandler):
             def reply(self, body) -> None:
@@ -133,6 +137,14 @@ class RoomBoard:
                 size = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(size) or b"null")
                 bodies[self.path] = body
+                if self.path in board_.refuse:  # 거절하게 한 길 — (코드, 본문)
+                    code, said = board_.refuse[self.path]
+                    data = json.dumps(said).encode()
+                    self.send_response(code)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 if self.path == "/api/posts":
                     post_id = f"p{len(created) + 1}"
                     ws = workspaces / post_id
@@ -718,10 +730,26 @@ def test_a_task_added_behind_the_instance_is_seen_by_the_next_lap_within_seconds
     assert "POST /api/posts" in fake_board.requests
 
 
-def test_a_board_refusal_reads_as_unreachable_today(
+def test_a_board_refusal_says_what_was_refused(
     bench: Bench, fake_board: FakeBoard, serve: Serve
 ) -> None:
-    """가짜 보드는 POST 를 404 로 거절한다 — 방을 만들다 거절되면 지금은 "닿지 않는다" 고 말한다."""
+    """가짜 보드는 POST 를 404 로 거절한다 — 방을 만들다 거절되면 그 까닭을 말한다(닿지 않는다가 아니다)."""
     bench.new()
     serve.call("POST", "/start")
-    serve.wait_for("Board is not reachable")
+    serve.wait_for("Could not create the room for #1 write: HTTP 404")
+
+
+def test_the_boards_detail_is_the_reason(bench: Bench) -> None:
+    rb = RoomBoard(bench.tmp / "ws")
+    rb.refuse = {"/api/posts": (400, {"detail": "The model m has no dialect."})}
+    bench.board_url = rb.url
+    bench.new()
+    serve = Serve(bench)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_for(
+            "Could not create the room for #1 write: The model m has no dialect."
+        )
+    finally:
+        serve.close()
+        rb.close()

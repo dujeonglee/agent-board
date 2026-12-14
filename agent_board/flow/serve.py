@@ -37,6 +37,7 @@ from pathlib import Path
 from agent_board.flow.definition import FLOW_FILE, HUMAN, picture
 from agent_board.flow.dispatch import (
     WAKE,
+    BoardRefused,
     RoomError,
     board,
     command,
@@ -179,22 +180,29 @@ class Instance:
         room = next(
             (r for r in here if str(r["case"]) == case and r["step"] == step), None
         )
+        # 보드가 거절하면 그 까닭을 그대로 — "닿지 않는다" 는 정말 닿지 못했을 때만(loop)
         if room is None:
             try:
                 post_id = new_room(self.board, self.name, step, int(case))
-            except RoomError as e:
+            except (RoomError, BoardRefused) as e:
                 return f"Could not create the room for #{case} {step}: {e}"
         elif room["status"] != "running":  # 내려가 있다 — 띄우고 다음 바퀴에 깨운다
-            board(self.board, "POST", f"/api/posts/{room['post_id']}/open")
+            try:
+                board(self.board, "POST", f"/api/posts/{room['post_id']}/open")
+            except BoardRefused as e:
+                return f"Could not open the room for #{case} {step}: {e}"
             return f"Opening the room for #{case} {step}"
         else:
             post_id = room["post_id"]
-        board(
-            self.board,
-            "POST",
-            f"/s/{post_id}/api/input",
-            {"kind": "chat", "content": WAKE},
-        )
+        try:
+            board(
+                self.board,
+                "POST",
+                f"/s/{post_id}/api/input",
+                {"kind": "chat", "content": WAKE},
+            )
+        except BoardRefused as e:
+            return f"Could not wake #{case} {step}: {e}"
         return f"Woke #{case} {step}"
 
     def loop(self) -> None:
@@ -210,6 +218,8 @@ class Instance:
                 return
             try:
                 said = self.lap()
+            except BoardRefused as e:  # 방 목록·지우기 등 그 밖의 요청이 거절됐다
+                said = f"The board refused: {e}"
             except OSError:
                 said = "Board is not reachable"
             except EngineError as e:
