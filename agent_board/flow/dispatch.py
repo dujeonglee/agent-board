@@ -67,27 +67,23 @@ def rooms(url: str, name: str) -> list[dict]:
     return found
 
 
-def command_env(name: str, step: str = "", case: int | None = None) -> dict:
-    case_text = "" if case is None else str(case)
-    return {**os.environ, NAME_ENV: name, STEP_ENV: step, CASE_ENV: case_text}
-
-
-def command_args(*args: str) -> list[str]:
-    return [sys.executable, "-m", "agent_board.flow", *args]
-
-
 def command(
     name: str,
     *args: str,
     step: str = "",
     case: int | None = None,
-    cwd: Path | None = None,
 ) -> subprocess.CompletedProcess:
-    """엔진 명령 하나 — 기본은 흐름의 폴더에서."""
+    """엔진 명령 하나(`python -m agent_board.flow <args>`) — 흐름의 폴더에서, 흐름·단계·건 번호는 환경 값으로."""
+    env = {
+        **os.environ,
+        NAME_ENV: name,
+        STEP_ENV: step,
+        CASE_ENV: "" if case is None else str(case),
+    }
     return subprocess.run(
-        command_args(*args),
-        env=command_env(name, step, case),
-        cwd=cwd or flow_dir(name),
+        [sys.executable, "-m", "agent_board.flow", *args],
+        env=env,
+        cwd=flow_dir(name),
         capture_output=True,
         text=True,
         check=False,
@@ -118,7 +114,7 @@ def new_room(url: str, name: str, step: str, case: int) -> str:
     (flow_dir(name) / SHARED_DIR).mkdir(
         exist_ok=True
     )  # 흐름의 공용 폴더 — 흐름이 생길 때 만들지만, 없으면 여기서
-    text = command(name, "step-text", step=step, case=case, cwd=ws)
+    text = command(name, "step-text", step=step)
     if text.returncode != 0:
         raise RoomError(text.stderr.strip().removeprefix("flow: "))
     (ws / "STEP.md").write_text(text.stdout)

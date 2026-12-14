@@ -64,7 +64,7 @@ class Bench:
             "AGENT_BOARD_FLOWS": str(root),
             "PYTHONPATH": str(pkg.parent),
         }
-        self.root, self.dir = root, root / "t"
+        self.dir = root / "t"
         self.dir.mkdir(parents=True)
         self.write_flow(flow or FLOW)
         self.board_url = (
