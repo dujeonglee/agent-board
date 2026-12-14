@@ -424,7 +424,6 @@ class TestKnobs:
             "thinking",
             "max_agents",
             "stall",
-            "auto_approve",
             "auditor",
         ]
 
