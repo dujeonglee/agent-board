@@ -294,3 +294,13 @@ def test_the_answers_checked_lines_are_not_part_of_the_prompt(client, monkeypatc
     assert (
         client.post("/api/draft/write-prompt", json={"step": 1}).json()["prompt"] == odd
     )
+
+
+def test_the_steps_own_model_writes_the_prompt_today(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_ANSWER", "x")
+    f = flow(name="t")
+    f["writer"] = {"endpoint": "w", "model": "wm", "thinking": "off"}
+    client.put("/api/draft", json=f)
+    client.post("/api/draft/write-prompt", json={"step": 1})
+    args = json.loads((tmp_path / "args.json").read_text())["args"]
+    assert args[1:7] == ["--endpoint", "local", "--model", "m2", "--thinking", "on"]
