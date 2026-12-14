@@ -642,4 +642,8 @@ def test_write_is_off_for_a_step_without_text(tmp_path, lab):
     assert "<button class='primary' disabled>Write prompt and script</button>" in html
     assert "Write what this step does first — the room writes from that text." in html
     r = c.post(f"/draft/{room}/write", data={"sel": "1"}, headers=ORIGIN)
-    assert r.status_code == 409 and "Write what this step does first" in r.text
+    assert r.status_code == 409  # 보낼 것이 없다 — 방에 닿기 전에 그 문장으로 거절
+    assert (
+        "<p class='err' style='margin:4px 0 0'>Write what this step does first"
+        in html.unescape(r.text)
+    )
