@@ -436,25 +436,12 @@ class TestSpawnEnvironment:
     def test_a_plain_room_inherits_the_board_environment(self, tmp_path, monkeypatch):
         assert self._spawn_env(tmp_path, monkeypatch, Post("p1", "t")) is None
 
-    def test_a_draft_room_gets_its_draft_and_the_same_forge(
-        self, tmp_path, monkeypatch
-    ):
-        """흐름을 만드는 방 — 작업 폴더에 draft/steps.json 이 있으면 초안 폴더와, 흐름의 방과 같은 `forge`."""
-        cfg = _cfg(tmp_path)
-        draft = cfg.workspace_for("p1") / "draft"
-        draft.mkdir(parents=True)
-        (draft / "steps.json").write_text("{}")
-        env = self._spawn_env(tmp_path, monkeypatch, Post("p1", "t"))
-        assert env["FORGE_DRAFT"] == str(draft)
-        assert env["PATH"].split(os.pathsep)[0] == str(cfg.flow_bin)
-        assert "FORGE_FLOW" not in env and (cfg.flow_bin / "forge").is_file()
-
-    def test_a_flow_room_gets_its_flow_role_case_and_forge(self, tmp_path, monkeypatch):
-        flow = {"name": "agent-cli", "role": "reviewer", "case": 3}
+    def test_a_flow_room_gets_its_flow_step_case_and_forge(self, tmp_path, monkeypatch):
+        flow = {"name": "agent-cli", "step": "review", "case": 3}
         env = self._spawn_env(tmp_path, monkeypatch, Post("p1", "t", flow=flow))
         cfg = _cfg(tmp_path)
         assert env["FORGE_FLOW"] == "agent-cli"
-        assert env["FORGE_ROLE"] == "reviewer"
+        assert env["FORGE_STEP"] == "review"
         assert env["FORGE_CASE"] == "3"
         assert env["AGENT_BOARD_FLOWS"] == str(cfg.flows_root)
         assert env["PATH"].split(os.pathsep)[0] == str(cfg.flow_bin)

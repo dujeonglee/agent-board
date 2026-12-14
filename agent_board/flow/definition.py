@@ -1,0 +1,136 @@
+"""definition — 흐름의 정의 `flow.json` 의 판정·갈 곳·그림. 부수효과가 없어 보드·엔진·인스턴스가 함께 import 한다.
+
+흐름은 단계의 목록이다. 단계마다 `name`, `by`(`"model"` 또는 `"human"`), 갈 곳 `to`(다른 단계 이름의 목록), 모델 단계는
+`endpoint`·`model`·`thinking`·`prompt`. 흐름에는 `name` 과, 모든 단계의 지침 끝에 붙는 `rules`(없어도 된다).
+
+규칙 하나: 단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다 — `to` 가 비면 바로 아래 단계 하나,
+마지막 단계의 빈 `to` 는 "보낼 곳 없음"(사람이 Accept 로 닫는다).
+"""
+
+from __future__ import annotations
+
+from html import escape
+
+from agent_board.flow_env import NAME
+
+FLOW_FILE = "flow.json"  # 흐름의 폴더에 이 파일이 있으면 흐름이다
+MODEL, HUMAN, CLOSED = "model", "human", "closed"  # 단계를 누가 하는가 / 닫힌 건의 상태
+RESERVED = (HUMAN, CLOSED)  # 단계 이름으로 쓸 수 없다 — 사람의 이름이자 닫힌 상태
+
+
+def problem(flow) -> str | None:
+    """정의가 맞지 않으면 빠진 것 한 문장(맞으면 None). 초안의 검사 줄·Create·엔진이 이 하나를 쓴다."""
+    if not isinstance(flow, dict) or not isinstance(flow.get("steps"), list):
+        return "The flow file is not a flow definition."
+    name = flow.get("name")
+    if not name:
+        return "Name the flow."
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        return "The flow name uses lowercase letters, digits and hyphens."
+    steps = flow["steps"]
+    if len(steps) < 2:
+        return "A flow has a model step and your step at least."
+    seen: set[str] = set()
+    for i, s in enumerate(steps):
+        n = i + 1
+        if not isinstance(s, dict):
+            return f"Step {n} is not a step."
+        sname = s.get("name")
+        if not sname:
+            return f"Step {n} needs a name."
+        if not isinstance(sname, str) or not NAME.fullmatch(sname):
+            return f"Step {n}: the name uses lowercase letters, digits and hyphens."
+        if sname in RESERVED:
+            return f"Step {n}: {sname} is a reserved name."
+        if sname in seen:
+            return f"Two steps are named {sname}."
+        seen.add(sname)
+        if s.get("by") not in (MODEL, HUMAN):
+            return f"Step {n} ({sname}) is done by a model or by you."
+        if i == 0 and s["by"] != MODEL:
+            return "The first step is done by a model."
+        if i == len(steps) - 1 and s["by"] != HUMAN:
+            return "The last step is done by you."
+        if s["by"] == MODEL:
+            if not str(s.get("prompt", "")).strip():
+                return f"Step {n} ({sname}) needs a prompt."
+            if not s.get("endpoint") or not s.get("model"):
+                return f"Step {n} ({sname}) needs a server and a model."
+    names = [s["name"] for s in steps]
+    for n, s in enumerate(steps, 1):
+        to = s.get("to", [])
+        if not isinstance(to, list):
+            return f"Step {n} ({s['name']}): sends-to is a list of steps."
+        for t in to:
+            if t == s["name"] or t not in names:
+                return f"Step {n} ({s['name']}) sends to {t}, which is not another step of this flow."
+    return None
+
+
+def destinations(steps: list[dict], i: int) -> list[str]:
+    """단계 i 의 갈 곳 — `to`, 비면 바로 아래 단계 하나, 마지막 단계면 없음."""
+    to = steps[i].get("to") or []
+    if to:
+        return list(to)
+    return [steps[i + 1]["name"]] if i + 1 < len(steps) else []
+
+
+def picture(steps: list[dict]) -> str:
+    """단계를 왼쪽부터 차례로, 갈 곳마다 화살표 — 다음 단계는 직선, 앞으로 건너뛰기는 위쪽 곡선, 뒤로는 아래쪽 점선.
+    초안 화면과 흐름 화면이 같은 이 그림을 쓴다(시안의 `pic`)."""
+    n = len(steps)
+    width = n * 140 + 10
+    names = [s.get("name", "") for s in steps]
+    out = ""
+    for i, _s in enumerate(steps):
+        for to in destinations(steps, i):
+            if to not in names:
+                continue
+            j = names.index(to)
+            x1, x2 = 10 + i * 140, 10 + j * 140
+            if j == i + 1:
+                out += (
+                    f'<line x1="{x1 + 110}" y1="87" x2="{x2 - 2}" y2="87" stroke="currentColor" '
+                    'marker-end="url(#pa)"/>'
+                )
+            elif j > i:
+                k = min(60, 22 + 14 * (j - i))
+                out += (
+                    f'<path d="M{x1 + 70} 70 C{x1 + 70} {70 - k} {x2 + 40} {70 - k} {x2 + 40} 68" '
+                    'fill="none" stroke="var(--accent)" marker-end="url(#pf)"/>'
+                )
+            else:
+                k = min(60, 22 + 14 * (i - j))
+                out += (
+                    f'<path d="M{x1 + 40} 104 C{x1 + 40} {104 + k} {x2 + 70} {104 + k} {x2 + 70} 106" '
+                    'fill="none" stroke="var(--bad)" stroke-dasharray="4 3" marker-end="url(#pb)"/>'
+                )
+    for i, s in enumerate(steps):
+        x, you = 10 + i * 140, s.get("by") == HUMAN
+        label = s.get("name") or "?"
+        label = label[:15] + "…" if len(label) > 15 else label
+        out += (
+            f'<rect x="{x}" y="70" width="110" height="34" rx="6" '
+            f'fill="{"var(--you)" if you else "var(--card)"}" '
+            f'stroke="{"var(--you-line)" if you else "var(--line)"}"/>'
+            f'<text x="{x + 55}" y="91" text-anchor="middle" font-size="12" fill="currentColor">'
+            f"{escape(label)}</text>"
+        )
+
+    def marker(mid: str, color: str) -> str:
+        return (
+            f'<marker id="{mid}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" '
+            f'orient="auto"><path d="M0 0L8 4L0 8z" fill="{color}"/></marker>'
+        )
+
+    return (
+        f'<div style="overflow-x:auto"><svg viewBox="0 0 {width} 174" '
+        f'style="display:block;width:{width}px;max-width:none" role="img" '
+        'aria-label="The steps in order, with an arrow for every place a step can send the task"><defs>'
+        + marker("pa", "currentColor")
+        + marker("pf", "var(--accent)")
+        + marker("pb", "var(--bad)")
+        + f"</defs>{out}</svg></div>"
+        '<div class="mute" style="font-size:12px">Straight: on to the next step · blue, above: a jump '
+        "forward · red dashed, below: a jump back</div>"
+    )

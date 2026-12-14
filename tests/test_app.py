@@ -1832,11 +1832,11 @@ class TestModelGate:
         assert ".model-warn" in css
 
 
-FLOW_REF = {"name": "agent-cli", "role": "reviewer", "case": 3}
+FLOW_REF = {"name": "agent-cli", "step": "review", "case": 3}
 
 
 class TestFlowField:
-    """흐름의 방은 글에 소속(`flow` = 이름·역할·건 번호)을 기록한다."""
+    """흐름의 방은 글에 소속(`flow` = 이름·단계·건 번호)을 기록한다."""
 
     def test_create_stores_and_returns_the_flow(self, tmp_path):
         _, store, c = _client(tmp_path)

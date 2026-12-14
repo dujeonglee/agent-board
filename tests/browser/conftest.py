@@ -141,7 +141,7 @@ class BoardStack:
         ``stuck``=status.json 의 ``stuck`` (v1.45.0),
         ``jobs``=status.json 의 ``jobs`` (v1.46.0),
         ``status``=status.json 에 덮어쓸 그 밖의 키(``busy``·``waiting``·``awaiting_input`` 등 — v1.49.0),
-        ``flow``=흐름의 방이면 그 소속 ``{name, role, case}`` (v1.53.0).
+        ``flow``=흐름의 방이면 그 소속 ``{name, step, case}`` (v1.53.0).
         반환: post_id."""
         post = self.store.create_post(
             topic=topic, knobs=knobs or {"model": "m"}, flow=flow

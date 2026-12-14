@@ -231,6 +231,6 @@ class TestFlowColumn:
             "home",
             None,
         )
-        new = s.create_post(topic="t", flow={"name": "f", "role": "r", "case": 1})
-        assert s.get(new.post_id).flow == {"name": "f", "role": "r", "case": 1}
+        new = s.create_post(topic="t", flow={"name": "f", "step": "s", "case": 1})
+        assert s.get(new.post_id).flow == {"name": "f", "step": "s", "case": 1}
         s.close()

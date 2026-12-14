@@ -16,16 +16,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 def _state(running: bool) -> dict:
     return {
-        "lab": "t",
-        "flow": "code-improve",
+        "name": "t",
         "running": running,
-        "sentence": "A room is working: #2 patcher" if running else "Stopped",
-        "needs_you": 1,
-        "steps": [],
+        "sentence": "A room is working: #2 write" if running else "Stopped",
+        "need_you": 1,
+        "steps": [{"name": "write"}, {"name": "review"}, {"name": "you"}],
+        "done": [],
         "open": 2,
-        "open_cases": 10,
-        "closed": 3,
-        "verbs": [],
     }
 
 
@@ -60,7 +57,7 @@ class FakeInstance:
             port = self.server.server_address[1]
         folder = board.cfg.flows_root / "t"
         folder.mkdir(parents=True)
-        (folder / "lab.toml").write_text('flow = "code-improve"\n')
+        (folder / "flow.json").write_text('{"name": "t", "steps": []}')
         (folder / "serve.json").write_text(
             json.dumps({"pid": os.getpid(), "port": port})
         )
@@ -90,10 +87,8 @@ def _wait(cond, timeout=8.0):
 def test_the_flow_row_and_its_folded_rooms(board, browser):
     inst = FakeInstance(board)
     try:
-        board.seed_post(
-            "t #2 patcher", flow={"name": "t", "role": "patcher", "case": 2}
-        )
-        board.seed_post("t #1 finder", flow={"name": "t", "role": "finder", "case": 1})
+        board.seed_post("t #2 write", flow={"name": "t", "step": "write", "case": 2})
+        board.seed_post("t #1 review", flow={"name": "t", "step": "review", "case": 1})
         board.seed_post("plain room")
         page = browser.new_context().new_page()
         page.goto(board.url, wait_until="load")
@@ -101,21 +96,21 @@ def test_the_flow_row_and_its_folded_rooms(board, browser):
         row = page.locator(".flow[data-flow='t']")
         assert row.locator("a.flow-name").inner_text() == "t"
         assert row.locator("a.flow-name").get_attribute("href") == "/f/t/"
-        assert row.locator(".flow-kind").inner_text() == "flow · code-improve"
-        assert row.locator(".flow-chip.you").inner_text() == "Needs you: 1"
+        assert row.locator(".flow-chip.you").inner_text() == "1 need you"
         assert row.locator(".flow-chip.run").inner_text() == "Running"
         assert row.locator("button.flow-switch").inner_text() == "Stop"
+        assert row.locator(".flow-steps").inner_text() == "write → review → you"
         assert row.locator(".flow-sub").inner_text() == (
-            "A room is working: #2 patcher · Open cases 2 of 10"
+            "A room is working: #2 write · 2 open"
         )
-        # 흐름의 방은 일반 목록에서 빠지고, 줄 아래에 접혀 있다 — 건 번호·역할 순
+        # 흐름의 방은 일반 목록에서 빠지고, 줄 아래에 접혀 있다 — 건 번호·단계 순
         assert page.locator("#posts .post").count() == 1
         assert "plain room" in page.inner_text("#posts")
         assert row.locator("summary").inner_text() == "2 rooms of this flow"
         assert not row.locator(".flow-rooms").evaluate("d => d.open")
         row.locator("summary").click()
         topics = row.locator(".flow-room-list .post-topic").all_inner_texts()
-        assert topics == ["t #1 finder", "t #2 patcher"]
+        assert topics == ["t #1 review", "t #2 write"]
     finally:
         inst.close()
 
