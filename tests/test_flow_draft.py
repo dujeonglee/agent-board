@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -343,3 +344,177 @@ def test_a_template_draft_starts_with_the_settings_its_scripts_read(tmp_path, te
     for key in ("source", "ext", "python", "areas"):
         assert key in facts["settings"]
     assert set(facts["settings"]["ci"]) == {"test_dir", "test_skip", "test_cmd", "step"}
+
+
+# ── 만드는 방 (4b-2) ────────────────────────────────────────────────────
+
+
+def draft_set(
+    tmp_path: Path, folder: Path, step: str, keys
+) -> subprocess.CompletedProcess:
+    """방 안의 `forge draft-set <step> FILE` — 초안 폴더는 보드가 준 FORGE_DRAFT."""
+    f = tmp_path / "set.json"
+    f.write_text(json.dumps(keys))
+    return subprocess.run(
+        [sys.executable, "-m", "agent_board.flow", "draft-set", step, str(f)],
+        env={**os.environ, "FORGE_DRAFT": str(folder)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def added_lint(tmp_path: Path, seed) -> Path:
+    """템플릿에 없는 스크립트 판정 하나(`lint`, patch 뒤) — 사람이 화면에서 더하고 서술한 상태."""
+    folder, _ = checked(tmp_path, seed)
+    draft.edit(folder, {"op": "add", "sel": 2})
+    draft.edit(folder, {"op": "step", "sel": 3, "name": "lint", "mode": "judge-script"})
+    draft.edit(
+        folder,
+        {
+            "op": "step",
+            "sel": 3,
+            "about": "Run ruff on the changed files.",
+            "has_back": "1",
+            "back": ["patch"],
+        },
+    )
+    script = folder / "flow" / "scripts" / "lint"
+    script.write_text("#!/usr/bin/env python3\nprint('| lint | pass | `ok` |')\n")
+    script.chmod(0o755)
+    return folder
+
+
+def test_draft_set_records_the_scripts_and_marks_the_step_written(tmp_path, seed):
+    folder = added_lint(tmp_path, seed)
+    assert not draft.check(folder)["ok"]
+    out = draft_set(tmp_path, folder, "lint", {"run": ["scripts/lint"]})
+    assert out.returncode == 0, out.stderr
+    assert (
+        out.stdout.strip()
+        == "step lint recorded as written; the draft check says: Ready to create"
+    )
+    step = draft.read_steps(folder)["steps"][3]
+    assert step["run"] == ["scripts/lint"] and draft.written(folder, step)
+    table = tomllib.loads((folder / "flow" / "flow.toml").read_text())
+    assert table["step"][3]["run"] == ["scripts/lint"]
+
+
+def test_a_step_without_scripts_is_recorded_with_an_empty_object(tmp_path, seed):
+    folder, _ = checked(tmp_path, seed)
+    draft.edit(
+        folder, {"op": "step", "sel": 3, "about": "Read the patch and the report."}
+    )  # review
+    assert draft_set(tmp_path, folder, "review", {}).returncode == 0
+    assert draft.check(folder)["ok"]
+
+
+@pytest.mark.parametrize(
+    ("keys", "said"),
+    [
+        (
+            {"about": "x"},
+            "The step lint does not take 'about'; it takes: run, merge_back",
+        ),
+        ({"back": ["report"]}, "does not take 'back'"),
+        ({"check": ["scripts/lint"]}, "does not take 'check'"),
+        (
+            {"run": ["scripts/nope"]},
+            "run names 'scripts/nope', which is not an executable file under draft/flow",
+        ),
+        ({"run": ["../../../x"]}, "which is not an executable file under draft/flow"),
+        (
+            {"run": [{"script": "scripts/lint", "back": "report"}]},
+            "back must be one of the step's returns: patch",
+        ),
+        (
+            {"merge_back": "report"},
+            "merge_back must be one of the step's returns: patch",
+        ),
+    ],
+)
+def test_draft_set_takes_only_the_rooms_keys(tmp_path, seed, keys, said):
+    """방이 적는 것은 그 단계 종류의 스크립트 키와 merge_back 뿐 — 사람의 것은 받지 않는다."""
+    folder = added_lint(tmp_path, seed)
+    out = draft_set(tmp_path, folder, "lint", keys)
+    assert out.returncode == 2 and said in out.stderr
+    assert not draft.written(folder, draft.read_steps(folder)["steps"][3])
+
+
+def test_draft_set_names_an_existing_step_and_needs_the_draft(tmp_path, seed):
+    folder = added_lint(tmp_path, seed)
+    out = draft_set(tmp_path, folder, "nope", {})
+    assert (
+        "There is no step named nope; the steps are: report, verify, patch, lint"
+        in out.stderr
+    )
+    out = draft_set(tmp_path, tmp_path / "elsewhere", "lint", {})
+    assert (
+        out.returncode == 2
+        and "this room has no flow draft (FORGE_DRAFT)" in out.stderr
+    )
+
+
+def test_the_makers_facts_are_the_docs_facts():
+    """MAKER.md(방이 읽는 영어)와 docs/FLOW.md(사람이 읽는 한글)의 "받는 사실" 목록이 같은 키를 말한다."""
+    maker = (draft.TEMPLATES.parent / "maker.md").read_text()
+    docs = (SRC / "docs" / "FLOW.md").read_text()
+    facts = maker[maker.index("## Facts") : maker.index("## What each kind")]
+    listed = docs[docs.index("- **입력**") : docs.index("- **결과**")]
+
+    def keys(text: str) -> set[str]:
+        return set(re.findall(r"`([a-z_]+)`", text))
+
+    assert keys(facts) == keys(listed)
+
+
+def test_draft_set_refuses_until_the_step_is_really_written(tmp_path, seed):
+    """ "썼다" 의 판정은 하나(draft.unwritten) — draft-set 은 빠진 것을 그 문장으로 거절하고 아무것도 바꾸지 않는다."""
+    folder, _ = checked(tmp_path, seed)
+    draft.edit(
+        folder, {"op": "add", "sel": 0}
+    )  # make, role worker — roles/worker.md 가 없다
+    draft.edit(folder, {"op": "step", "sel": 1, "about": "Collect the facts."})
+    before = (folder / "steps.json").read_text()
+    out = draft_set(tmp_path, folder, "step-8", {})
+    assert out.returncode == 2
+    assert (
+        "The step step-8 needs its prompt first: write draft/flow/roles/worker.md"
+        in out.stderr
+    )
+    assert (folder / "steps.json").read_text() == before
+    (folder / "flow" / "roles" / "worker.md").write_text(
+        "## step-8\nCollect the facts.\n"
+    )
+    assert draft_set(tmp_path, folder, "step-8", {}).returncode == 0
+    assert draft.written(folder, draft.read_steps(folder)["steps"][1])
+
+
+def test_a_script_judge_needs_a_script_in_run(tmp_path, seed):
+    folder = added_lint(tmp_path, seed)
+    out = draft_set(tmp_path, folder, "lint", {})
+    assert (
+        out.returncode == 2
+        and "The step lint needs at least one script in run" in out.stderr
+    )
+
+
+def test_judged_ends_the_script_on_a_pass_too(tmp_path):
+    """`judged` 는 스크립트의 끝 — 통과여도 0 으로 끝나 그 뒤의 줄은 돌지 않는다."""
+    folder = started(tmp_path)
+    script = folder / "flow" / "scripts" / "probe"
+    script.write_text(
+        "#!/usr/bin/env python3\nfrom _flowlib import judged, read_facts\n"
+        "facts = read_facts()\njudged(facts, ['| probe | pass | `ok` |'])\nprint('after')\n"
+    )
+    script.chmod(0o755)
+    out = subprocess.run(
+        [str(script)],
+        input=json.dumps({"log": str(tmp_path / "log")}),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert out.returncode == 0 and out.stdout.splitlines() == [
+        "| probe | pass | `ok` |"
+    ]

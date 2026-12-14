@@ -27,6 +27,9 @@ from agent_board.flow_env import (
     seed_git_env,
 )
 
+GUIDE = (
+    Path(__file__).resolve().parent / "flow" / "maker.md"
+)  # 만드는 방의 안내 글(패키지의 것)
 TEMPLATES = (
     Path(__file__).resolve().parent / "flow" / "flows"
 )  # 패키지의 흐름 템플릿(파일로만 본다)
@@ -44,6 +47,12 @@ def templates() -> list[str]:
 
 def folder_of(config: Config, post_id: str) -> Path:
     return config.workspace_for(post_id) / "draft"
+
+
+def write_guide(config: Config, post_id: str) -> None:
+    """만드는 방의 작업 폴더에 `MAKER.md` — 보드의 파일이라 늘 덮어쓴다(초안을 시작할 때와 Write 요청마다).
+    판이 바뀌면 다음 요청부터 새 글이다. 요청 글은 그것을 읽으라고만 한다(흐름의 방의 ROLE.md 와 같은 모양)."""
+    (config.workspace_for(post_id) / "MAKER.md").write_text(GUIDE.read_text())
 
 
 def run(folder: Path, verb: str, given: dict | None = None) -> dict:

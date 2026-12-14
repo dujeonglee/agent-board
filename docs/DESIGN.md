@@ -110,6 +110,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | POST | `/api/drafts` | `+ New flow` `{name, template, topic, endpoint, knobs}` → 보통의 방을 만들고 그 작업 폴더에 템플릿에서 초안. 이름 규칙·없는 템플릿 400, 같은 이름의 흐름 409 |
 | GET | `/draft/{room}/` | 초안 화면(`?sel=<단계>`), `POST /draft/{room}/edit` 은 고침 하나(폼) → 303 그 화면, 거절이면 409 와 그 문장 |
 | GET·POST | `/draft/{room}/create` | Create 확인 화면 / Create flow(사람만 — `Origin` 필수) → 303 `/`, 못 하면 409 와 그 문장 |
+| POST | `/draft/{room}/write` | `Write prompt and script` (v1.57.0, 사람만 — `Origin` 필수) `sel=<단계>` → 그 단계의 요청 글을 만드는 방에 보통의 chat 으로(방이 내려가 있으면 띄운다), 303 `?sel=<단계>&sent=1`. 서술이 빈 단계·방에 닿지 못함은 409 와 그 문장 |
 | GET | `/api/endpoints` | 새 글 폼의 서버 선택지 (v1.48.0) `{default, servers: [{name, host, default, default_model}]}` — 키·헤더·주소의 경로·쿼리 없음 |
 | GET | `/api/models?endpoint=<이름>` | 그 서버의 모델 표 `[{id, provider, context_window, dialect}]` (생략하면 기본 서버) |
 | GET | `/api/admin/endpoints` | admin 뷰 `{path, legacy, unreadable, default, default_missing, cli: {version, supports_endpoints, required}, servers: [{name, default, provider, base_url, api_key: "***"·"", default_model, extra_headers(값 ***), models, rooms}]}` |

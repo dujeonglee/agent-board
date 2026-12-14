@@ -19,6 +19,12 @@ elif sys.argv[1:2] == ["draft"]:  # 흐름의 초안 — 흐름이 없어도 돈
     from agent_board.flow import draft_page
 
     draft_page.main(sys.argv[2:])
+elif sys.argv[1:2] == [
+    "draft-set"
+]:  # 만드는 방이 쓴 단계를 적는다(`forge draft-set`) — 흐름이 없어도
+    from agent_board.flow import draft_page
+
+    draft_page.draft_set(sys.argv[2:])
 else:
     from agent_board.flow import flow
 

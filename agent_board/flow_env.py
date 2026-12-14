@@ -19,6 +19,9 @@ FLOWS_ENV = (
 FLOW_ENV = "FORGE_FLOW"  # 흐름의 이름 — `<뿌리>/<이름>/`
 ROLE_ENV = "FORGE_ROLE"
 CASE_ENV = "FORGE_CASE"
+DRAFT_ENV = (
+    "FORGE_DRAFT"  # 흐름을 만드는 방의 초안 폴더 — `forge draft-set` 이 고친다(v1.57.0)
+)
 
 
 def python_problem(version: tuple[int, ...]) -> str | None:
@@ -63,14 +66,23 @@ def write_forge(bin_dir: Path) -> Path:
     return bin_dir
 
 
+def forge_path(bin_dir: Path) -> str:
+    """`forge` 폴더를 맨 앞에 둔 PATH — 흐름의 방과 흐름을 만드는 방이 같은 `forge` 를 받는다."""
+    return f"{write_forge(bin_dir)}{os.pathsep}{os.environ.get('PATH', '')}"
+
+
 def room_env(flows_root: Path, bin_dir: Path, flow: dict) -> dict:
     """흐름의 방이 뜰 때의 환경 — 보드의 환경에 흐름 이름·역할·건 번호, 데이터의 뿌리, `forge` 폴더를 더한다."""
-    path = f"{write_forge(bin_dir)}{os.pathsep}{os.environ.get('PATH', '')}"
     return {
         **os.environ,
         FLOWS_ENV: str(flows_root),
         FLOW_ENV: flow["name"],
         ROLE_ENV: flow["role"],
         CASE_ENV: str(flow["case"]),
-        "PATH": path,
+        "PATH": forge_path(bin_dir),
     }
+
+
+def draft_env(bin_dir: Path, draft: Path) -> dict:
+    """흐름을 만드는 방이 뜰 때의 환경 — 보드의 환경에 초안 폴더(`forge draft-set` 이 고친다)와 `forge` 폴더를 더한다."""
+    return {**os.environ, DRAFT_ENV: str(draft), "PATH": forge_path(bin_dir)}
