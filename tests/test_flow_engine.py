@@ -1,7 +1,7 @@
 """흐름 엔진(`python -m agent_board.flow`, 방 안의 `flow`) 시험 — 모델·네트워크 없이.
 
-`Lab` 은 시험 안의 흐름 하나(`<tmp>/flows/t/flow.json`)와 엔진 사본(패키지 전체)이다. 방은 `<tmp>/rooms/<건>-<단계>/`
-폴더 하나(`tmp/` 에 글을 쓴다), 사람은 `FLOW_STEP=human`. 다른 시험(인스턴스·보드)도 이 `Lab` 을 쓴다.
+`Bench` 는 시험 안의 흐름 하나(`<tmp>/flows/t/flow.json`)와 엔진 사본(패키지 전체)이다. 방은 `<tmp>/rooms/<건>-<단계>/`
+폴더 하나(`tmp/` 에 글을 쓴다), 사람은 `FLOW_STEP=human`. 다른 시험(인스턴스·보드)도 이 `Bench` 를 쓴다.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ FLOW = {
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("FLOW_")}
 
 
-class Lab:
+class Bench:
     def __init__(self, tmp: Path, flow: dict | None = None) -> None:
         self.tmp = tmp
         # 패키지 전체를 복사한다 — 일부만 두면 빠진 모듈을 설치된(editable) 트리에서 찾아와, 시험하는 트리가
@@ -152,32 +152,34 @@ class Lab:
 
 
 @pytest.fixture
-def lab(tmp_path: Path) -> Lab:
-    return Lab(tmp_path)
+def bench(tmp_path: Path) -> Bench:
+    return Bench(tmp_path)
 
 
 # ── 한 건이 끝까지 ──
 
 
-def test_one_case_end_to_end(lab: Lab) -> None:
-    n = lab.new()
-    assert lab.state(n) == "write"
-    lab.send("write", n, note="wrote it")
-    assert lab.state(n) == "review"
-    lab.send("review", n, "check", note="looks right")
-    assert lab.state(n) == "check"
-    lab.human(n, "send", "you", note="fine by me")
-    assert lab.state(n) == "you"
-    lab.human(n, "accept")
-    assert lab.state(n) == "closed"
-    got = [(e["by"], e["name"], e["from_state"], e["to_state"]) for e in lab.events(n)]
+def test_one_case_end_to_end(bench: Bench) -> None:
+    n = bench.new()
+    assert bench.state(n) == "write"
+    bench.send("write", n, note="wrote it")
+    assert bench.state(n) == "review"
+    bench.send("review", n, "check", note="looks right")
+    assert bench.state(n) == "check"
+    bench.human(n, "send", "you", note="fine by me")
+    assert bench.state(n) == "you"
+    bench.human(n, "accept")
+    assert bench.state(n) == "closed"
+    got = [
+        (e["by"], e["name"], e["from_state"], e["to_state"]) for e in bench.events(n)
+    ]
     assert got == [
         ("write", "write send", "write", "review"),
         ("review", "review send", "review", "check"),
         ("human", "check send", "check", "you"),
         ("human", "you accept", "you", "closed"),
     ]
-    assert [e["note"] for e in lab.events(n)] == [
+    assert [e["note"] for e in bench.events(n)] == [
         "wrote it",
         "looks right",
         "fine by me",
@@ -185,198 +187,200 @@ def test_one_case_end_to_end(lab: Lab) -> None:
     ]
 
 
-def test_new_takes_the_title_from_the_first_line(lab: Lab) -> None:
-    n = lab.new("## Speed up the index\nmore words")
-    case = lab.view_case(n)
+def test_new_takes_the_title_from_the_first_line(bench: Bench) -> None:
+    n = bench.new("## Speed up the index\nmore words")
+    case = bench.view_case(n)
     assert (case["title"], case["body"]) == (
         "Speed up the index",
         "## Speed up the index\nmore words",
     )
 
 
-def test_a_step_back_goes_back_and_next_says_how_many_times(lab: Lab) -> None:
-    n = lab.new()
-    assert "first time" in lab.ok("next", step="write", case=n)
-    lab.send("write", n)
-    lab.send("review", n, "write", note="the test is missing")
-    assert lab.state(n) == "write"
-    line = lab.ok("next", step="write", case=n)
+def test_a_step_back_goes_back_and_next_says_how_many_times(bench: Bench) -> None:
+    n = bench.new()
+    assert "first time" in bench.ok("next", step="write", case=n)
+    bench.send("write", n)
+    bench.send("review", n, "write", note="the test is missing")
+    assert bench.state(n) == "write"
+    line = bench.ok("next", step="write", case=n)
     assert "back here after 1 earlier time(s)" in line
     assert line.strip().endswith("Finish with: flow send FILE")
-    lab.send("write", n)
-    review = lab.ok("next", step="review", case=n)
+    bench.send("write", n)
+    review = bench.ok("next", step="review", case=n)
     assert review.strip().endswith("Finish with: flow send <step> FILE")
 
 
 # ── 누가 무엇을 ──
 
 
-def test_only_the_step_whose_turn_it_is_sends(lab: Lab) -> None:
-    n = lab.new()
-    said = lab.send("review", n, "check", ok=False)
+def test_only_the_step_whose_turn_it_is_sends(bench: Bench) -> None:
+    n = bench.new()
+    said = bench.send("review", n, "check", ok=False)
     assert "is at write, the write room's turn; this is review" in said
-    assert "the write room's turn; this is human" in lab.human(
+    assert "the write room's turn; this is human" in bench.human(
         n, "send", note="x", ok=False
     )
-    lab.send("write", n)
-    lab.send("review", n, "check")
-    assert "the person's turn; this is write" in lab.send("write", n, ok=False)
-    assert lab.state(n) == "check"  # 거절은 아무것도 적지 않는다
-    assert len(lab.events(n)) == 2
+    bench.send("write", n)
+    bench.send("review", n, "check")
+    assert "the person's turn; this is write" in bench.send("write", n, ok=False)
+    assert bench.state(n) == "check"  # 거절은 아무것도 적지 않는다
+    assert len(bench.events(n)) == 2
 
 
-def test_several_destinations_must_be_named_and_be_one_of_them(lab: Lab) -> None:
-    n = lab.new()
-    lab.send("write", n)
-    said = lab.send("review", n, ok=False)
+def test_several_destinations_must_be_named_and_be_one_of_them(bench: Bench) -> None:
+    n = bench.new()
+    bench.send("write", n)
+    said = bench.send("review", n, ok=False)
     assert "review sends to one of: write, check" in said and "it names none" in said
-    said = lab.send("review", n, "you", ok=False)
+    said = bench.send("review", n, "you", ok=False)
     assert "'you' is not one of them" in said
-    lab.send("review", n, "check")
-    assert lab.state(n) == "check"
+    bench.send("review", n, "check")
+    assert bench.state(n) == "check"
 
 
-def test_one_destination_may_be_named_too(lab: Lab) -> None:
-    n = lab.new()
-    lab.send("write", n, "review")
-    assert lab.state(n) == "review"
+def test_one_destination_may_be_named_too(bench: Bench) -> None:
+    n = bench.new()
+    bench.send("write", n, "review")
+    assert bench.state(n) == "review"
 
 
-def test_the_last_step_does_not_send(lab: Lab) -> None:
-    n = lab.new()
-    lab.send("write", n)
-    lab.send("review", n, "check")
-    lab.human(n, "send", "you", note="ok")
-    said = lab.human(n, "send", note="x", ok=False)
+def test_the_last_step_does_not_send(bench: Bench) -> None:
+    n = bench.new()
+    bench.send("write", n)
+    bench.send("review", n, "check")
+    bench.human(n, "send", "you", note="ok")
+    said = bench.human(n, "send", note="x", ok=False)
     assert "you is the last step: accept the task or drop it" in said
 
 
-def test_new_accept_and_drop_are_for_a_person(lab: Lab) -> None:
-    note = lab.note(lab.tmp / "room", "x")
-    assert "only a person starts a task" in lab.refused("new", note, step="write")
-    n = lab.new()
-    assert "only a person drops a task" in lab.refused(
+def test_new_accept_and_drop_are_for_a_person(bench: Bench) -> None:
+    note = bench.note(bench.tmp / "room", "x")
+    assert "only a person starts a task" in bench.refused("new", note, step="write")
+    n = bench.new()
+    assert "only a person drops a task" in bench.refused(
         "drop", note, step="write", case=n
     )
-    assert "only a person accepts a task" in lab.refused("accept", step="write", case=n)
+    assert "only a person accepts a task" in bench.refused(
+        "accept", step="write", case=n
+    )
 
 
-def test_accept_only_at_the_last_step(lab: Lab) -> None:
-    n = lab.new()
-    lab.send("write", n)
-    lab.send("review", n, "check")
-    said = lab.human(n, "accept", ok=False)
+def test_accept_only_at_the_last_step(bench: Bench) -> None:
+    n = bench.new()
+    bench.send("write", n)
+    bench.send("review", n, "check")
+    said = bench.human(n, "accept", ok=False)
     assert "is at check; only the last step (you) accepts" in said
 
 
-def test_drop_closes_from_any_state_with_the_reason(lab: Lab) -> None:
-    n = lab.new()
-    lab.human(n, "drop", note="not needed")
-    assert lab.state(n) == "closed"
-    (e,) = lab.events(n)
+def test_drop_closes_from_any_state_with_the_reason(bench: Bench) -> None:
+    n = bench.new()
+    bench.human(n, "drop", note="not needed")
+    assert bench.state(n) == "closed"
+    (e,) = bench.events(n)
     assert (e["name"], e["note"], e["by"]) == ("write drop", "not needed", "human")
-    assert "is closed" in lab.human(n, "drop", note="again", ok=False)
-    assert "usage: flow drop FILE" in lab.human(n, "drop", ok=False)
+    assert "is closed" in bench.human(n, "drop", note="again", ok=False)
+    assert "usage: flow drop FILE" in bench.human(n, "drop", ok=False)
 
 
-def test_a_closed_case_does_not_move(lab: Lab) -> None:
-    n = lab.new()
-    lab.human(n, "drop", note="no")
-    assert f"case #{n} is closed" in lab.send("write", n, ok=False)
+def test_a_closed_case_does_not_move(bench: Bench) -> None:
+    n = bench.new()
+    bench.human(n, "drop", note="no")
+    assert f"case #{n} is closed" in bench.send("write", n, ok=False)
 
 
-def test_an_empty_or_missing_file_is_refused(lab: Lab) -> None:
-    n = lab.new()
-    assert "is empty" in lab.send("write", n, note="  \n", ok=False)
-    room = lab.tmp / "rooms" / f"{n}-write"
-    assert "cannot read" in lab.refused(
+def test_an_empty_or_missing_file_is_refused(bench: Bench) -> None:
+    n = bench.new()
+    assert "is empty" in bench.send("write", n, note="  \n", ok=False)
+    room = bench.tmp / "rooms" / f"{n}-write"
+    assert "cannot read" in bench.refused(
         "send", "tmp/none.md", step="write", case=n, cwd=room
     )
-    assert lab.state(n) == "write"
+    assert bench.state(n) == "write"
 
 
-def test_an_unknown_step_or_no_case_is_refused(lab: Lab) -> None:
-    assert "unknown step 'nope'" in lab.refused("status", step="nope")
-    assert "there is no case here" in lab.refused("show", step="write")
-    assert "there is no case #9" in lab.refused("show", step="write", case=9)
+def test_an_unknown_step_or_no_case_is_refused(bench: Bench) -> None:
+    assert "unknown step 'nope'" in bench.refused("status", step="nope")
+    assert "there is no case here" in bench.refused("show", step="write")
+    assert "there is no case #9" in bench.refused("show", step="write", case=9)
 
 
-def test_a_bad_flow_file_says_what_is_wrong(lab: Lab) -> None:
+def test_a_bad_flow_file_says_what_is_wrong(bench: Bench) -> None:
     flow = json.loads(json.dumps(FLOW))
     flow["steps"][0]["prompt"] = ""
-    lab.write_flow(flow)
-    assert "Step 1 (write) needs a prompt." in lab.refused("status")
-    (lab.dir / "flow.json").write_text("{")
-    assert "is not JSON" in lab.refused("status")
+    bench.write_flow(flow)
+    assert "Step 1 (write) needs a prompt." in bench.refused("status")
+    (bench.dir / "flow.json").write_text("{")
+    assert "is not JSON" in bench.refused("status")
 
 
 # ── 읽기 ──
 
 
-def test_next_says_nothing_when_it_is_not_the_rooms_turn(lab: Lab) -> None:
-    n = lab.new()
-    assert lab.ok("next", step="review", case=n).startswith("NOTHING")
-    lab.send("write", n)
-    line = lab.ok("next", step="review", case=n)
+def test_next_says_nothing_when_it_is_not_the_rooms_turn(bench: Bench) -> None:
+    n = bench.new()
+    assert bench.ok("next", step="review", case=n).startswith("NOTHING")
+    bench.send("write", n)
+    line = bench.ok("next", step="review", case=n)
     assert line.startswith(f"STEP review — case #{n} Fix the parser; first time.")
 
 
-def test_show_prints_the_task_and_what_was_written(lab: Lab) -> None:
-    n = lab.new()
-    lab.send("write", n, note="patched parse()")
-    shown = lab.ok("show", step="review", case=n)
+def test_show_prints_the_task_and_what_was_written(bench: Bench) -> None:
+    n = bench.new()
+    bench.send("write", n, note="patched parse()")
+    shown = bench.ok("show", step="review", case=n)
     assert "## The task\n# Fix the parser" in shown
     assert "## write — write send (write → review," in shown
     assert "patched parse()" in shown
 
 
-def test_todo_lists_cases_at_a_model_step_oldest_first(lab: Lab) -> None:
-    a, b, c = lab.new(), lab.new(), lab.new()
-    lab.send("write", a)
-    lab.send("review", a, "check")  # 사람의 차례 — todo 에 없다
-    lab.send("write", c)
-    rows = [line.split(" ", 2)[:2] for line in lab.ok("todo").splitlines()]
+def test_todo_lists_cases_at_a_model_step_oldest_first(bench: Bench) -> None:
+    a, b, c = bench.new(), bench.new(), bench.new()
+    bench.send("write", a)
+    bench.send("review", a, "check")  # 사람의 차례 — todo 에 없다
+    bench.send("write", c)
+    rows = [line.split(" ", 2)[:2] for line in bench.ok("todo").splitlines()]
     assert rows == [[str(b), "write"], [str(c), "review"]]
 
 
-def test_status_lists_open_cases_and_all_with_closed(lab: Lab) -> None:
-    a, b = lab.new(), lab.new("Second")
-    lab.human(a, "drop", note="no")
-    assert [r.split()[0] for r in lab.ok("status").splitlines()] == [f"#{b}"]
-    assert len(lab.ok("status", "all").splitlines()) == 2
+def test_status_lists_open_cases_and_all_with_closed(bench: Bench) -> None:
+    a, b = bench.new(), bench.new("Second")
+    bench.human(a, "drop", note="no")
+    assert [r.split()[0] for r in bench.ok("status").splitlines()] == [f"#{b}"]
+    assert len(bench.ok("status", "all").splitlines()) == 2
 
 
-def test_step_text_is_prompt_commands_common_and_rules(lab: Lab) -> None:
-    text = lab.ok("step-text", step="review")
+def test_step_text_is_prompt_commands_common_and_rules(bench: Bench) -> None:
+    text = bench.ok("step-text", step="review")
     assert text.startswith("Review the change.\n\n## Your commands")
     assert "| `flow send write FILE` | write |" in text
     assert "| `flow send check FILE` | check |" in text
     assert "## How a cycle goes" in text
     # 공용 폴더: 절대 경로와 환경 값 이름, 건이 닫혀도 남는다는 것
     assert (
-        f"- {lab.dir / 'shared'} is the flow's shared folder (also in `$FLOW_SHARED`)."
+        f"- {bench.dir / 'shared'} is the flow's shared folder (also in `$FLOW_SHARED`)."
         in text
     )
     assert "it stays when a task closes" in text
     assert text.rstrip().endswith("## Rules for every step\n\nBe brief.")
-    one = lab.ok("step-text", step="write")
+    one = bench.ok("step-text", step="write")
     assert "| `flow send FILE` | review |" in one and "flow send review" not in one
-    assert "a model step" in lab.refused("step-text", step="check")
+    assert "a model step" in bench.refused("step-text", step="check")
 
 
-def test_room_settings_are_the_steps_server_model_and_thinking(lab: Lab) -> None:
-    assert lab.ok("room-settings", step="review").strip() == "local m2 on"
-    assert lab.ok("room-settings", step="write").strip() == "local m off"
+def test_room_settings_are_the_steps_server_model_and_thinking(bench: Bench) -> None:
+    assert bench.ok("room-settings", step="review").strip() == "local m2 on"
+    assert bench.ok("room-settings", step="write").strip() == "local m off"
 
 
-def test_view_has_steps_with_their_cases_and_the_done_column(lab: Lab) -> None:
-    a, b, c = lab.new(), lab.new(), lab.new()
-    lab.send("write", a)
-    lab.send("review", a, "check")
-    lab.human(b, "drop", note="no")
-    v = lab.view()
+def test_view_has_steps_with_their_cases_and_the_done_column(bench: Bench) -> None:
+    a, b, c = bench.new(), bench.new(), bench.new()
+    bench.send("write", a)
+    bench.send("review", a, "check")
+    bench.human(b, "drop", note="no")
+    v = bench.view()
     assert (v["name"], v["running"], v["open"], v["need_you"]) == ("t", False, 2, 1)
-    assert v["shared"] == str(lab.dir / "shared")
+    assert v["shared"] == str(bench.dir / "shared")
     assert [(s["name"], s["to"]) for s in v["steps"]] == [
         ("write", ["review"]),
         ("review", ["write", "check"]),
@@ -388,21 +392,21 @@ def test_view_has_steps_with_their_cases_and_the_done_column(lab: Lab) -> None:
     assert [x["n"] for x in v["done"]] == [b]
 
 
-def test_view_case_says_what_the_person_may_do(lab: Lab) -> None:
-    n = lab.new()
-    v = lab.view_case(n)
+def test_view_case_says_what_the_person_may_do(bench: Bench) -> None:
+    n = bench.new()
+    v = bench.view_case(n)
     assert (v["human"], v["sends"], v["accept"], v["closed"]) == (
         False,
         [],
         False,
         False,
     )
-    lab.send("write", n)
-    lab.send("review", n, "check")
-    v = lab.view_case(n)
+    bench.send("write", n)
+    bench.send("review", n, "check")
+    v = bench.view_case(n)
     assert (v["human"], v["sends"], v["accept"]) == (True, ["you", "write"], False)
-    lab.human(n, "send", "you", note="ok")
-    v = lab.view_case(n)
+    bench.human(n, "send", "you", note="ok")
+    v = bench.view_case(n)
     assert (v["human"], v["sends"], v["accept"]) == (True, [], True)
-    lab.human(n, "accept")
-    assert lab.view_case(n)["closed"] is True
+    bench.human(n, "accept")
+    assert bench.view_case(n)["closed"] is True
