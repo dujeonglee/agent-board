@@ -99,6 +99,8 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 `POST /s/<id>/api/stop`).
 - Drop 은 그 건의 방이 일하고 있으면 같은 길로 멈추고, 다음 바퀴가 방을 지운다.
 - 자기 `flow.json` 이 없어지면(Delete 가 옮겼다) 스스로 끝난다.
+- 보드가 거절하면(4xx·5xx) 문장은 보드가 말한 까닭이다 — `Could not create the room for #<n> <step>: <까닭>`,
+  `Could not open the room …`, `Could not wake …`, 그 밖에는 `The board refused: …`. `Board is not reachable` 은 정말 닿지 못했을 때만.
 - 답을 기다리는 방: agent-cli 의 질문은 런을 막지 않으므로 그 방은 `running`(물은 뒤 런을 끝냄)이나
   `working`(제자리 대기)으로 보고된다. 바퀴는 status 가 아니라 `awaiting_input` 을 본다. 그 건은 `need you` 에 세고,
   흐름 화면의 건 옆과 건 화면에 그 방으로 가는 링크 `waiting for your answer` 를 단다. 답은 그 방의 질문 칸으로만 간다.
@@ -118,21 +120,22 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 ## 흐름 만들기 — 초안
 
-초안은 **하나**, 파일 하나(`flows/.draft/flow.json`, 흐름과 같은 모양). 초안 화면 `/flows/new` 는 브라우저가 그리고
+초안은 **하나**, 파일 하나(`flows/.draft/flow.json`, 흐름과 같은 모양에 초안에만 있는 `writer` — 아래 프롬프트 자동 작성). 초안 화면 `/flows/new` 는 브라우저가 그리고
 고칠 때마다 0.4 초 묶어 통째로 저장한다(`PUT /api/draft`). 검사의 한 문장과 그림은 저장의 답으로만 바뀐다 —
 검사는 `definition.problem` → 없으면 "같은 이름의 흐름(폴더)이 있다".
 
 - 단계 카드: 번호, 이름, Model|You, ↑ ↓ ✕, `Server · model`(새 방 폼과 같은 출처 — 서버마다 방언이 정해진 모델),
   `Thinking`, 프롬프트, `Sends the task to` 체크. 마지막 카드는 언제나 `You · always last`. 새 단계는 위 단계의
   서버·모델·사고를 물려받는다(첫 단계는 기본 서버의 기본 모델).
-- `Create flow`: 검사가 None 일 때만. 흐름 폴더와 `shared/` 를 만들고 `flow.json` 을 옮기고 `.draft` 를 지운다.
+- `Create flow`: 검사가 None 일 때만. 흐름 폴더와 `shared/` 를 만들고 정의(`writer` 를 뺀 것)를 `flow.json` 으로 쓰고 `.draft` 를 지운다.
   흐름은 Stopped 로 생기고 그 흐름 화면으로 간다. Create·Discard·Delete 는 `Origin` 이 꼭 있어야 한다(브라우저만).
 - 같은 초안을 두 곳에서 고치면 나중 저장이 이긴다(보드는 한 사람이 쓴다).
 
 ### 프롬프트 자동 작성
 
-모델 단계 카드의 `Write the prompt from this`(칸이 비면 꺼짐): 칸의 글(하고자 하는 일)을 **그 단계의 서버·모델**로 한 번 물어
-프롬프트로 바꿔 칸에 넣는다. `Undo` 는 누르기 전의 글로 한 번 되돌린다. 보드는 모델과 직접 말하지 않는다:
+모델 단계 카드의 `Write the prompt from this`(칸이 비면 꺼짐): 칸의 글(하고자 하는 일)을 **프롬프트를 쓰는 모델**로 한 번 물어
+프롬프트로 바꿔 칸에 넣는다. 그 모델은 Name 옆의 `Prompt writer`(`Server · model` 과 `Thinking`, 기본은 보드의 기본 서버·기본 모델)로
+고른다 — 초안의 `writer` 에만 있고 흐름의 정의가 아니다(판정이 보지 않고, Create 가 옮기지 않는다). `Undo` 는 누르기 전의 글로 한 번 되돌린다. 보드는 모델과 직접 말하지 않는다:
 
 ```
 agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record-turns --result-file <tmp>/answer.md "<질의>"
@@ -140,9 +143,11 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
 
 - 빈 임시 폴더(`mkdtemp`)에서 돌리고 끝나면 그 폴더를 지운다. `stdin` 은 닫고, 300 초 상한, `--auto-approve` 없음.
 - 답은 `--result-file` 의 원문만 읽는다(성공한 런만 쓴다). 없거나 비면 칸은 그대로 두고 까닭 한 문장.
+  답 끝에 agent-cli 의 끝내는 답 꼬리(`Checked:` / `Not checked:` 두 줄, 그 순서로 맨 끝)가 있으면 뗀다 — 프롬프트가 아니다.
 - 질의는 `flow/write_prompt.md` 를 채운 것: 흐름 이름, 모든 단계(이름·누가·갈 곳), 이 단계와 갈 곳, `rules`, 사용자의 글,
   방의 명령의 정확한 모양(`flow show` 는 인자 없음, FILE 은 방이 `tmp/` 아래에 쓴 글 파일), 공용 폴더. 갈 곳이 여럿이면
-  곳마다 "언제 그곳으로" 의 기준을 요구하고, 지어낸 자리표시자·명령을 금한다. 답은 프롬프트 글만.
+  곳마다 "언제 그곳으로" 의 기준을 요구하고, 사용자의 글은 예시가 아니라 지시로 옮기게 하며, 지어낸 자리표시자·명령을 금한다.
+  답은 프롬프트 글만.
 
 ## 흐름 지우기
 

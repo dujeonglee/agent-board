@@ -40,6 +40,7 @@ def test_a_new_draft_starts_with_a_model_step_and_your_step(board, browser):
     assert _saved(board) == {
         "name": "",
         "rules": "",
+        "writer": {"endpoint": "home", "model": "m", "thinking": "off"},
         "steps": [
             {
                 "name": "",
@@ -58,6 +59,10 @@ def test_a_new_draft_starts_with_a_model_step_and_your_step(board, browser):
         == "You · always last"
     )
     assert page.locator("#check").inner_text() == "Name the flow."
+    # 프롬프트를 쓰는 모델 — Name 옆, 기본은 보드의 기본 서버·기본 모델
+    assert page.locator("select[data-writer] option").all_inner_texts() == ["home · m"]
+    page.check("input[data-writer-think]")
+    assert _wait(lambda: _saved(board)["writer"]["thinking"] == "on")
     assert page.locator("#create").is_disabled()
     assert page.locator(".step").first.locator("select option").all_inner_texts() == [
         "home · m"

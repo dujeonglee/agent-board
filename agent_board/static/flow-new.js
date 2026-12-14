@@ -4,7 +4,9 @@
 (function () {
   "use strict";
   const $root = document.getElementById("draft");
-  let D = null; // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, endpoint, model, thinking, prompt, to}]}
+  // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, endpoint, model, thinking, prompt, to}]} 에
+  // 초안에만 있는 writer(프롬프트를 쓰는 모델 {endpoint, model, thinking}) 하나 — Create 가 흐름에 옮기지 않는다
+  let D = null;
   let CHOICES = []; // [{endpoint, model}] — 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처)
   let DEFAULT = { endpoint: "", model: "" };
   let saved = { check: null, picture: "" };
@@ -24,6 +26,7 @@
     return {
       name: D.name,
       rules: D.rules,
+      writer: D.writer,
       steps: D.steps.map((s) =>
         s.by === "human"
           ? { name: s.name, by: "human", to: s.to }
@@ -73,15 +76,18 @@
     const here = CHOICES.some((c) => c.endpoint === s.endpoint && c.model === s.model);
     return here || !s.model ? CHOICES : [{ endpoint: s.endpoint, model: s.model }].concat(CHOICES);
   }
-  function picker(s, i) {
+  function options(s) {
     const opts = pickList(s).map(
       (c, k) =>
         `<option value="${k}"${c.endpoint === s.endpoint && c.model === s.model ? " selected" : ""}>${esc(c.endpoint + " · " + c.model)}</option>`
     );
     if (!opts.length) opts.push('<option value="">No model — set one in ⚙ admin</option>');
+    return opts.join("");
+  }
+  function picker(s, i) {
     return (
       '<label class="mute" style="font-size:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">Server · model' +
-      `<select data-pick="${i}" style="width:auto;flex:1 1 200px;min-width:0">${opts.join("")}</select>` +
+      `<select data-pick="${i}" style="width:auto;flex:1 1 200px;min-width:0">${options(s)}</select>` +
       `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-think="${i}"${s.thinking === "on" ? " checked" : ""}>Thinking</span></label>`
     );
   }
@@ -120,7 +126,11 @@
     const last = D.steps.length - 1;
     let h =
       '<div class="bar"><h1>New flow</h1></div>' +
-      `<section><div class="fields"><label>Name<input type="text" data-f="name" value="${esc(D.name)}" placeholder="write-up"></label></div></section>` +
+      `<section><div class="fields"><label>Name<input type="text" data-f="name" value="${esc(D.name)}" placeholder="write-up"></label>` +
+      '<label>Prompt writer<span style="display:flex;gap:6px;align-items:center">' +
+      `<select data-writer style="width:auto;flex:1 1 200px;min-width:0">${options(D.writer)}</select>` +
+      `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-writer-think${D.writer.thinking === "on" ? " checked" : ""}>Thinking</span>` +
+      "</span></label></div></section>" +
       '<section><h2>Picture</h2><div id="pic"></div></section>' +
       '<section><h2>Steps</h2><p class="mute" style="margin:0 0 8px">A task goes through the steps from top to bottom. Each model step gets its own room and reads what the steps before it wrote.</p><div class="steps">';
     D.steps.forEach((s, i) => {
@@ -152,7 +162,7 @@
             (prev.has(s) && !writing.has(s) ? `<button data-undo="${i}">Undo</button>` : "") +
             (said.has(s)
               ? `<span class="err">${esc(said.get(s))}</span>`
-              : '<span class="mute" style="font-size:12px">Write what the step should do in a line or two; this step\'s model turns it into a full prompt you can edit.</span>') +
+              : '<span class="mute" style="font-size:12px">Write what the step should do in a line or two; the prompt writer turns it into a full prompt you can edit.</span>') +
             "</div>") +
         `<div data-dests="${i}">${dests(i)}</div>` +
         "</div>";
@@ -233,6 +243,11 @@
         s.endpoint = c.endpoint;
         s.model = c.model;
       }
+    } else if (t.dataset.writer !== undefined) {
+      const c = pickList(D.writer)[+t.value];
+      if (c) D.writer = { ...D.writer, endpoint: c.endpoint, model: c.model };
+    } else if (t.dataset.writerThink !== undefined) {
+      D.writer.thinking = t.checked ? "on" : "off";
     } else if (t.dataset.think) {
       D.steps[+t.dataset.think].thinking = t.checked ? "on" : "off";
     } else if (t.dataset.k === "name") {
@@ -362,9 +377,12 @@
         s.thinking = s.thinking || "off";
       });
       saved = { check: got.check, picture: got.picture };
+      const fresh = !D.writer;
+      D.writer = D.writer || { ...DEFAULT, thinking: "off" }; // 기본은 보드의 기본 서버·기본 모델
       render();
+      if (fresh) saveNow();
     } else {
-      D = { name: "", rules: "", steps: [] };
+      D = { name: "", rules: "", writer: { ...DEFAULT, thinking: "off" }, steps: [] };
       newStep(0);
       D.steps.push({ name: "decide", by: "human", to: [] });
       render();

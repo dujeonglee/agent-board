@@ -162,6 +162,11 @@ def draft_with(
 ):
     f = flow(name="t")
     f["steps"][1]["prompt"] = text  # review: 갈 곳 둘(write, check)
+    f["writer"] = {
+        "endpoint": "local",
+        "model": "m2",
+        "thinking": "on",
+    }  # 프롬프트를 쓰는 모델
     client.put("/api/draft", json=f)
 
 
@@ -227,6 +232,7 @@ def test_the_query_gives_the_flow_and_the_exact_command_shapes(
 def test_a_step_with_one_place_gets_the_short_send(client, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_ANSWER", "x")
     f = flow(name="t")
+    f["writer"] = {"endpoint": "local", "model": "m", "thinking": "off"}
     client.put("/api/draft", json=f)
     client.post("/api/draft/write-prompt", json={"step": 0})
     query = json.loads((tmp_path / "args.json").read_text())["args"][-1]
@@ -296,11 +302,31 @@ def test_the_answers_checked_lines_are_not_part_of_the_prompt(client, monkeypatc
     )
 
 
-def test_the_steps_own_model_writes_the_prompt_today(client, tmp_path, monkeypatch):
+def test_the_prompt_writer_writes_the_prompt_not_the_steps_model(
+    client, tmp_path, monkeypatch
+):
     monkeypatch.setenv("FAKE_ANSWER", "x")
     f = flow(name="t")
     f["writer"] = {"endpoint": "w", "model": "wm", "thinking": "off"}
     client.put("/api/draft", json=f)
     client.post("/api/draft/write-prompt", json={"step": 1})
     args = json.loads((tmp_path / "args.json").read_text())["args"]
-    assert args[1:7] == ["--endpoint", "local", "--model", "m2", "--thinking", "on"]
+    assert args[1:7] == ["--endpoint", "w", "--model", "wm", "--thinking", "off"]
+
+
+def test_without_a_prompt_writer_it_says_so(client):
+    client.put("/api/draft", json=flow(name="t"))
+    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    assert r.json()["detail"] == "Choose the prompt writer's server and model first."
+
+
+def test_the_prompt_writer_is_not_part_of_the_flow(client, tmp_path):
+    f = flow(name="t")
+    f["writer"] = {"endpoint": "w", "model": "wm", "thinking": "off"}
+    assert (
+        client.put("/api/draft", json=f).json()["check"] is None
+    )  # 판정은 보지 않는다
+    client.post("/api/draft/create", headers=ORIGIN)
+    assert json.loads((tmp_path / "flows" / "t" / "flow.json").read_text()) == flow(
+        name="t"
+    )

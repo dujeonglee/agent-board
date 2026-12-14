@@ -1,12 +1,13 @@
 """흐름의 초안 (v1.58.0, 실험 기능) — 초안은 하나이고 파일 하나다: ``<data_dir>/flows/.draft/flow.json``.
 
-모양은 흐름과 같다(:mod:`agent_board.flow.definition`). 초안 화면(``/flows/new``)이 고칠 때마다 통째로 저장하고,
+모양은 흐름과 같고(:mod:`agent_board.flow.definition`), 초안에만 있는 열쇠가 하나 있다: ``writer``(프롬프트를 쓰는
+모델 ``{endpoint, model, thinking}``) — 정의가 아니라 판정이 보지 않고, Create 가 흐름에 옮기지 않는다. 초안 화면(``/flows/new``)이 고칠 때마다 통째로 저장하고,
 저장의 답에 검사의 한 문장과 그림이 온다 — 판정은 여기 하나(``check``)다. 폴더 이름이 이름 규칙에 맞지 않아
 흐름의 목록에는 나오지 않는다.
 
 - ``check``: 정의의 판정(``definition.problem``) → 없으면 같은 이름의 흐름(폴더). 검사 줄·초안 줄·Create 가 함께 쓴다.
 - ``create``: 검사가 None 일 때만, 흐름의 폴더와 공용 폴더(``shared/``)를 만들고 ``flow.json`` 을 옮기고 ``.draft`` 폴더를 지운다.
-- ``write_prompt``: 모델 단계 하나의 "하고자 하는 일" 을 그 단계의 서버·모델로 한 번 물어 프롬프트로 바꾼다 —
+- ``write_prompt``: 모델 단계 하나의 "하고자 하는 일" 을 ``writer`` 로 한 번 물어 프롬프트로 바꾼다 —
   보드는 모델과 직접 말하지 않고 ``agent-cli run`` 을 빈 임시 폴더에서 한 번 띄운다(끝나면 그 폴더를 지운다).
 """
 
@@ -23,6 +24,7 @@ from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE, HUMAN, destinations, problem
 from agent_board.flow_env import SHARED_DIR
 
+WRITER = "writer"  # 초안에만 있는 열쇠 — 프롬프트를 쓰는 모델
 DRAFT = (
     ".draft"  # 초안의 폴더 — 이름 규칙(점으로 시작할 수 없다)에 맞지 않아 흐름이 아니다
 )
@@ -80,7 +82,12 @@ def create(config: Config) -> str:
     folder = config.flows_root / flow["name"]
     folder.mkdir()
     (folder / SHARED_DIR).mkdir()  # 흐름의 공용 폴더
-    path(config).replace(folder / FLOW_FILE)
+    defined = {
+        k: v for k, v in flow.items() if k != WRITER
+    }  # 프롬프트를 쓰는 모델은 정의가 아니다
+    (folder / FLOW_FILE).write_text(
+        json.dumps(defined, indent=2, ensure_ascii=False) + "\n"
+    )
     discard(config)
     return flow["name"]
 
@@ -134,7 +141,7 @@ def without_checked_lines(answer: str) -> str:
 
 
 def write_prompt(config: Config, i: int) -> str:
-    """초안의 단계 i 의 글을 그 단계의 서버·모델로 프롬프트로 바꾼다 → 그 글. 못 하면 `DraftProblem`.
+    """초안의 단계 i 의 글을 프롬프트를 쓰는 모델(``writer``)로 프롬프트로 바꾼다 → 그 글. 못 하면 `DraftProblem`.
 
     `agent-cli run` 한 번: 빈 임시 폴더에서(읽을 것이 없다), 턴 상한, `--result-file` 의 답 원문만 읽는다.
     `--auto-approve` 는 주지 않는다 — 확인이 필요한 명령은 묻는 사람이 없어 거절된다."""
@@ -147,19 +154,24 @@ def write_prompt(config: Config, i: int) -> str:
         raise DraftProblem("Only a model step has a prompt.")
     if not str(step.get("prompt") or "").strip():
         raise DraftProblem("Write what the step should do first.")
-    if not step.get("endpoint") or not step.get("model"):
-        raise DraftProblem("Choose the step's server and model first.")
+    writer = flow.get(WRITER)
+    if (
+        not isinstance(writer, dict)
+        or not writer.get("endpoint")
+        or not writer.get("model")
+    ):
+        raise DraftProblem("Choose the prompt writer's server and model first.")
     work = Path(tempfile.mkdtemp(prefix="agent-board-prompt-"))
     answer = work / "answer.md"
     cmd = [
         config.agent_cli_bin,
         "run",
         "--endpoint",
-        str(step["endpoint"]),
+        str(writer["endpoint"]),
         "--model",
-        str(step["model"]),
+        str(writer["model"]),
         "--thinking",
-        "on" if step.get("thinking") == "on" else "off",
+        "on" if writer.get("thinking") == "on" else "off",
         "--max-turns",
         str(WRITE_TURNS),
         "--no-record-turns",
