@@ -445,6 +445,7 @@ class TestSpawnEnvironment:
         assert env["FLOW_NAME"] == "agent-cli"
         assert env["FLOW_STEP"] == "review"
         assert env["FLOW_CASE"] == "3"
+        assert env["FLOW_SHARED"] == str(cfg.flows_root / "agent-cli" / "shared")
         assert env["AGENT_BOARD_FLOWS"] == str(cfg.flows_root)
         assert env["PATH"].split(os.pathsep)[0] == str(cfg.flow_bin)
         assert sorted(p.name for p in cfg.flow_bin.iterdir()) == ["flow"]

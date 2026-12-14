@@ -352,6 +352,12 @@ def test_step_text_is_prompt_commands_common_and_rules(lab: Lab) -> None:
     assert "| `flow send write FILE` | write |" in text
     assert "| `flow send check FILE` | check |" in text
     assert "## How a cycle goes" in text
+    # 공용 폴더: 절대 경로와 환경 값 이름, 건이 닫혀도 남는다는 것
+    assert (
+        f"- {lab.dir / 'shared'} is the flow's shared folder (also in `$FLOW_SHARED`)."
+        in text
+    )
+    assert "it stays when a task closes" in text
     assert text.rstrip().endswith("## Rules for every step\n\nBe brief.")
     one = lab.ok("step-text", step="write")
     assert "| `flow send FILE` | review |" in one and "flow send review" not in one
@@ -370,6 +376,7 @@ def test_view_has_steps_with_their_cases_and_the_done_column(lab: Lab) -> None:
     lab.human(b, "drop", note="no")
     v = lab.view()
     assert (v["name"], v["running"], v["open"], v["need_you"]) == ("t", False, 2, 1)
+    assert v["shared"] == str(lab.dir / "shared")
     assert [(s["name"], s["to"]) for s in v["steps"]] == [
         ("write", ["review"]),
         ("review", ["write", "check"]),

@@ -1,6 +1,6 @@
 Do not use any tool. Answer with the prompt text only: no preamble, no closing remark, no code fence.
 
-You write the prompt for one model step of a flow. A flow passes a task through its steps in order. Each model step works in its own room: a fresh folder that holds only STEP.md and tmp/. The room reads the task and what the earlier steps wrote, does its part, and sends the task on. Nothing else passes between rooms; files a room makes stay in its folder.
+You write the prompt for one model step of a flow. A flow passes a task through its steps in order. Each model step works in its own room: a fresh folder that holds only STEP.md and tmp/. The room reads the task and what the earlier steps wrote, does its part, and sends the task on. A room's folder is removed when the task closes. The flow also has one shared folder, in the environment value FLOW_SHARED: every step and every task of the flow uses it and it stays, so a step puts there what another step or a later task should find (for example a script that one step writes and another runs). Apart from that folder, only what a step sends passes between rooms.
 
 The flow: $flow
 Its steps, in order:

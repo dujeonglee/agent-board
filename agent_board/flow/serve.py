@@ -325,6 +325,7 @@ def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
     )
     steps = (
         "<section><details><summary>Steps and prompts</summary>"
+        f"<p class='mute' style='font-size:13px;margin:4px 0'>Shared folder: {escape(s['shared'])}</p>"
         f"{picture(s['steps'])}{notes}"
         "<p class='mute' style='font-size:13px;margin:4px 0 0'>To change the steps, make a new flow.</p>"
         "</details></section>"

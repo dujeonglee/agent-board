@@ -120,6 +120,7 @@ def test_create_needs_a_browser_and_a_ready_draft(client, tmp_path):
     made = tmp_path / "flows" / "t"
     assert json.loads((made / "flow.json").read_text()) == flow(name="t")
     assert not (made / "state" / "started").exists()  # Stopped 로 생긴다
+    assert (made / "shared").is_dir()  # 흐름의 공용 폴더
     assert not (tmp_path / "flows" / ".draft").exists()  # 초안은 없어진다
     assert client.get("/api/draft").json()["flow"] is None
     r = client.post("/api/draft/create", headers=ORIGIN)
@@ -217,6 +218,7 @@ def test_the_query_gives_the_flow_and_the_exact_command_shapes(
     assert "`flow send <step> FILE`, where <step> is one of: write, check." in query
     assert "FILE is a text file the room writes under tmp/" in query
     assert "when to send it there: write, check." in query
+    assert "one shared folder, in the environment value FLOW_SHARED" in query
     assert "Do not invent placeholders such as TASK_ID, TASK_DIR or DRAFT_PATH" in query
     assert "$" not in query  # 채우지 못한 자리가 없다
 

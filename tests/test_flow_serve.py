@@ -231,6 +231,7 @@ def test_the_flow_screen_follows_the_mockup(lab: Lab, serve: Serve) -> None:
     assert "<b>4. you</b> <span class='mute'>you · sends to the end</span>" in screen
     assert "<pre>Review the change.</pre>" in screen
     assert "To change the steps, make a new flow." in screen
+    assert f"Shared folder: {lab.dir / 'shared'}</p>" in screen
 
 
 def test_stopped_hides_the_sentence_unless_it_carries_a_note(
@@ -443,6 +444,9 @@ def test_a_new_room_gets_the_steps_settings_and_step_md(lab: Lab) -> None:
     ws = Path(post["workspace"])
     assert (ws / "STEP.md").read_text() == lab.ok("step-text", step="review")
     assert sorted(p.name for p in ws.iterdir()) == ["STEP.md", "tmp"]  # repo/ 없음
+    assert (
+        lab.dir / "shared"
+    ).is_dir()  # 흐름의 공용 폴더 — 없으면 방을 준비할 때 만든다
     assert f"POST /api/posts/{post['post_id']}/open" in rb.requests
     assert rb.bodies[f"/s/{post['post_id']}/api/input"] == {
         "kind": "chat",

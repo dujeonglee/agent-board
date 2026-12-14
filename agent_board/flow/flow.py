@@ -19,6 +19,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from string import Template
 
 from agent_board.flow.definition import (
     CLOSED,
@@ -29,7 +30,7 @@ from agent_board.flow.definition import (
     problem,
 )
 from agent_board.flow.ledger import Ledger, Moved
-from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
+from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, SHARED_DIR, STEP_ENV
 
 COMMON = (
     Path(__file__).resolve().parent / "common.md"
@@ -59,6 +60,9 @@ STEPS = FLOW["steps"]
 STEP = {s["name"]: s for s in STEPS}
 INDEX = {s["name"]: i for i, s in enumerate(STEPS)}
 LAST = STEPS[-1]["name"]
+SHARED = (
+    DIR / SHARED_DIR
+)  # 흐름의 공용 폴더 — 모든 단계·모든 건이 함께 쓰고, 건이 닫혀도 남는다(엔진은 읽지 않는다)
 
 ACTOR = os.environ.get(STEP_ENV, "")  # 단계 이름(그 단계의 방) 또는 human
 if ACTOR and ACTOR != HUMAN and ACTOR not in STEP:
@@ -245,7 +249,7 @@ def cmd_step_text(_args) -> None:
     parts = [
         STEP[ACTOR]["prompt"].strip(),
         "## Your commands\n\n| command | the task then goes to |\n|---|---|\n" + rows,
-        COMMON.read_text().strip(),
+        Template(COMMON.read_text()).substitute(shared=str(SHARED)).strip(),
     ]
     if str(FLOW.get("rules", "")).strip():
         parts.append("## Rules for every step\n\n" + FLOW["rules"].strip())
@@ -271,6 +275,7 @@ def cmd_view(_args) -> None:
     view = {
         "name": NAME,
         "running": (DIR / "state" / "started").is_file(),
+        "shared": str(SHARED),
         "steps": [
             {
                 "name": s["name"],

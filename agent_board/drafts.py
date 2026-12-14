@@ -5,7 +5,7 @@
 흐름의 목록에는 나오지 않는다.
 
 - ``check``: 정의의 판정(``definition.problem``) → 없으면 같은 이름의 흐름(폴더). 검사 줄·초안 줄·Create 가 함께 쓴다.
-- ``create``: 검사가 None 일 때만, 흐름의 폴더를 만들고 ``flow.json`` 을 옮기고 ``.draft`` 폴더를 지운다.
+- ``create``: 검사가 None 일 때만, 흐름의 폴더와 공용 폴더(``shared/``)를 만들고 ``flow.json`` 을 옮기고 ``.draft`` 폴더를 지운다.
 - ``write_prompt``: 모델 단계 하나의 "하고자 하는 일" 을 그 단계의 서버·모델로 한 번 물어 프롬프트로 바꾼다 —
   보드는 모델과 직접 말하지 않고 ``agent-cli run`` 을 빈 임시 폴더에서 한 번 띄운다(끝나면 그 폴더를 지운다).
 """
@@ -21,6 +21,7 @@ from string import Template
 
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE, HUMAN, destinations, problem
+from agent_board.flow_env import SHARED_DIR
 
 DRAFT = (
     ".draft"  # 초안의 폴더 — 이름 규칙(점으로 시작할 수 없다)에 맞지 않아 흐름이 아니다
@@ -78,6 +79,7 @@ def create(config: Config) -> str:
         raise DraftProblem(why)
     folder = config.flows_root / flow["name"]
     folder.mkdir()
+    (folder / SHARED_DIR).mkdir()  # 흐름의 공용 폴더
     path(config).replace(folder / FLOW_FILE)
     discard(config)
     return flow["name"]

@@ -15,7 +15,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
+from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, SHARED_DIR, STEP_ENV
 
 WAKE = "Read STEP.md and run one cycle."
 READY_S = 30  # 새 방이 뜨기를 기다리는 상한
@@ -82,7 +82,7 @@ def command(
 def new_room(url: str, name: str, step: str, case: int) -> str:
     """흐름의 방 하나를 만들고 준비해 띄운다 → 글 id. 서버·모델·사고는 그 단계의 값(`flow room-settings`).
 
-    준비: 방 폴더에 `STEP.md`(`flow step-text`)와 `tmp/`. 방은 준비될 때까지 기다린다. 못 하면 `RoomError`."""
+    준비: 방 폴더에 `STEP.md`(`flow step-text`)와 `tmp/`, 흐름의 공용 폴더(없으면). 방은 준비될 때까지 기다린다. 못 하면 `RoomError`."""
     settings = command(name, "room-settings", step=step)
     if settings.returncode != 0:
         raise RoomError(settings.stderr.strip().removeprefix("flow: "))
@@ -100,6 +100,9 @@ def new_room(url: str, name: str, step: str, case: int) -> str:
     )
     post_id, ws = post["post_id"], Path(post["workspace"])
     (ws / "tmp").mkdir(parents=True, exist_ok=True)
+    (flow_dir(name) / SHARED_DIR).mkdir(
+        exist_ok=True
+    )  # 흐름의 공용 폴더 — 흐름이 생길 때 만들지만, 없으면 여기서
     text = command(name, "step-text", step=step, case=case, cwd=ws)
     if text.returncode != 0:
         raise RoomError(text.stderr.strip().removeprefix("flow: "))
