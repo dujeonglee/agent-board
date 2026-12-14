@@ -649,8 +649,9 @@ def test_write_is_off_for_a_step_without_text(tmp_path, lab):
     )
 
 
-def test_the_flow_making_room_asks_for_approval_today(tmp_path, lab):
+def test_the_flow_making_room_approves_on_its_own(tmp_path, lab):
+    """만드는 방은 흐름의 방처럼 자동 승인 — 폼이 끄라고 보내도 앞선다(방이 쓴 것은 확인 화면이 사람의 문)."""
     c = TestClient(_app(tmp_path), base_url=BOARD_URL)
-    room = new_draft(c).json()["room"]
+    room = new_draft(c, knobs={"model": "m", "auto_approve": False}).json()["room"]
     post = next(p for p in c.get("/api/posts").json() if p["post_id"] == room)
-    assert "auto_approve" not in post["knobs"]
+    assert post["knobs"]["auto_approve"] is True

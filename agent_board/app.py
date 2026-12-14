@@ -625,7 +625,9 @@ def create_app(
         post = await create_post(
             NewPost(
                 topic=body.topic.strip() or f"New flow {body.name}",
-                knobs=body.knobs,
+                # 만드는 방은 사람이 승인을 누르는 방이 아니다 — 흐름의 방(dispatch)과 같이 자동 승인, 폼의 값보다 앞선다.
+                # 방이 쓴 스크립트는 사람이 Create 확인 화면에서 읽는다
+                knobs={**body.knobs, "auto_approve": True},
                 endpoint=body.endpoint,
             )
         )
