@@ -609,3 +609,36 @@ def test_the_flow_screen_refuses_a_form_from_another_site(tmp_path):
         assert started.exists()
     finally:
         serve.close()
+
+
+# ── 답을 기다리는 방 (명세 7-2) ──
+
+
+class AskingBoard(RoomBoard):
+    """건 1 의 write 방이 사람에게 물어 답을 기다린다 — 런은 끝나 status 는 running, awaiting_input 은 참."""
+
+    def __init__(self, workspaces: Path) -> None:
+        super().__init__(workspaces)
+        self.created.append(
+            {
+                "post_id": "p7",
+                "topic": "t #1 write",
+                "flow": {"name": "t", "step": "write", "case": 1},
+                "status": "running",
+                "awaiting_input": True,
+            }
+        )
+
+
+def test_a_room_waiting_for_an_answer_is_woken_today(lab: Lab) -> None:
+    ab = AskingBoard(lab.tmp / "ws")
+    lab.board_url = ab.url
+    lab.new()
+    serve = Serve(lab)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_for("Woke #1 write")
+    finally:
+        serve.close()
+        ab.close()
+    assert "POST /s/p7/api/input" in ab.requests
