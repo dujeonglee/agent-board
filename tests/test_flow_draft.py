@@ -281,8 +281,15 @@ TAIL = (
 )
 
 
-def test_the_answers_checked_lines_stay_in_the_prompt_today(client, monkeypatch):
+def test_the_answers_checked_lines_are_not_part_of_the_prompt(client, monkeypatch):
+    """agent-cli 의 끝내는 답 꼬리(Checked / Not checked 두 줄)는 프롬프트가 아니다 — 그 순서로 맨 끝일 때만 뗀다."""
     monkeypatch.setenv("FAKE_ANSWER", TAIL)
     draft_with(client)
     got = client.post("/api/draft/write-prompt", json={"step": 1}).json()["prompt"]
-    assert got == TAIL.strip()
+    assert got == "You review the change."
+    # 한 줄만 있거나 순서가 다르면 꼬리가 아니다 — 그대로 둔다
+    odd = "You review.\nNot checked: x\nChecked: y"
+    monkeypatch.setenv("FAKE_ANSWER", odd)
+    assert (
+        client.post("/api/draft/write-prompt", json={"step": 1}).json()["prompt"] == odd
+    )

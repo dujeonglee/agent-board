@@ -118,6 +118,21 @@ def query(flow: dict, i: int) -> str:
     )
 
 
+def without_checked_lines(answer: str) -> str:
+    """답 끝의 `Checked:` / `Not checked:` 두 줄을 뗀다 — 그 둘이 그 순서로 맨 끝에 있을 때만.
+
+    agent-cli 의 끝내는 호출(`complete`, tools/virtual.py)은 일에 기댄 답이면 끝에 이 고정 틀 두 줄을 붙이라고 한다.
+    `--result-file` 은 그 답 원문이라 두 줄이 프롬프트 칸에 섞여 들어왔다. 프롬프트가 아니라 답의 꼬리다."""
+    lines = answer.rstrip().splitlines()
+    if (
+        len(lines) >= 2
+        and lines[-1].startswith("Not checked:")
+        and lines[-2].startswith("Checked:")
+    ):
+        return "\n".join(lines[:-2]).rstrip()
+    return answer.strip()
+
+
 def write_prompt(config: Config, i: int) -> str:
     """초안의 단계 i 의 글을 그 단계의 서버·모델로 프롬프트로 바꾼다 → 그 글. 못 하면 `DraftProblem`.
 
@@ -169,7 +184,7 @@ def write_prompt(config: Config, i: int) -> str:
             ) from None
         except OSError as e:
             raise DraftProblem(f"agent-cli could not start: {e}") from None
-        text = answer.read_text().strip() if answer.is_file() else ""
+        text = without_checked_lines(answer.read_text()) if answer.is_file() else ""
         if not text:
             said = (out.stderr or out.stdout).strip().splitlines()
             tail = f": {said[-1]}" if said else ""
