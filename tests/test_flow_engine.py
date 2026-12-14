@@ -1677,3 +1677,14 @@ def test_description_is_the_latest_text_of_any_destination(lab: Lab) -> None:
     lab.ci()
     lab.human(1, "accept")
     assert json.loads(seen.read_text())["description"] == "patched"
+
+
+def test_init_reads_a_seed_like_an_option_today(lab: Lab) -> None:
+    """`forge init` 의 clone 이 "-" 로 시작하는 seed 를 git 옵션으로 넘긴다 — 저장소 자리에 흐름의 repo.git 이 온다."""
+    shutil.rmtree(lab.dir / "repo.git")
+    toml = lab.dir / "lab.toml"
+    seed = json.dumps(str(lab.tmp / "seed"))
+    toml.write_text(toml.read_text().replace(seed, json.dumps("--upload-pack=true")))
+    out = lab.forge("init")
+    assert out.returncode != 0
+    assert f"repository '{lab.dir / 'repo.git'}' does not exist" in out.stderr
