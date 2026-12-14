@@ -693,3 +693,34 @@ def test_an_edited_flow_folders_label_wins(lab: Lab, serve: Serve) -> None:
     lab.to_review(1, FIX)
     lab.to_approve(1)
     assert ">Send back &lt;b&gt;</button>" in serve.get("/case/1")
+
+
+# ── 흐름 지우기 (4b-1) ───────────────────────────────────────────────────
+
+
+def test_the_flow_screen_asks_for_the_name_before_deleting(
+    lab: Lab, serve: Serve
+) -> None:
+    html = serve.get("/")
+    assert "<a class='mute' href='/f/t/?delete=1'>Delete flow…</a>" in html
+    asking = serve.get("/?delete=1&error=Type+t+to+delete+it")
+    assert "Type the flow's name to confirm." in asking
+    assert "<form class='btns' method='post' action='/f/t/delete'>" in asking
+    assert "<input name='name' placeholder='t'" in asking
+    assert "<span class='err'>Type t to delete it</span>" in asking
+    assert "location.reload" not in asking  # 이름을 쓰는 동안 다시 그리지 않는다
+
+
+def test_an_instance_ends_when_its_lab_toml_is_gone(lab: Lab, serve: Serve) -> None:
+    (lab.dir / "lab.toml").unlink()
+    serve.call("POST", "/start")  # 바퀴를 깨운다 — 다음 바퀴가 본다
+    serve.proc.wait(timeout=15)
+    assert not (lab.dir / "serve.json").exists()
+
+
+def test_a_disabled_button_looks_disabled_even_when_primary(
+    lab: Lab, serve: Serve
+) -> None:
+    """꺼진 버튼은 시안의 꺼진 버튼처럼(흐린 보통 버튼) — `primary` 여도 파랗지 않다(초안 화면도 같은 판 스타일)."""
+    style = "button:disabled, button.primary:disabled { background:var(--panel)"
+    assert style in serve.get("/")

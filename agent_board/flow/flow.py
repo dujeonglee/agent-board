@@ -706,7 +706,7 @@ def cmd_init(_args) -> None:
     if not REPO.exists():
         subprocess.run(
             ["git", "clone", "-q", "--bare", "--single-branch", "--branch", BASE]
-            + [LAB["seed"], str(REPO)],
+            + ["--", LAB["seed"], str(REPO)],  # "-" 로 시작하는 주소가 옵션이 되지 않게
             check=True,
         )
     print(

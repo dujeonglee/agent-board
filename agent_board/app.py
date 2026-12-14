@@ -14,6 +14,7 @@ import shutil
 import sys
 import threading
 import time
+import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -21,6 +22,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import (
     FileResponse,
+    HTMLResponse,
     JSONResponse,
     RedirectResponse,
     StreamingResponse,
@@ -31,6 +33,7 @@ from pydantic import BaseModel
 from agent_board import (
     __version__,
     admin,
+    drafts,
     instances,
     knobs_spec,
     models_registry,
@@ -40,6 +43,7 @@ from agent_board import (
 from agent_board import clone as clone_mod
 from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
+from agent_board.flow_env import name_problem
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
     KeepAliveManager,
@@ -250,6 +254,16 @@ class NewPost(BaseModel):
     endpoint: str | None = None
     # 흐름의 방이면 그 소속 (v1.51.0) — 흐름 인스턴스가 방을 만들 때 준다. 일반 글은 없다.
     flow: FlowRef | None = None
+
+
+class NewDraft(BaseModel):
+    """흐름의 초안 (v1.56.0) — 보통의 새 방 폼(주제·서버·모델·노브)에 흐름의 이름과 템플릿을 더한 것."""
+
+    name: str
+    template: str
+    topic: str = ""
+    knobs: dict = {}
+    endpoint: str | None = None
 
 
 class ForceActive(BaseModel):
@@ -587,6 +601,168 @@ def create_app(
     @app.get("/api/flows")
     async def list_flows():
         return await flows.rows()
+
+    # ── 흐름의 초안 (v1.56.0) — 흐름을 만드는 방의 작업 폴더 `draft/`. 보드는 저장하지 않는다(파일에서 그린다).
+    @app.get("/api/drafts")
+    async def list_drafts():
+        return {
+            "templates": drafts.templates(),
+            "drafts": drafts.rows(config, store.list_posts()),
+        }
+
+    @app.post("/api/drafts")
+    async def new_draft(body: NewDraft):
+        """`+ New flow` — 보통의 방을 만들고 그 작업 폴더에 템플릿에서 초안을 시작한다. 못 하면 방을 되돌린다."""
+        why = drafts.taken(config, body.name)
+        if why:  # 이름 규칙이면 400, 같은 이름이면 409
+            code = 400 if name_problem("flow name", body.name) else 409
+            raise HTTPException(status_code=code, detail=why)
+        if body.template not in drafts.templates():
+            raise HTTPException(
+                status_code=400,
+                detail=f"There is no flow template named {body.template}",
+            )
+        post = await create_post(
+            NewPost(
+                topic=body.topic.strip() or f"New flow {body.name}",
+                knobs=body.knobs,
+                endpoint=body.endpoint,
+            )
+        )
+        given = {
+            "template": body.template,
+            "name": body.name,
+            "seed": "",
+            "base": "",
+            "rooms": {
+                "endpoint": post["endpoint"],
+                "model": post["knobs"]["model"],
+                "thinking": post["knobs"].get("thinking", "off"),
+                "roles": {},
+            },
+        }
+        folder = drafts.folder_of(config, post["post_id"])
+        try:
+            await asyncio.to_thread(drafts.run, folder, "start", given)
+        except drafts.DraftProblem as e:
+            await delete_post(post["post_id"])
+            raise HTTPException(status_code=400, detail=str(e)) from None
+        return drafts.rows(config, [store.get(post["post_id"])])[0]
+
+    def _draft_folder(room: str):
+        folder = drafts.folder_of(config, room)
+        if store.get(room) is None or not (folder / "steps.json").is_file():
+            raise HTTPException(status_code=404, detail="no such draft")
+        return folder
+
+    def _draft_page(room: str, folder, sel: int, error: str = "", opened: str = ""):
+        names, _default = models_registry.server_names(config.agent_cli_config_json)
+        servers = {  # 방의 서버·모델 선택지 — 새 방 폼과 같이 방언이 정해진 모델만
+            name: [
+                m["id"]
+                for m in models_registry.list_models(config.models_json, name)
+                if m["dialect"]
+            ]
+            for name in names
+        }
+        name = json.loads((folder / "steps.json").read_text())["name"]
+        given = {
+            "base": f"/draft/{room}",
+            "sel": sel,
+            "error": error,
+            "open": opened,
+            "servers": servers,
+            "taken": drafts.taken(config, name)
+            or "",  # Create 한 뒤 — Create 는 그 문장으로 꺼진다
+        }
+        try:
+            got = drafts.run(folder, "page", given)
+        except drafts.DraftProblem as e:
+            raise HTTPException(status_code=500, detail=str(e)) from None
+        return HTMLResponse(got["html"], status_code=409 if error else 200)
+
+    @app.get("/draft/{room}")
+    async def draft_root(room: str):
+        _draft_folder(room)
+        return RedirectResponse(f"/draft/{room}/")
+
+    @app.get("/draft/{room}/")
+    async def draft_screen(room: str, sel: int = 0, open: str = ""):
+        folder = _draft_folder(room)
+        return await asyncio.to_thread(_draft_page, room, folder, sel, "", open)
+
+    @app.post("/draft/{room}/edit")
+    async def draft_edit(room: str, request: Request):
+        """화면의 고침 하나 — 폼을 초안의 고침(`draft … edit`)으로 넘기고 그 단계로 다시 그린다."""
+        folder = _draft_folder(room)
+        form = await request.form()
+        op = {k: v for k, v in form.items() if k not in ("back", "has_back")}
+        if "has_back" in form:  # 판정 단계의 되돌림 칸 — 하나도 고르지 않았으면 빈 목록
+            op["back"] = form.getlist("back")
+        sel = int(op.get("sel") or 0)
+        try:
+            got = await asyncio.to_thread(drafts.run, folder, "edit", op)
+        except drafts.DraftProblem as e:
+            return await asyncio.to_thread(_draft_page, room, folder, sel, str(e))
+        opened = "settings" if op.get("op") == "settings" else ""
+        return RedirectResponse(
+            f"/draft/{room}/?sel={got['sel']}" + (f"&open={opened}" if opened else ""),
+            status_code=303,
+        )
+
+    def _confirm_page(room: str, folder, error: str = ""):
+        given = {"base": f"/draft/{room}", "error": error}
+        try:
+            got = drafts.run(folder, "confirm", given)
+        except drafts.DraftProblem as e:
+            raise HTTPException(status_code=500, detail=str(e)) from None
+        return HTMLResponse(got["html"], status_code=409 if error else 200)
+
+    def _need_origin(request: Request) -> None:
+        """사람만 하는 요청(Create·Delete) — 브라우저의 폼이어야 한다(`Origin` 이 꼭 있다)."""
+        why = refusal(
+            request.method,
+            request.headers.get("host"),
+            request.headers.get("origin"),
+            allowed_hosts(config.allowed_hosts),
+            need_origin=True,
+        )
+        if why is not None:
+            raise HTTPException(status_code=403, detail=why)
+
+    @app.get("/draft/{room}/create")
+    async def draft_confirm(room: str):
+        folder = _draft_folder(room)
+        return await asyncio.to_thread(_confirm_page, room, folder)
+
+    @app.post("/draft/{room}/create")
+    async def draft_create(room: str, request: Request):
+        """Create flow — 사람만(브라우저의 폼). 흐름은 Stopped 로 생기고 목록으로 돌아간다."""
+        _need_origin(request)
+        folder = _draft_folder(room)
+        try:
+            await asyncio.to_thread(drafts.create, config, folder)
+        except drafts.DraftProblem as e:
+            return await asyncio.to_thread(_confirm_page, room, folder, str(e))
+        return RedirectResponse("/", status_code=303)
+
+    @app.post("/f/{name}/delete")
+    async def flow_delete(name: str, request: Request):
+        """Delete flow — 사람만(브라우저의 폼, 흐름 화면에서 이름을 다시 적는다). 차례로: Stop(일하던 방·스크립트까지)
+        → 인스턴스 종료 → 그 흐름의 방(글의 `flow.name` 이 이 흐름인 것만)을 지움 → 폴더를 flows/.trash/ 로."""
+        _need_origin(request)
+        if name not in flows.names():
+            raise HTTPException(status_code=404, detail="no such flow")
+        typed = str((await request.form()).get("name", "")).strip()
+        if typed != name:
+            why = urllib.parse.quote(f"Type {name} to delete it")
+            return RedirectResponse(f"/f/{name}/?delete=1&error={why}", status_code=303)
+        await flows.end(name)
+        for post in store.list_posts():
+            if post.flow and post.flow.get("name") == name:
+                await delete_post(post.post_id)
+        await asyncio.to_thread(flows.to_trash, name)
+        return RedirectResponse("/", status_code=303)
 
     @app.get("/f/{name}")
     async def flow_root(name: str):

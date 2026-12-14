@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import os
 import shutil
@@ -19,6 +20,7 @@ from fastapi.testclient import TestClient
 from test_app import FakeKeepalive, FakeOrch, _registry
 from test_flow_engine import FIX, Lab
 
+from agent_board import drafts as drafts_mod
 from agent_board import flows as flows_mod
 from agent_board import instances
 from agent_board.app import create_app
@@ -206,3 +208,326 @@ def test_f_goes_through_the_board_under_the_caddy_gateway_too(tmp_path, lab):
     assert (
         "action='/f/t/start'" in TestClient(app, base_url=BOARD_URL).get("/f/t/").text
     )
+
+
+# ── 흐름 만들기 (4b-1) ───────────────────────────────────────────────────
+
+
+def new_draft(c: TestClient, **more):
+    body = {"name": "wifi", "template": "code-improve", "knobs": {"model": "m"}, **more}
+    return c.post("/api/drafts", json=body)
+
+
+def test_new_flow_makes_a_room_with_a_draft_from_the_template(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    assert c.get("/draft/p1/").status_code == 404  # 화면은 다음 커밋
+    r = new_draft(c, topic="")
+    assert r.status_code == 200, r.text
+    row = r.json()
+    room = row["room"]
+    assert row == {
+        "room": room,
+        "room_title": "New flow wifi",
+        "name": "wifi",
+        "template": "code-improve",
+        "ok": False,
+        "said": "set the git address and the base branch in Flow settings",
+        "url": f"/draft/{room}/",
+        "create_url": f"/draft/{room}/create",
+    }
+    folder = tmp_path / "ws" / room / "draft"
+    assert (folder / "steps.json").is_file() and (
+        folder / "flow" / "flow.toml"
+    ).is_file()
+    lab_toml = (folder / "lab.toml").read_text()
+    assert 'model = "m"' in lab_toml and 'endpoint = "home"' in lab_toml
+    got = c.get("/api/drafts").json()
+    assert got["templates"] == ["code-improve", "test-reinforce"]
+    assert got["drafts"] == [row]
+    assert room in [p["post_id"] for p in c.get("/api/posts").json()]  # 보통의 방
+
+
+@pytest.mark.parametrize(
+    ("more", "code", "said"),
+    [
+        ({"name": "Bad Name"}, 400, "lowercase letters, digits and dashes"),
+        ({"name": "t"}, 409, "There is already a flow named t"),
+        ({"template": "nope"}, 400, "There is no flow template named nope"),
+    ],
+)
+def test_new_flow_refuses_a_bad_name_or_template(tmp_path, lab, more, code, said):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    r = new_draft(c, **more)
+    assert r.status_code == code and said in r.text
+    assert c.get("/api/posts").json() == []  # 방을 만들지 않는다
+
+
+def ready_draft(c: TestClient, lab: Lab) -> str:
+    """원본(시험의 seed, main)을 흐름 설정에 적어 Create 할 수 있는 초안 — 방 번호."""
+    room = new_draft(c).json()["room"]
+    r = c.post(
+        f"/draft/{room}/edit",
+        data={
+            "op": "settings",
+            "sel": "0",
+            "seed": str(lab.tmp / "seed"),
+            "base": "main",
+        },
+        follow_redirects=False,
+    )
+    assert (
+        r.status_code == 303
+        and r.headers["location"] == f"/draft/{room}/?sel=0&open=settings"
+    )
+    return room
+
+
+def test_the_draft_screen_draws_the_steps_and_follows_the_mockup(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    html = c.get(f"/draft/{room}/").text
+    assert "<h1>wifi</h1><span class='chip stop'>Draft</span>" in html
+    assert "<button disabled>Create</button>" in html
+    assert "set the git address and the base branch in Flow settings" in html
+    for name in ("report", "verify", "patch", "review", "ci", "summary", "approve"):
+        assert f">{name}</text>" in html
+    assert (
+        html.count("stroke-dasharray='4 3'") == 4
+    )  # verify·review·ci·approve 의 되돌림
+    assert "solid: next step · dashed: return" in html
+    assert "<h2>Step: report</h2>" in html and "Write prompt and script" not in html
+    assert "<button class='primary' disabled>Write again</button>" in html
+    assert c.get("/draft/nope/").status_code == 404
+
+
+def test_settings_make_it_ready_and_a_new_text_turns_create_off(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    html = c.get(f"/draft/{room}/?sel=0&open=settings").text
+    assert "<p class='sentence'>Ready to create</p>" in html
+    assert (
+        f"<form method='get' action='/draft/{room}/create'><button class='primary'>Create</button>"
+        in html
+    )
+    assert c.get("/api/drafts").json()["drafts"][0]["ok"] is True
+    c.post(f"/draft/{room}/edit", data={"op": "step", "sel": "1", "about": "changed"})
+    html = c.get(f"/draft/{room}/?sel=1").text
+    assert "<button disabled>Create</button>" in html
+    assert "1 step has no prompt or script yet: verify" in html
+    assert "verify · not written" not in html and "patcher · not written" in html
+
+
+def test_a_refused_edit_says_why_on_the_screen(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    r = c.post(f"/draft/{room}/edit", data={"op": "step", "sel": "2", "name": "review"})
+    assert r.status_code == 409 and "There is already a step named review" in r.text
+
+
+def test_returns_checked_on_the_screen_become_the_tables_back(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    c.post(
+        f"/draft/{room}/edit",
+        data={"op": "step", "sel": "3", "has_back": "1", "back": ["report", "patch"]},
+    )
+    table = (tmp_path / "ws" / room / "draft" / "flow" / "flow.toml").read_text()
+    assert 'back = ["report", "patch"]' in table
+    c.post(f"/draft/{room}/edit", data={"op": "step", "sel": "3", "has_back": "1"})
+    steps = json.loads((tmp_path / "ws" / room / "draft" / "steps.json").read_text())[
+        "steps"
+    ]
+    assert steps[3]["back"] == []
+
+
+def test_rooms_are_chosen_from_the_boards_servers_and_models(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    html = c.get(f"/draft/{room}/").text
+    assert (
+        "<select name='rooms_endpoint'" in html
+        and "<option value='home' selected>home</option>" in html
+    )
+    assert "<td class='mute'>Rooms · reviewer</td>" in html
+    assert "<option value='' selected>(same as above)</option>" in html
+    c.post(
+        f"/draft/{room}/edit",
+        data={"op": "settings", "sel": "0", "role_model.reviewer": "m"},
+    )
+    lab_toml = (tmp_path / "ws" / room / "draft" / "lab.toml").read_text()
+    assert '[rooms.reviewer]\nmodel = "m"' in lab_toml
+    c.post(
+        f"/draft/{room}/edit",
+        data={"op": "settings", "sel": "0", "role_model.reviewer": ""},
+    )
+    assert (
+        "[rooms.reviewer]"
+        not in (tmp_path / "ws" / room / "draft" / "lab.toml").read_text()
+    )
+
+
+ORIGIN = {"Origin": BOARD_URL}  # 브라우저의 폼 — 사람만 하는 요청에는 꼭 있어야 한다
+
+
+def test_the_confirm_screen_lists_what_will_be_installed(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    script = tmp_path / "ws" / room / "draft" / "flow" / "scripts" / "ci-steps"
+    script.write_text(script.read_text() + "# changed by the room\n")
+    html = c.get(f"/draft/{room}/create").text
+    assert "<h1>Create the flow wifi?</h1>" in html
+    assert "<td class='mute'>On Accept</td><td>scripts/gerrit-push</td>" in html
+    assert "<td class='mute'>Rooms</td><td>home · m</td>" in html
+    assert "<td class='mute'>Starts as</td><td>Stopped</td>" in html
+    assert (
+        "<details><summary>flow/scripts/gerrit-push <span class='chip script'>template</span>"
+        in html
+    )
+    assert (
+        "<details open><summary>flow/scripts/ci-steps <span class='chip you'>written by the room</span>"
+        in html
+    )
+    assert "# changed by the room" in html
+
+
+def test_create_makes_a_stopped_flow_and_refuses_the_same_name(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    r = c.post(f"/draft/{room}/create", headers=ORIGIN, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    flow = tmp_path / "flows" / "wifi"
+    assert {p.name for p in flow.iterdir()} >= {
+        "lab.toml",
+        "house-rules.md",
+        "flow",
+        "repo.git",
+    }
+    assert not (flow / "state" / "started").exists()  # Stopped
+    rows = {f["name"]: f for f in c.get("/api/flows").json()}
+    assert rows["wifi"]["running"] is False and rows["wifi"]["problem"] is None
+    r = c.post(f"/draft/{room}/create", headers=ORIGIN)
+    assert r.status_code == 409 and "There is already a flow named wifi" in r.text
+    _kill(json.loads((flow / "serve.json").read_text())["pid"])  # 목록이 띄운 인스턴스
+
+
+def test_create_needs_a_browser_form(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    r = c.post(f"/draft/{room}/create")  # Origin 이 없다 — curl·스크립트
+    assert (
+        r.status_code == 403
+        and "a request from the board's page in a browser" in r.text
+    )
+    r = c.post(f"/draft/{room}/create", headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+    assert not (tmp_path / "flows" / "wifi").exists()
+
+
+def test_create_refuses_a_draft_that_is_not_ready(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = new_draft(c).json()["room"]
+    r = c.post(f"/draft/{room}/create", headers=ORIGIN)
+    assert r.status_code == 409 and "set the git address and the base branch" in r.text
+    assert not (tmp_path / "flows" / "wifi").exists()
+
+
+def test_a_failed_init_leaves_no_flow_folder(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    real = drafts_mod.run
+
+    def checked_then_gone(folder, verb, given=None):
+        out = real(folder, verb, given)
+        if verb == "check":  # 검사 뒤에 원본이 사라진다 — clone 이 실패한다
+            shutil.rmtree(lab.tmp / "seed")
+        return out
+
+    drafts_mod.run = checked_then_gone
+    try:
+        r = c.post(f"/draft/{room}/create", headers=ORIGIN)
+    finally:
+        drafts_mod.run = real
+    assert r.status_code == 409
+    assert not (tmp_path / "flows" / "wifi").exists()
+
+
+def test_delete_flow_stops_ends_removes_its_rooms_and_moves_the_folder(tmp_path, lab):
+    app = _app(tmp_path)
+    c = TestClient(app, base_url=BOARD_URL)
+    assert c.get("/f/t/").status_code == 200  # 인스턴스가 뜬다
+    pid = _wait_pid(lab)
+    own = c.post(
+        "/api/posts",
+        json={
+            "topic": "t #1 finder",
+            "knobs": {"model": "m"},
+            "flow": {"name": "t", "role": "finder", "case": 1},
+        },
+    ).json()["post_id"]
+    other = c.post(
+        "/api/posts", json={"topic": "plain", "knobs": {"model": "m"}}
+    ).json()["post_id"]
+    r = c.post(
+        "/f/t/delete", data={"name": "wrong"}, headers=ORIGIN, follow_redirects=False
+    )
+    assert (
+        r.status_code == 303
+        and r.headers["location"] == "/f/t/?delete=1&error=Type%20t%20to%20delete%20it"
+    )
+    assert (
+        c.post("/f/t/delete", data={"name": "t"}).status_code == 403
+    )  # 브라우저의 폼만
+    r = c.post(
+        "/f/t/delete", data={"name": "t"}, headers=ORIGIN, follow_redirects=False
+    )
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert not instances.pid_alive(pid)
+    left = [p["post_id"] for p in c.get("/api/posts").json()]
+    assert own not in left and other in left  # 그 흐름의 방만(글의 flow.name)
+    assert not lab.dir.exists()
+    (moved,) = (tmp_path / "flows" / ".trash").iterdir()
+    assert moved.name.startswith("t-") and (moved / "lab.toml").is_file()
+    assert (moved / "state" / "ledger.db").is_file()  # 장부가 남아 되옮기면 돌아온다
+    assert c.get("/api/flows").json() == []
+
+
+def test_after_create_the_draft_row_is_gone_but_its_screen_says_why(tmp_path, lab):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    c.post(f"/draft/{room}/create", headers=ORIGIN)
+    assert c.get("/api/drafts").json()["drafts"] == []  # 같은 이름의 흐름이 있다
+    assert (tmp_path / "ws" / room / "draft" / "steps.json").is_file()  # 파일은 그대로
+    html = c.get(f"/draft/{room}/").text
+    assert "<button disabled>Create</button>" in html
+    assert "There is already a flow named wifi" in html
+    assert new_draft(c).status_code == 409  # 새 초안도 같은 함수로 거절
+    assert not (
+        tmp_path / "flows" / "wifi" / "serve.json"
+    ).exists()  # 이 시험은 인스턴스를 띄우지 않는다
+
+
+def test_create_reads_the_name_rule_again(tmp_path, lab):
+    """방이 steps.json 의 이름을 검사 뒤에 바꿔도 Create 는 흐름 폴더 밖에 만들지 않는다(같은 함수가 다시 본다)."""
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    room = ready_draft(c, lab)
+    real = drafts_mod.run
+    steps = tmp_path / "ws" / room / "draft" / "steps.json"
+
+    def renamed_after_check(folder, verb, given=None):
+        out = real(folder, verb, given)
+        if verb == "check":
+            d = json.loads(steps.read_text())
+            d["name"] = "../evil"
+            steps.write_text(json.dumps(d))
+        return out
+
+    drafts_mod.run = renamed_after_check
+    try:
+        r = c.post(f"/draft/{room}/create", headers=ORIGIN)
+    finally:
+        drafts_mod.run = real
+    assert (
+        r.status_code == 409
+        and "The flow name '../evil' is not allowed" in html.unescape(r.text)
+    )
+    assert not (tmp_path / "evil").exists()

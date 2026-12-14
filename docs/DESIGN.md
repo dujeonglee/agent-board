@@ -105,6 +105,11 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | GET | `/api/posts` | 글 목록 — 각 글에 `last_query`·`status`·`force_active`·`viewers`·`knobs`·`model`·`model_bound`·`open_items`·`stuck`·`jobs` 유도 포함 (§16 거울), 작업 폴더의 절대 경로 `workspace`, 흐름의 방이면 `flow` (v1.51.0, [FLOW.md](FLOW.md)) |
 | GET | `/api/flows` | 흐름 목록 (v1.53.0, [FLOW.md](FLOW.md)) — 흐름 폴더마다 `{name, url, problem, flow, running, sentence, open, open_cases, needs_you}`, 인스턴스의 `/api/state` 로 만든다(저장하지 않는다) |
 | 모든 메서드 | `/f/{name}/{path}` | 흐름 인스턴스로 넘긴다(게이트웨이와 무관하게 보드가) — 죽었으면 되살린다 |
+| POST | `/f/{name}/delete` | 흐름 지우기 (v1.56.0, 사람만 — `Origin` 필수) `name=<흐름 이름>` → Stop·인스턴스 종료·그 흐름의 방 지움·폴더를 `flows/.trash/` 로, 303 `/`. 이름이 다르면 303 흐름 화면(확인 칸과 그 문장) |
+| GET | `/api/drafts` | 흐름의 초안 (v1.56.0) `{templates, drafts: [{room, room_title, name, template, ok, said, url, create_url}]}` — `draft/steps.json` 이 있는 방마다(저장하지 않는다) |
+| POST | `/api/drafts` | `+ New flow` `{name, template, topic, endpoint, knobs}` → 보통의 방을 만들고 그 작업 폴더에 템플릿에서 초안. 이름 규칙·없는 템플릿 400, 같은 이름의 흐름 409 |
+| GET | `/draft/{room}/` | 초안 화면(`?sel=<단계>`), `POST /draft/{room}/edit` 은 고침 하나(폼) → 303 그 화면, 거절이면 409 와 그 문장 |
+| GET·POST | `/draft/{room}/create` | Create 확인 화면 / Create flow(사람만 — `Origin` 필수) → 303 `/`, 못 하면 409 와 그 문장 |
 | GET | `/api/endpoints` | 새 글 폼의 서버 선택지 (v1.48.0) `{default, servers: [{name, host, default, default_model}]}` — 키·헤더·주소의 경로·쿼리 없음 |
 | GET | `/api/models?endpoint=<이름>` | 그 서버의 모델 표 `[{id, provider, context_window, dialect}]` (생략하면 기본 서버) |
 | GET | `/api/admin/endpoints` | admin 뷰 `{path, legacy, unreadable, default, default_missing, cli: {version, supports_endpoints, required}, servers: [{name, default, provider, base_url, api_key: "***"·"", default_model, extra_headers(값 ***), models, rooms}]}` |

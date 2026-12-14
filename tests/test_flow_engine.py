@@ -1677,3 +1677,15 @@ def test_description_is_the_latest_text_of_any_destination(lab: Lab) -> None:
     lab.ci()
     lab.human(1, "accept")
     assert json.loads(seen.read_text())["description"] == "patched"
+
+
+def test_init_reads_a_seed_only_as_an_address(lab: Lab) -> None:
+    """`git clone … -- <seed> <repo.git>` — "-" 로 시작하는 seed 도 주소로만 읽는다(옵션이 되지 않는다)."""
+    shutil.rmtree(lab.dir / "repo.git")
+    toml = lab.dir / "lab.toml"
+    seed = json.dumps(str(lab.tmp / "seed"))
+    toml.write_text(toml.read_text().replace(seed, json.dumps("--upload-pack=true")))
+    out = lab.forge("init")
+    assert out.returncode != 0
+    assert f"repository '{lab.dir / 'repo.git'}' does not exist" not in out.stderr
+    assert "--upload-pack=true" in out.stderr  # 주소로 읽고 거절한다

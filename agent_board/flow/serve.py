@@ -126,6 +126,13 @@ class Instance:
             started.unlink(missing_ok=True)
         self.wake.set()
 
+    def room_count(self) -> int | None:
+        """이 흐름의 방(글의 `flow.name`)의 수 — 보드에 닿지 못하면 None."""
+        try:
+            return len(rooms(self.board, self.lab))
+        except OSError:
+            return None
+
     def end_script(self) -> None:
         """도는 스크립트 판정을 끝낸다 — ci-run 과 그 아래(시험 등)를 함께. 판정 사건은 적히지 않는다."""
         if self.script is not None and self.script.poll() is None:
@@ -234,6 +241,15 @@ class Instance:
 
     def loop(self) -> None:
         while True:
+            if not (self.dir / "lab.toml").is_file():
+                # 흐름이 지워졌다(Delete flow 가 .trash 로 옮겼거나 손으로 지웠다) — 인스턴스도 끝난다.
+                # SIGTERM 과 같은 길(main 의 finally 가 판정을 끝내고 serve.json 을 치운다)
+                print(
+                    f"{time.strftime('%m-%d %H:%M:%S')} lab.toml is gone; ending",
+                    flush=True,
+                )
+                os.kill(os.getpid(), signal.SIGTERM)
+                return
             try:
                 said = self.lap()
             except OSError:
@@ -267,6 +283,8 @@ button { font:inherit; color:inherit; background:var(--panel); border:1px solid 
   border-radius:6px; padding:3px 10px; cursor:pointer; }
 button:hover { border-color:var(--accent); }
 button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button:disabled, button.primary:disabled { background:var(--panel); border-color:var(--line); color:var(--fg);
+  opacity:.45; cursor:default; }
 a { color:var(--accent); text-decoration:none; }
 a:hover { text-decoration:underline; }
 .mute { color:var(--mute); }
@@ -316,13 +334,14 @@ setInterval(function () {
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
 
 
-def page(title: str, crumbs: str, body: str) -> str:
+def page(title: str, crumbs: str, body: str, script: str = REFRESH) -> str:
+    """시안의 판 하나 — 흐름 화면은 몇 초마다 다시 그린다(``REFRESH``), 흐름의 초안 화면은 자기 것을 준다."""
     return (
         "<!doctype html><html><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
         f"<title>{escape(title)}</title><style>{STYLE}</style></head>"
         f"<body><main><div class='crumbs'>{crumbs}</div>"
-        f"<div class='frame'>{body}</div></main>{REFRESH}</body></html>"
+        f"<div class='frame'>{body}</div></main>{script}</body></html>"
     )
 
 
@@ -363,7 +382,8 @@ def column_head(col: dict) -> str:
     return f"<h2>{escape(col['name'])} {mark}</h2>"
 
 
-def flow_page(s: dict, base: str) -> str:
+def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
+    """흐름 화면. ``asking`` 이면 맨 아래에 Delete flow 의 확인 칸(이름을 적는다) — 쓰는 동안 다시 그리지 않는다."""
     run = "Running" if s["running"] else "Stopped"
     switch = "stop" if s["running"] else "start"
     you = " you" if s["needs_you"] else ""
@@ -388,10 +408,27 @@ def flow_page(s: dict, base: str) -> str:
         f"<p class='mute' style='margin:10px 0 0'>Open cases {s['open']} of "
         f"{s['open_cases']} · Closed {s['closed']}</p>"
     )
+    # Delete flow — 보드가 받는다(`POST /f/<이름>/delete`, 사람만): 멈추고·인스턴스를 끝내고·그 흐름의 방을 지우고·
+    # 폴더를 flows/.trash/ 로. 시안처럼 화면 안에서 이름을 다시 적어 확인한다(브라우저 대화상자 없음)
+    rooms_n = s.get("rooms")
+    its = f"its {rooms_n} rooms" if rooms_n is not None else "its rooms"
+    delete = (
+        "<div class='decide'><span>Deleting stops the flow, removes "
+        f"{its} and moves its folder (ledger and repository) to flows/.trash/. Type the flow's name "
+        f"to confirm.</span><form class='btns' method='post' action='{base}/delete'>"
+        f"<input name='name' placeholder='{escape(s['lab'])}' style='font:inherit;padding:3px 6px;"
+        "border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg)'>"
+        f"<button>Delete flow</button><button formmethod='get' formaction='{base}/'>Cancel</button>"
+        f"<span class='err'>{escape(error)}</span></form></div>"
+        if asking
+        else f"<a class='mute' href='{base}/?delete=1'>Delete flow…</a>"
+    )
+    foot += f"<section style='border-top:1px solid var(--line);padding-top:10px'>{delete}</section>"
     return page(
         f"{s['lab']} — {s['flow']}",
         crumbs(s["lab"], base),
         head + f"<div class='cols'>{''.join(cols)}</div>" + foot,
+        "" if asking else REFRESH,
     )
 
 
@@ -530,11 +567,19 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             if self.refused():
                 return
-            path = urllib.parse.urlsplit(self.path).path
+            parts = urllib.parse.urlsplit(self.path)
+            path, query = parts.path, urllib.parse.parse_qs(parts.query)
             m = re.fullmatch(r"/case/(\d+)", path)
             try:
                 if path == "/":
-                    self.send(200, flow_page(inst.state(), inst.base))
+                    asking = "delete" in query
+                    state = (
+                        {**inst.state(), "rooms": inst.room_count()}
+                        if asking
+                        else inst.state()
+                    )
+                    error = query.get("error", [""])[0]
+                    self.send(200, flow_page(state, inst.base, asking, error))
                 elif path == "/api/state":
                     self.send(200, json.dumps(inst.state()), "application/json")
                 elif m:
