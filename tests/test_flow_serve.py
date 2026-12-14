@@ -66,6 +66,17 @@ class Serve:
             f"sentence stayed {self.state()['sentence']!r}, not {sentence!r}"
         )
 
+    def wait_until(self, cond, what: str, seconds: float = 15) -> None:
+        """문장은 곧 바뀐다(깨운 뒤 유예·바퀴) — 일어난 일(가짜 보드가 받은 요청 등)로 기다린다."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if cond():
+                return
+            time.sleep(0.1)
+        raise AssertionError(
+            f"{what} did not happen; sentence {self.state()['sentence']!r}"
+        )
+
     def close(self) -> None:
         self.proc.terminate()
         self.proc.wait(timeout=10)
@@ -450,7 +461,7 @@ def test_a_new_room_gets_the_steps_settings_and_step_md(bench: Bench) -> None:
     serve = Serve(bench)
     try:
         serve.call("POST", "/start")
-        serve.wait_for(f"Woke #{n} review")
+        serve.wait_until(lambda: "POST /s/p1/api/input" in rb.requests, "the wake")
     finally:
         serve.close()
         rb.close()
@@ -480,11 +491,11 @@ def test_the_oldest_case_at_a_model_step_goes_first(bench: Bench) -> None:
     serve = Serve(bench)
     try:
         serve.call("POST", "/start")
-        serve.wait_for(f"Woke #{second} write")
+        serve.wait_until(lambda: "POST /s/p1/api/input" in rb.requests, "the wake")
     finally:
         serve.close()
         rb.close()
-    assert [p["flow"]["case"] for p in rb.created] == [second]
+    assert rb.created[0]["flow"]["case"] == second  # 가장 오래된 건이 먼저
     assert third
 
 
@@ -521,7 +532,9 @@ def test_stop_stops_the_working_room_and_start_wakes_it_again(bench: Bench) -> N
         serve.wait_for("Stopped")
         wb.created[-1]["status"] = "running"  # 턴이 멈춘 방
         serve.call("POST", "/start")
-        serve.wait_for("Woke #1 write")  # 같은 방을 다시 깨워 잇는다
+        serve.wait_until(  # 같은 방을 다시 깨워 잇는다
+            lambda: "POST /s/p9/api/input" in wb.requests, "the wake"
+        )
         assert "POST /s/p9/api/input" in wb.requests
     finally:
         serve.close()
@@ -755,18 +768,50 @@ def test_the_boards_detail_is_the_reason(bench: Bench) -> None:
         rb.close()
 
 
-def test_a_room_that_ended_without_sending_is_woken_again_today(bench: Bench) -> None:
-    """가짜 보드의 방은 깨우면 곧 일을 마친 것처럼 보인다(running) — 건은 그 단계에 그대로. 지금은 다음 바퀴가 또 깨운다."""
+def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> None:
+    """명세 7-4 — 가짜 보드의 방은 깨우면 곧 일을 마친 것처럼 보인다(running), 건은 그 단계에 그대로.
+
+    ① Start 직후 바퀴가 곧바로 다시 돌아도(재현한 경합) 유예 안이라 같은 방을 또 깨우지 않는다 ② 유예 뒤에는
+    "보내지 않고 끝났다" — 다시 깨우지 않고 need you 에 세고 링크, 다른 건은 진행 ③ 사람이 말을 걸어 working 이면
+    일하는 방이다 ④ 답을 기다리면 7-2 가 먼저 ⑤ Stop → Start 는 다시 깨운다."""
     rb = RoomBoard(bench.tmp / "ws")
     bench.board_url = rb.url
     bench.new()
     serve = Serve(bench)
     try:
         serve.call("POST", "/start")
-        end = time.time() + 12
+        serve.wait_for(
+            "A room is working: #1 write", 4
+        )  # 유예 안 — 깨운 방은 일하는 중
+        assert rb.requests.count("POST /s/p1/api/input") == 1
+        serve.wait_for("Ended without sending: #1 write", 15)
+        s = serve.state()
+        assert (s["need_you"], s["ended"], s["waiting"]) == (1, {"1": "p1"}, {})
+        link = "<a class='chip you' href='/s/p1/'>ended without sending</a>"
+        assert f"#1 Fix the parser</a> {link}</li>" in serve.get("/")
+        assert f"<span class='chip'>write</span> {link}</div>" in serve.get("/case/1")
+        # 다른 건은 계속 간다
+        bench.new("# Second")
+        serve.call("POST", "/task", {"task": "# Third"})  # 바퀴를 곧바로 깨운다
+        serve.wait_for("A room is working: #2 write", 6)
+        assert rb.requests.count("POST /s/p2/api/input") == 1
+        assert rb.requests.count("POST /s/p1/api/input") == 1
+        # 사람이 그 방에 말을 걸었다 — working 이면 일하는 방이다(한 번에 방 하나)
+        rb.created[0]["status"] = "working"
+        serve.wait_for("A room is working: #1 write", 15)
+        rb.created[0]["status"] = "running"
+        rb.created[0]["awaiting_input"] = True  # 답을 기다리면 7-2 가 먼저
+        serve.wait_for("Waiting for your answer: #1 write", 8)
+        s = serve.state()
+        assert s["waiting"] == {"1": "p1"} and "1" not in s["ended"]
+        rb.created[0]["awaiting_input"] = False
+        # Stop → Start 는 다시 깨우는 길이다
+        serve.call("POST", "/stop")
+        serve.call("POST", "/start")
+        end = time.time() + 15
         while rb.requests.count("POST /s/p1/api/input") < 2 and time.time() < end:
             time.sleep(0.2)
+        assert rb.requests.count("POST /s/p1/api/input") == 2
     finally:
         serve.close()
         rb.close()
-    assert rb.requests.count("POST /s/p1/api/input") >= 2

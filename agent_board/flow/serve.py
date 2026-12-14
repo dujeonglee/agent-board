@@ -55,6 +55,10 @@ from agent_board.request_origin import (
 
 LAP_SECONDS = 5  # 방은 10~20 초에 끝난다 — 다음 단계가 곧 깨어나게(v1.58.0, 60 → 5)
 REFRESH_SECONDS = 5
+# 깨운 방을 일하는 중으로 보는 유예 — 깨우기 요청(POST /api/input 이 돌아온 때)이 방의 status 에 working 으로
+# 보이기까지. 방은 받은 말을 줄에 넣었다가 곧 꺼내 돌지만, 바퀴가 곧바로 다시 돌면(Start·새 일·결정이 바퀴 도중에 왔다)
+# 그 틈에 방을 본다. 새 방의 open·health 는 깨우기 전에 끝나므로 유예에 들지 않는다.
+WAKE_GRACE_SECONDS = 10
 
 
 class EngineError(Exception):
@@ -70,6 +74,12 @@ class Instance:
         self.sentence = "Starting"
         self.stop_note = ""  # Stop 이 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
         self.wake = threading.Event()
+        # 이 인스턴스가 깨운 (건, 단계) → 깨운 때(monotonic). 메모리에만 — 인스턴스가 다시 뜨면 한 번 더 깨운다.
+        # 건이 그 단계를 떠나면 지우고, Start 는 모두 지운다(명세 7-4)
+        self.woke: dict[tuple[int, str], float] = {}
+        self.woke_lock = (
+            threading.Lock()
+        )  # 바퀴(지움·더함)와 Start(모두 지움)가 함께 고친다
         # 요청 출처 규칙 — 보드와 같은 판정, 같은 설정(`AGENT_BOARD_ALLOWED_HOSTS`)
         self.allowed = allowed_hosts(
             names_from_env(os.environ.get(ALLOWED_HOSTS_ENV, ""))
@@ -82,26 +92,57 @@ class Instance:
             raise EngineError(out.stderr.strip().removeprefix("flow: "))
         return json.loads(out.stdout)
 
-    def asking(self) -> dict[int, str]:
-        """답을 기다리는 방(보드의 `awaiting_input`) — 건 번호 → 그 방의 글 id. 보드에 닿지 못하면 비어 있다."""
+    def marks(self, here: list[dict], at: dict[int, str]) -> tuple[dict, dict]:
+        """사람이 볼 방 둘 — (답을 기다리는 방, 보내지 않고 끝난 방), 각각 건 번호 → 글 id. ``at`` 은 열린 건의 단계.
+
+        답을 기다리는 방(7-2)이 먼저다 — 한 건에 둘이 함께 오지 않는다. 끝난 방(7-4)은 이 인스턴스가 깨웠고, 유예가
+        지났고, working 이 아니고, 건이 아직 그 단계에 있는 방이다."""
+        now = time.monotonic()
+        with self.woke_lock:
+            woke = dict(self.woke)
+        waiting, ended = {}, {}
+        for r in here:
+            n, step = r["case"], r["step"]
+            if at.get(n) != step:
+                continue
+            if r.get("awaiting_input"):
+                waiting[n] = r["post_id"]
+            elif (
+                r["status"] != "working"
+                and (n, step) in woke
+                and now - woke[(n, step)] >= WAKE_GRACE_SECONDS
+            ):
+                ended[n] = r["post_id"]
+        return waiting, ended
+
+    def mark_of(self, n: int, step: str) -> str:
+        """건 화면의 표시 — 그 건의 방이 답을 기다리거나 보내지 않고 끝났으면 그 방으로 가는 링크(없으면 "")."""
         try:
             here = rooms(self.board, self.name)
         except OSError:
-            return {}
-        return {r["case"]: r["post_id"] for r in here if r.get("awaiting_input")}
+            return ""
+        waiting, ended = self.marks(here, {n: step})
+        return room_link(waiting.get(n), WAITING) + room_link(ended.get(n), ENDED)
 
     def state(self) -> dict:
-        """화면과 `/api/state` 가 함께 쓰는 값 — 엔진의 view 에 배차의 한 문장과, 답을 기다리는 방을 더한다.
+        """화면과 `/api/state` 가 함께 쓰는 값 — 엔진의 view 에 배차의 한 문장과, 사람이 볼 방(답을 기다리는 방·
+        보내지 않고 끝난 방)을 더한다. 방 목록을 먼저 읽고 view 를 뒤에 읽는다 — 방이 보내고 끝난 순간에 옛 단계로
+        보지 않게.
 
-        답을 기다리는 방의 건은 `need_you` 에 센다(모델 단계의 건이라 사람 단계의 건과 겹치지 않는다).
-        ``waiting`` 은 건 번호(문자열) → 그 방의 글 id."""
+        그 방들의 건은 `need_you` 에 센다(모델 단계의 건이라 사람 단계의 건과 겹치지 않는다).
+        ``waiting``·``ended`` 는 건 번호(문자열) → 그 방의 글 id."""
+        try:
+            here = rooms(self.board, self.name)
+        except OSError:
+            here = []
         view = self.engine("view")
-        open_cases = {c["n"] for col in view["steps"] for c in col["cases"]}
-        waiting = {n: p for n, p in self.asking().items() if n in open_cases}
+        at = {c["n"]: col["name"] for col in view["steps"] for c in col["cases"]}
+        waiting, ended = self.marks(here, at)
         return {
             **view,
-            "need_you": view["need_you"] + len(waiting),
+            "need_you": view["need_you"] + len(waiting) + len(ended),
             "waiting": {str(n): p for n, p in waiting.items()},
+            "ended": {str(n): p for n, p in ended.items()},
             "sentence": self.sentence,
         }
 
@@ -124,6 +165,8 @@ class Instance:
             started.parent.mkdir(parents=True, exist_ok=True)
             started.touch()
             self.stop_note = ""
+            with self.woke_lock:
+                self.woke = {}  # Start 는 다시 깨우는 길이다
         else:
             started.unlink(missing_ok=True)
         self.wake.set()
@@ -171,12 +214,31 @@ class Instance:
         working = [r for r in here if r["status"] == "working"]
         if working:
             return f"A room is working: #{working[0]['case']} {working[0]['step']}"
-        todo = command(self.name, "todo").stdout.splitlines()
-        if not todo:
+        # 모델 단계의 차례인 건 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛 단계로 보지 않게)
+        todo = [
+            row.split(" ", 2)[:2]
+            for row in command(self.name, "todo").stdout.splitlines()
+        ]
+        due = {(int(n), s) for n, s in todo}
+        now = time.monotonic()
+        with self.woke_lock:
+            # 건이 그 단계를 떠났으면 기억을 지운다
+            self.woke = {k: at for k, at in self.woke.items() if k in due}
+            woke = dict(self.woke)
+        # 유예 안의 깨운 방은 working 이 아니어도 일하는 중이다 — 다시 깨우지 않고 다른 건도 시작하지 않는다
+        fresh = [k for k, at in woke.items() if now - at < WAKE_GRACE_SECONDS]
+        if fresh:
+            return f"A room is working: #{fresh[0][0]} {fresh[0][1]}"
+        # 유예가 지난 깨운 방은 보내지 않고 끝났다 — 다시 깨우지 않는다(사람이 말을 걸거나 Stop → Start). 다른 건은 간다
+        ready = [(n, s) for n, s in todo if (int(n), s) not in woke]
+        if not ready:
+            if woke:
+                n, s = min(woke)
+                return f"Ended without sending: #{n} {s}"
             if view["need_you"]:
                 return f"Waiting for you: {view['need_you']} task(s)"
             return "Nothing to do — add a task"
-        case, step, _line = todo[0].split(" ", 2)
+        case, step = ready[0]
         room = next(
             (r for r in here if str(r["case"]) == case and r["step"] == step), None
         )
@@ -203,6 +265,10 @@ class Instance:
             )
         except BoardRefused as e:
             return f"Could not wake #{case} {step}: {e}"
+        with self.woke_lock:
+            self.woke[(int(case), step)] = (
+                time.monotonic()
+            )  # 깨운 때 = 깨우기 요청이 돌아온 때
         return f"Woke #{case} {step}"
 
     def loop(self) -> None:
@@ -256,13 +322,17 @@ def first(text: str, n: int) -> str:
     return line[:n] + "…" if len(line) > n else line
 
 
-def waiting_link(post_id: str | None) -> str:
-    """답을 기다리는 방으로 가는 링크 — 흐름 화면의 건 옆과 건 화면. 방은 보드의 `/s/<글 id>/`."""
+WAITING, ENDED = (
+    "waiting for your answer",
+    "ended without sending",
+)  # 사람이 볼 방의 두 표시(7-2·7-4)
+
+
+def room_link(post_id: str | None, text: str) -> str:
+    """사람이 볼 방으로 가는 링크 — 흐름 화면의 건 옆과 건 화면. 방은 보드의 `/s/<글 id>/`."""
     if not post_id:
         return ""
-    return (
-        f" <a class='chip you' href='/s/{escape(post_id)}/'>waiting for your answer</a>"
-    )
+    return f" <a class='chip you' href='/s/{escape(post_id)}/'>{text}</a>"
 
 
 def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
@@ -302,7 +372,8 @@ def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
         return (
             "".join(
                 f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(first(c['title'], 34))}</a>"
-                + waiting_link(s["waiting"].get(str(c["n"])))
+                + room_link(s["waiting"].get(str(c["n"])), WAITING)
+                + room_link(s["ended"].get(str(c["n"])), ENDED)
                 + "</li>"
                 for c in cases
             )
@@ -362,7 +433,7 @@ def case_page(
     name: str,
     error: str = "",
     reason: str = "",
-    waiting: str | None = None,
+    mark: str = "",
 ) -> str:
     """건 화면(시안의 casescreen) — 일(본문), 사람의 결정(차례일 때), 지금까지 쓴 것(새것이 위).
 
@@ -371,7 +442,7 @@ def case_page(
     chip = "done" if c["closed"] else state
     head = (
         f"<div class='bar'><h1>Task {n}</h1><span class='chip{' you' if c['human'] else ''}'>"
-        f"{escape(chip)}</span>{'' if c['closed'] else waiting_link(waiting)}</div>"
+        f"{escape(chip)}</span>{'' if c['closed'] else mark}</div>"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
@@ -470,10 +541,8 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     self.send(200, json.dumps(inst.state()), "application/json")
                 elif m:
                     view = inst.engine("view-case", case=int(m.group(1)))
-                    waiting = inst.asking().get(view["n"])
-                    self.send(
-                        200, case_page(view, inst.base, inst.name, waiting=waiting)
-                    )
+                    mark = inst.mark_of(view["n"], view["state"])
+                    self.send(200, case_page(view, inst.base, inst.name, mark=mark))
                 else:
                     self.send(
                         404, message_page("Not found", path, inst.name, inst.base)
@@ -528,8 +597,8 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 # 거절 — 건 화면을 그 문장과 쓰던 사유를 그대로 둔 채 다시 그린다
                 try:
                     view = inst.engine("view-case", case=n)
-                    waiting = inst.asking().get(n)
-                    body = case_page(view, inst.base, inst.name, refused, note, waiting)
+                    mark = inst.mark_of(n, view["state"])
+                    body = case_page(view, inst.base, inst.name, refused, note, mark)
                 except EngineError:
                     body = message_page("Not done", refused, inst.name, inst.base)
                 self.send(409, body)
