@@ -233,6 +233,13 @@ def test_the_flow_screen_follows_the_mockup(lab: Lab, serve: Serve) -> None:
     assert "To change the steps, make a new flow." in screen
 
 
+def test_stopped_shows_the_sentence_under_the_chip_today(
+    lab: Lab, serve: Serve
+) -> None:
+    serve.wait_for("Stopped")
+    assert "<p class='sentence mute'>Stopped</p>" in serve.get("/")
+
+
 def test_running_says_so_and_offers_stop(lab: Lab, serve: Serve) -> None:
     (lab.dir / "state").mkdir(exist_ok=True)
     (lab.dir / "state" / "started").touch()
