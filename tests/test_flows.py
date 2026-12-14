@@ -638,9 +638,9 @@ def test_write_is_off_for_a_step_without_text(tmp_path, lab):
     c = TestClient(_app(tmp_path), base_url=BOARD_URL)
     room = new_draft(c).json()["room"]
     c.post(f"/draft/{room}/edit", data={"op": "add", "sel": "0"})
-    html = c.get(f"/draft/{room}/?sel=1").text
-    assert "<button class='primary' disabled>Write prompt and script</button>" in html
-    assert "Write what this step does first — the room writes from that text." in html
+    screen = c.get(f"/draft/{room}/?sel=1").text
+    assert "<button class='primary' disabled>Write prompt and script</button>" in screen
+    assert "Write what this step does first — the room writes from that text." in screen
     r = c.post(f"/draft/{room}/write", data={"sel": "1"}, headers=ORIGIN)
     assert r.status_code == 409  # 보낼 것이 없다 — 방에 닿기 전에 그 문장으로 거절
     assert (
