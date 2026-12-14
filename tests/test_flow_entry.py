@@ -1,7 +1,7 @@
 """흐름 엔진의 입구와 보드의 경계.
 
-보드는 흐름의 정의 판정(`agent_board.flow.definition`, 부수효과 없음)만 import 한다 — 엔진(`agent_board.flow.flow`)은
-import 하는 순간 흐름을 읽으므로 보드는 불러오지 않는다."""
+보드는 흐름의 정의 판정(`agent_board.flow.definition`)과 화면의 생김새(`agent_board.flow.look`)(둘 다 부수효과
+없음)만 import 한다. 엔진(`agent_board.flow.flow`)은 import 하는 순간 흐름을 읽으므로 보드는 불러오지 않는다."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def test_the_entry_needs_the_flows_root(tmp_path) -> None:
     assert out.returncode == 2 and "AGENT_BOARD_FLOWS is not set" in out.stderr
 
 
-def test_the_board_imports_only_the_definition() -> None:
+def test_the_board_imports_only_the_definition_and_the_look() -> None:
     probe = "import sys, agent_board.app; print(sorted(m for m in sys.modules if m.startswith('agent_board.flow.') or m == 'agent_board.flow'))"
     out = subprocess.run(
         [sys.executable, "-c", probe],
@@ -36,4 +36,6 @@ def test_the_board_imports_only_the_definition() -> None:
         text=True,
         check=True,
     )
-    assert out.stdout.strip() == "['agent_board.flow', 'agent_board.flow.definition']"
+    assert out.stdout.strip() == (
+        "['agent_board.flow', 'agent_board.flow.definition', 'agent_board.flow.look']"
+    )

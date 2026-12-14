@@ -1,0 +1,272 @@
+"""흐름의 초안 (v1.58.0) — 하나뿐인 초안 파일(`flows/.draft/flow.json`)의 API, Create·Discard, 프롬프트 작성.
+
+프롬프트 작성의 `agent-cli` 는 가짜 실행 파일(받은 인자를 적고, 정한 답을 `--result-file` 에 쓴다)이다.
+"""
+
+from __future__ import annotations
+
+import json
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from test_app import FakeKeepalive, FakeOrch, _registry
+from test_flow_engine import FLOW
+
+from agent_board import drafts
+from agent_board.app import create_app
+from agent_board.config import Config
+from agent_board.store import Store
+
+BOARD_URL = "http://localhost"
+ORIGIN = {"Origin": BOARD_URL}  # 브라우저의 요청 — 사람만 하는 요청에는 꼭 있어야 한다
+
+# 가짜 agent-cli: 인자와 cwd 를 args.json 에 적고, ANSWER 환경 값을 --result-file 에 쓴다(비면 쓰지 않고 1)
+FAKE_CLI = """#!{python}
+import json, os, sys, time
+args = sys.argv[1:]
+json.dump({{"args": args, "cwd": os.getcwd()}}, open({log!r}, "w"))
+time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
+answer = os.environ.get("FAKE_ANSWER", "")
+if not answer:
+    print("no model answered", file=sys.stderr)
+    sys.exit(1)
+open(args[args.index("--result-file") + 1], "w").write(answer)
+"""
+
+
+def _config(tmp_path: Path) -> Config:
+    return Config(
+        data_dir=tmp_path,
+        workspaces_root=tmp_path / "ws",
+        models_json=_registry(tmp_path),
+        agent_cli_config_json=tmp_path / "config.json",
+        agent_cli_bin=str(tmp_path / "fake-agent-cli"),
+    )
+
+
+@pytest.fixture
+def client(tmp_path):
+    cfg = _config(tmp_path)
+    cli = Path(cfg.agent_cli_bin)
+    cli.write_text(
+        FAKE_CLI.format(python=sys.executable, log=str(tmp_path / "args.json"))
+    )
+    cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
+    app = create_app(
+        cfg,
+        store=Store(cfg.db_path),
+        orchestrator=FakeOrch(),
+        keepalive=FakeKeepalive(),
+    )
+    return TestClient(app, base_url=BOARD_URL, follow_redirects=False)
+
+
+def flow(**change) -> dict:
+    f = json.loads(json.dumps(FLOW))
+    f.update(change)
+    return f
+
+
+def test_no_draft_reads_as_null(client):
+    assert client.get("/api/draft").json() == {
+        "flow": None,
+        "check": None,
+        "picture": None,
+    }
+
+
+def test_put_saves_the_whole_draft_and_answers_check_and_picture(client, tmp_path):
+    got = client.put("/api/draft", json=flow(name="")).json()
+    assert got["check"] == "Name the flow."
+    assert got["picture"].count("<rect ") == 4
+    saved = json.loads((tmp_path / "flows" / ".draft" / "flow.json").read_text())
+    assert saved == flow(name="")
+    got = client.put("/api/draft", json=flow(name="t")).json()
+    assert got["check"] is None
+    assert client.get("/api/draft").json()["flow"]["name"] == "t"
+    assert client.put("/api/draft", json=[1]).status_code == 422
+
+
+def test_a_taken_name_is_the_check_after_the_definition(client, tmp_path):
+    (tmp_path / "flows" / "t").mkdir(
+        parents=True
+    )  # 어떤 폴더든(옛 흐름이어도) 그 이름을 쓴다
+    got = client.put("/api/draft", json=flow(name="t")).json()
+    assert got["check"] == "A flow named t already exists."
+    bad = flow(name="t")
+    bad["steps"][0]["prompt"] = ""
+    assert (
+        client.put("/api/draft", json=bad).json()["check"]
+        == "Step 1 (write) needs a prompt."
+    )
+
+
+def test_the_draft_is_not_a_flow_in_the_list(client):
+    client.put("/api/draft", json=flow(name="t"))
+    assert client.get("/api/flows").json() == []
+
+
+def test_create_needs_a_browser_and_a_ready_draft(client, tmp_path):
+    client.put("/api/draft", json=flow(name=""))
+    assert client.post("/api/draft/create").status_code == 403
+    r = client.post("/api/draft/create", headers=ORIGIN)
+    assert (r.status_code, r.json()["detail"]) == (409, "Name the flow.")
+    client.put("/api/draft", json=flow(name="t"))
+    r = client.post("/api/draft/create", headers=ORIGIN)
+    assert (r.status_code, r.json()) == (200, {"url": "/f/t/"})
+    made = tmp_path / "flows" / "t"
+    assert json.loads((made / "flow.json").read_text()) == flow(name="t")
+    assert not (made / "state" / "started").exists()  # Stopped 로 생긴다
+    assert not (tmp_path / "flows" / ".draft").exists()  # 초안은 없어진다
+    assert client.get("/api/draft").json()["flow"] is None
+    r = client.post("/api/draft/create", headers=ORIGIN)
+    assert (r.status_code, r.json()["detail"]) == (409, "There is no draft.")
+
+
+def test_create_refuses_a_name_that_is_taken(client, tmp_path):
+    (tmp_path / "flows" / "t").mkdir(parents=True)
+    client.put("/api/draft", json=flow(name="t"))
+    r = client.post("/api/draft/create", headers=ORIGIN)
+    assert (r.status_code, r.json()["detail"]) == (
+        409,
+        "A flow named t already exists.",
+    )
+    assert (tmp_path / "flows" / ".draft" / "flow.json").is_file()
+
+
+def test_discard_needs_a_browser_and_removes_the_draft(client, tmp_path):
+    client.put("/api/draft", json=flow(name="t"))
+    assert client.delete("/api/draft").status_code == 403
+    assert client.delete("/api/draft", headers=ORIGIN).status_code == 200
+    assert not (tmp_path / "flows" / ".draft").exists()
+
+
+def test_the_draft_screen_is_the_flow_look_with_its_script(client):
+    r = client.get("/flows/new")
+    assert r.status_code == 200
+    assert "<a href='/'>Board</a> › New flow" in r.text
+    assert "<div id='draft'></div>" in r.text
+    assert "<script src='/static/flow-new.js'></script>" in r.text
+    assert ".step.you" in r.text  # 초안 카드의 생김새가 판의 스타일에 있다
+
+
+# ── 프롬프트 작성 ──
+
+
+def draft_with(
+    client, text: str = "Review the change; send it back if the test is missing."
+):
+    f = flow(name="t")
+    f["steps"][1]["prompt"] = text  # review: 갈 곳 둘(write, check)
+    client.put("/api/draft", json=f)
+
+
+def test_write_prompt_runs_agent_cli_once_in_an_empty_folder(
+    client, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FAKE_ANSWER", "You review the change.\n")
+    draft_with(client)
+    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    assert (r.status_code, r.json()) == (200, {"prompt": "You review the change."})
+    log = json.loads((tmp_path / "args.json").read_text())
+    args = log["args"]
+    assert args[:11] == [
+        "run",
+        "--endpoint",
+        "local",
+        "--model",
+        "m2",
+        "--thinking",
+        "on",
+        "--max-turns",
+        "3",
+        "--no-record-turns",
+        "--result-file",
+    ]
+    assert "--auto-approve" not in args
+    assert not Path(log["cwd"]).exists()  # 돌린 임시 폴더는 지워졌다
+    # 초안 파일은 그대로 — 화면이 칸에 넣고 보통의 저장으로 저장한다
+    saved = json.loads((tmp_path / "flows" / ".draft" / "flow.json").read_text())
+    assert saved["steps"][1]["prompt"].startswith("Review the change")
+
+
+def test_the_query_gives_the_flow_and_the_exact_command_shapes(
+    client, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FAKE_ANSWER", "x")
+    draft_with(client, "Check the patch")
+    client.post("/api/draft/write-prompt", json={"step": 1})
+    query = json.loads((tmp_path / "args.json").read_text())["args"][-1]
+    assert query.startswith("Do not use any tool.")
+    assert "The flow: t\n" in query
+    assert "2. review, done by a model, sends the task to write, check" in query
+    assert (
+        "4. you, done by a person, sends the task to nothing (the task ends here)"
+        in query
+    )
+    assert "Rules added to every step: Be brief." in query
+    assert (
+        "The step you write the prompt for: review\nIt sends the task to: write, check"
+        in query
+    )
+    assert "own words:\nCheck the patch\n" in query
+    assert "`flow show` takes no arguments." in query
+    assert "`flow send <step> FILE`, where <step> is one of: write, check." in query
+    assert "FILE is a text file the room writes under tmp/" in query
+    assert "when to send it there: write, check." in query
+    assert "Do not invent placeholders such as TASK_ID, TASK_DIR or DRAFT_PATH" in query
+    assert "$" not in query  # 채우지 못한 자리가 없다
+
+
+def test_a_step_with_one_place_gets_the_short_send(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_ANSWER", "x")
+    f = flow(name="t")
+    client.put("/api/draft", json=f)
+    client.post("/api/draft/write-prompt", json={"step": 0})
+    query = json.loads((tmp_path / "args.json").read_text())["args"][-1]
+    assert "`flow send FILE` sends the task on." in query and "<step>" not in query
+    assert "when to send it there" not in query
+
+
+def test_no_answer_leaves_the_text_and_says_why(client, monkeypatch):
+    monkeypatch.delenv("FAKE_ANSWER", raising=False)
+    draft_with(client)
+    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    assert r.status_code == 409
+    assert (
+        r.json()["detail"]
+        == "The model gave no prompt (agent-cli exit 1): no model answered"
+    )
+
+
+def test_a_slow_answer_is_cut_at_the_limit(client, monkeypatch):
+    monkeypatch.setenv("FAKE_SLEEP", "5")
+    monkeypatch.setattr(drafts, "WRITE_S", 1)
+    draft_with(client)
+    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    assert (r.status_code, r.json()["detail"]) == (
+        409,
+        "The model did not answer in 1 seconds.",
+    )
+
+
+@pytest.mark.parametrize(
+    "step,said",
+    [
+        (9, "There is no such step in the draft."),
+        (2, "Only a model step has a prompt."),
+    ],
+)
+def test_write_prompt_refuses_what_it_cannot_write(client, step, said):
+    draft_with(client)
+    r = client.post("/api/draft/write-prompt", json={"step": step})
+    assert (r.status_code, r.json()["detail"]) == (409, said)
+
+
+def test_write_prompt_needs_text_first(client):
+    draft_with(client, " ")
+    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    assert r.json()["detail"] == "Write what the step should do first."

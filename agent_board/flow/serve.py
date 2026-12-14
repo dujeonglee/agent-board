@@ -44,6 +44,7 @@ from agent_board.flow.dispatch import (
     new_room,
     rooms,
 )
+from agent_board.flow.look import page
 from agent_board.request_origin import (
     ALLOWED_HOSTS_ENV,
     allowed_hosts,
@@ -229,63 +230,6 @@ class Instance:
 
 # ── 화면 ────────────────────────────────────────────────────────────────
 
-# 승인된 시안(flow-prompt-only-prototype.html)의 생김새 — 흐린 바탕 위의 판(frame), 줄(bar), 칩(run·stop·you),
-# 단계 열(사람 차례의 열은 노랗게), 결정 칸, 글 묶음(note). 밝은·어두운 테마 둘 다.
-STYLE = """
-:root { --bg:#f6f6f4; --panel:#ffffff; --fg:#1d1f23; --mute:#666c75; --line:#d8d8d2; --card:#efefeb;
-  --accent:#0b62c4; --you:#fff3c9; --you-line:#c79a00; --ok:#1f7a3d; --bad:#c62828; --code:#f0efea; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg:#151618; --panel:#1e2023; --fg:#ecebe7; --mute:#9da3ac; --line:#383b40; --card:#26282c;
-    --accent:#62a8ff; --you:#3b3100; --you-line:#e0b400; --ok:#58c27d; --bad:#ff6b63; --code:#25272b;
-    color-scheme:dark; } }
-* { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--fg);
-  font:14px/1.5 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
-  padding-inline:16px; padding-block:16px 48px; }
-main { max-width:1040px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
-button { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line);
-  border-radius:6px; padding:3px 10px; cursor:pointer; }
-button:hover { border-color:var(--accent); }
-button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-a { color:var(--accent); text-decoration:none; }
-a:hover { text-decoration:underline; }
-.mute { color:var(--mute); }
-.crumbs { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:13px; }
-.frame { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; min-width:0; }
-.bar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
-.bar h1 { font-size:18px; margin:0; overflow-wrap:anywhere; }
-.bar form { margin:0; }
-.chip { font-size:12px; border:1px solid var(--line); border-radius:10px; padding:0 7px; white-space:nowrap; }
-.chip.run { color:var(--ok); border-color:var(--ok); }
-.chip.stop { color:var(--mute); }
-.chip.you { background:var(--you); border-color:var(--you-line); }
-.sentence { margin:8px 0 0; }
-.spacer { flex:1 1 auto; }
-.cols { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
-.col { flex:1 1 130px; min-width:0; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px; }
-.col.you { background:var(--you); border-color:var(--you-line); }
-.col h2 { font-size:12px; margin:0 0 6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
-.col ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
-.col li { font-size:13px; overflow-wrap:anywhere; }
-section { margin-top:16px; }
-section > h2 { font-size:14px; margin:0 0 6px; }
-pre { margin:6px 0; background:var(--code); border:1px solid var(--line); border-radius:6px; padding:8px;
-  white-space:pre-wrap; overflow-wrap:anywhere; font:12.5px/1.5 ui-monospace, Menlo, monospace; }
-.decide { display:flex; flex-direction:column; gap:8px; background:var(--you); border:1px solid var(--you-line);
-  border-radius:8px; padding:10px; margin:0; }
-.decide .btns { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-textarea { width:100%; min-height:58px; font:inherit; color:var(--fg); background:var(--panel);
-  border:1px solid var(--line); border-radius:6px; padding:6px; }
-.btns { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-input[type=text] { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line);
-  border-radius:6px; padding:3px 6px; }
-.err { color:var(--bad); font-size:13px; }
-.note { border-left:3px solid var(--line); padding:2px 0 2px 10px; margin:8px 0; }
-.note b { font-size:13px; }
-details { border-top:1px solid var(--line); padding:5px 0; }
-details summary { cursor:pointer; font-size:13px; }
-"""
-
 # 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나 열어 본 기록이 있으면 건너뛴다
 REFRESH = """<script>
 setInterval(function () {
@@ -294,17 +238,6 @@ setInterval(function () {
   if (!typing && !document.querySelector('details[open]')) location.reload();
 }, REFRESH_MS);
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
-
-
-def page(title: str, crumbs: str, body: str, script: str = REFRESH) -> str:
-    """시안의 판 하나 — 흐름 화면은 몇 초마다 다시 그린다(``REFRESH``), 흐름의 초안 화면은 자기 것을 준다."""
-    return (
-        "<!doctype html><html><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-        f"<title>{escape(title)}</title><style>{STYLE}</style></head>"
-        f"<body><main><div class='crumbs'>{crumbs}</div>"
-        f"<div class='frame'>{body}</div></main>{script}</body></html>"
-    )
 
 
 def crumbs(name: str, base: str, case: int | None = None) -> str:
@@ -472,7 +405,7 @@ def case_page(
         or "<p class='mute'>Nothing yet.</p>"
     )
     body = head + decision + f"<section><h2>Written so far</h2>{written}</section>"
-    return page(f"Task {n}", crumbs(name, base, n), body)
+    return page(f"Task {n}", crumbs(name, base, n), body, REFRESH)
 
 
 def message_page(title: str, text: str, name: str, base: str) -> str:
@@ -480,6 +413,7 @@ def message_page(title: str, text: str, name: str, base: str) -> str:
         title,
         crumbs(name, base),
         f"<div class='bar'><h1>{escape(title)}</h1></div><pre>{escape(text)}</pre>",
+        REFRESH,
     )
 
 

@@ -12,6 +12,7 @@
   const $newAdv = document.getElementById("new-adv");
   const $newKnobs = document.getElementById("new-knobs");
   const $sameTab = document.getElementById("same-tab");
+  const $newFlow = document.getElementById("new-flow");
 
   // "open in current page" preference persists across reloads (default: new tab)
   $sameTab.checked = localStorage.getItem("agentboard_same_tab") === "1";
@@ -395,11 +396,13 @@
   }
 
   async function load() {
-    const [flows, posts] = await Promise.all([
+    const [flows, posts, draft] = await Promise.all([
       fetch("/api/flows").then((r) => r.json()),
       fetch("/api/posts").then((r) => r.json()),
+      fetch("/api/draft").then((r) => r.json()),
     ]);
     renderFlows(flows);
+    renderDraft(draft);
     $flows.querySelectorAll(".flow-room-list").forEach((box) => (box.innerHTML = ""));
     $posts.innerHTML = "";
     // 흐름의 방은 그 흐름의 줄 아래로 — 건 번호·단계 순
@@ -463,6 +466,30 @@
     countRooms();
   }
 
+  // ── 흐름의 초안 (v1.58.0) — 하나뿐인 초안의 줄(점선): 이름(없으면 "(unnamed flow)") · Draft · Open · Discard,
+  // 아래에 검사의 한 문장. 초안 화면(/flows/new)이 저장한 파일에서 그린다.
+  function renderDraft(d) {
+    $flows.querySelectorAll(".flow[data-draft]").forEach((row) => row.remove());
+    if (!d.flow) return;
+    const row = document.createElement("div");
+    row.className = "flow draft";
+    row.dataset.draft = "1";
+    row.innerHTML =
+      `<div class="flow-top"><span class="flow-icon" aria-hidden="true">📝</span>` +
+      `<span class="flow-name">${esc(d.flow.name || "(unnamed flow)")}</span>` +
+      `<span class="flow-chip stop">Draft</span><span class="flow-spacer"></span>` +
+      `<button class="flow-open btn-ghost" type="button">Open</button>` +
+      `<button class="flow-discard btn-ghost" type="button">Discard</button></div>` +
+      `<div class="flow-sub"></div>`;
+    row.querySelector(".flow-sub").textContent = d.check || "Ready to create.";
+    $flows.appendChild(row);
+  }
+
+  function openDraft() {
+    if ($sameTab.checked) location.href = "/flows/new";
+    else window.open("/flows/new", "_blank");
+  }
+
   function roomBox(p) {
     if (!p.flow) return null;
     const row = $flows.querySelector(`.flow[data-flow="${CSS.escape(p.flow.name)}"]`);
@@ -470,7 +497,7 @@
   }
 
   function countRooms() {
-    $flows.querySelectorAll(".flow").forEach((row) => {
+    $flows.querySelectorAll(".flow[data-flow]").forEach((row) => {
       const n = row.querySelectorAll(".flow-room-list > .post").length;
       row.querySelector("summary").textContent = `${n} room${n === 1 ? "" : "s"} of this flow`;
     });
@@ -510,6 +537,12 @@
     return `HTTP ${r.status}`;
   }
   $flows.addEventListener("click", async (e) => {
+    if (e.target.closest(".flow-open")) return openDraft();
+    if (e.target.closest(".flow-discard")) {
+      const r = await fetch("/api/draft", { method: "DELETE" });
+      if (!r.ok) toast("Discard failed: " + (await refusalText(r)), true);
+      return load();
+    }
     const btn = e.target.closest(".flow-switch");
     if (!btn) return;
     const row = btn.closest(".flow");
@@ -976,6 +1009,7 @@
   }
 
   $create.addEventListener("click", create);
+  $newFlow.addEventListener("click", openDraft);
   wireAdvToggle($newAdv, $newKnobs);
 
   // ── 대화방 복제 모달 (v1.21.0) ─────────────────────────

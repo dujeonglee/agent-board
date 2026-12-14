@@ -1,0 +1,179 @@
+"""흐름의 초안 (v1.58.0, 실험 기능) — 초안은 하나이고 파일 하나다: ``<data_dir>/flows/.draft/flow.json``.
+
+모양은 흐름과 같다(:mod:`agent_board.flow.definition`). 초안 화면(``/flows/new``)이 고칠 때마다 통째로 저장하고,
+저장의 답에 검사의 한 문장과 그림이 온다 — 판정은 여기 하나(``check``)다. 폴더 이름이 이름 규칙에 맞지 않아
+흐름의 목록에는 나오지 않는다.
+
+- ``check``: 정의의 판정(``definition.problem``) → 없으면 같은 이름의 흐름(폴더). 검사 줄·초안 줄·Create 가 함께 쓴다.
+- ``create``: 검사가 None 일 때만, 흐름의 폴더를 만들고 ``flow.json`` 을 옮기고 ``.draft`` 폴더를 지운다.
+- ``write_prompt``: 모델 단계 하나의 "하고자 하는 일" 을 그 단계의 서버·모델로 한 번 물어 프롬프트로 바꾼다 —
+  보드는 모델과 직접 말하지 않고 ``agent-cli run`` 을 빈 임시 폴더에서 한 번 띄운다(끝나면 그 폴더를 지운다).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from string import Template
+
+from agent_board.config import Config
+from agent_board.flow.definition import FLOW_FILE, HUMAN, destinations, problem
+
+DRAFT = (
+    ".draft"  # 초안의 폴더 — 이름 규칙(점으로 시작할 수 없다)에 맞지 않아 흐름이 아니다
+)
+QUERY = Path(__file__).resolve().parent / "flow" / "write_prompt.md"
+WRITE_S = 300  # 프롬프트 작성 한 번의 시간 상한
+WRITE_TURNS = 3  # 답은 종결 호출로 온다 — 산문만 쓴 턴은 런을 끝내지 않아 1 이 아니라 3
+
+
+class DraftProblem(Exception):
+    """초안으로 할 수 없는 일 — 글은 화면에 보일 한 문장."""
+
+
+def path(config: Config) -> Path:
+    return config.flows_root / DRAFT / FLOW_FILE
+
+
+def load(config: Config) -> dict | None:
+    """초안 — 없거나 JSON 이 아니면 None(화면이 빈 것을 만들어 저장한다)."""
+    try:
+        got = json.loads(path(config).read_text())
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def save(config: Config, flow: dict) -> None:
+    """통째로 쓴다 — 반쯤 쓴 파일이 읽히지 않게 옆에 쓰고 바꿔 넣는다."""
+    target = path(config)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_suffix(".part")
+    part.write_text(json.dumps(flow, indent=2, ensure_ascii=False) + "\n")
+    part.replace(target)
+
+
+def check(config: Config, flow: dict) -> str | None:
+    """빠진 것 한 문장(없으면 None) — 정의의 판정, 그다음 같은 이름의 흐름(어떤 폴더든 있으면)."""
+    why = problem(flow)
+    if why is None and (config.flows_root / flow["name"]).exists():
+        why = f"A flow named {flow['name']} already exists."
+    return why
+
+
+def discard(config: Config) -> None:
+    shutil.rmtree(config.flows_root / DRAFT, ignore_errors=True)
+
+
+def create(config: Config) -> str:
+    """초안을 흐름으로 → 그 이름. 검사가 None 이 아니면 그 문장으로 `DraftProblem`."""
+    flow = load(config)
+    if flow is None:
+        raise DraftProblem("There is no draft.")
+    why = check(config, flow)
+    if why:
+        raise DraftProblem(why)
+    folder = config.flows_root / flow["name"]
+    folder.mkdir()
+    path(config).replace(folder / FLOW_FILE)
+    discard(config)
+    return flow["name"]
+
+
+def query(flow: dict, i: int) -> str:
+    """단계 i 의 프롬프트를 쓰게 하는 질의 — 패키지의 글(`write_prompt.md`)을 이 흐름으로 채운다."""
+    steps = flow["steps"]
+    step = steps[i]
+    places = destinations(steps, i)
+
+    def line(n: int, s: dict) -> str:
+        who = "a person" if s.get("by") == HUMAN else "a model"
+        to = ", ".join(destinations(steps, n)) or "nothing (the task ends here)"
+        return f"{n + 1}. {s.get('name') or '(unnamed)'}, done by {who}, sends the task to {to}"
+
+    if len(places) > 1:
+        send = f"`flow send <step> FILE`, where <step> is one of: {', '.join(places)}."
+        criteria = (
+            "- for each place it can send the task to, when to send it there: "
+            + ", ".join(places)
+            + "."
+        )
+    else:
+        send = "`flow send FILE` sends the task on."
+        criteria = ""
+    return Template(QUERY.read_text()).substitute(
+        flow=flow.get("name") or "(unnamed)",
+        steps="\n".join(line(n, s) for n, s in enumerate(steps)),
+        rules=str(flow.get("rules") or "").strip() or "(none)",
+        step=step.get("name") or f"step {i + 1}",
+        places=", ".join(places) or "nothing",
+        text=str(step.get("prompt") or "").strip(),
+        send=send,
+        criteria=criteria,
+    )
+
+
+def write_prompt(config: Config, i: int) -> str:
+    """초안의 단계 i 의 글을 그 단계의 서버·모델로 프롬프트로 바꾼다 → 그 글. 못 하면 `DraftProblem`.
+
+    `agent-cli run` 한 번: 빈 임시 폴더에서(읽을 것이 없다), 턴 상한, `--result-file` 의 답 원문만 읽는다.
+    `--auto-approve` 는 주지 않는다 — 확인이 필요한 명령은 묻는 사람이 없어 거절된다."""
+    flow = load(config)
+    steps = flow.get("steps") if flow else None
+    if not isinstance(steps, list) or not 0 <= i < len(steps):
+        raise DraftProblem("There is no such step in the draft.")
+    step = steps[i]
+    if not isinstance(step, dict) or step.get("by") == HUMAN:
+        raise DraftProblem("Only a model step has a prompt.")
+    if not str(step.get("prompt") or "").strip():
+        raise DraftProblem("Write what the step should do first.")
+    if not step.get("endpoint") or not step.get("model"):
+        raise DraftProblem("Choose the step's server and model first.")
+    work = Path(tempfile.mkdtemp(prefix="agent-board-prompt-"))
+    answer = work / "answer.md"
+    cmd = [
+        config.agent_cli_bin,
+        "run",
+        "--endpoint",
+        str(step["endpoint"]),
+        "--model",
+        str(step["model"]),
+        "--thinking",
+        "on" if step.get("thinking") == "on" else "off",
+        "--max-turns",
+        str(WRITE_TURNS),
+        "--no-record-turns",
+        "--result-file",
+        str(answer),
+        query(flow, i),
+    ]
+    try:
+        try:
+            out = subprocess.run(
+                cmd,
+                cwd=work,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=WRITE_S,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise DraftProblem(
+                f"The model did not answer in {WRITE_S} seconds."
+            ) from None
+        except OSError as e:
+            raise DraftProblem(f"agent-cli could not start: {e}") from None
+        text = answer.read_text().strip() if answer.is_file() else ""
+        if not text:
+            said = (out.stderr or out.stdout).strip().splitlines()
+            tail = f": {said[-1]}" if said else ""
+            raise DraftProblem(
+                f"The model gave no prompt (agent-cli exit {out.returncode}){tail}"
+            )
+        return text
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

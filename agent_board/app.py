@@ -22,6 +22,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import (
     FileResponse,
+    HTMLResponse,
     JSONResponse,
     RedirectResponse,
     StreamingResponse,
@@ -32,6 +33,7 @@ from pydantic import BaseModel
 from agent_board import (
     __version__,
     admin,
+    drafts,
     instances,
     knobs_spec,
     models_registry,
@@ -41,6 +43,8 @@ from agent_board import (
 from agent_board import clone as clone_mod
 from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
+from agent_board.flow.definition import picture
+from agent_board.flow.look import page
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
     KeepAliveManager,
@@ -251,6 +255,10 @@ class NewPost(BaseModel):
     endpoint: str | None = None
     # 흐름의 방이면 그 소속 (v1.51.0) — 흐름 인스턴스가 방을 만들 때 준다. 일반 글은 없다.
     flow: FlowRef | None = None
+
+
+class WritePrompt(BaseModel):
+    step: int  # 초안의 단계 번호(0 부터)
 
 
 class ForceActive(BaseModel):
@@ -600,6 +608,71 @@ def create_app(
         )
         if why is not None:
             raise HTTPException(status_code=403, detail=why)
+
+    # ── 흐름의 초안 (v1.58.0) — 하나, 파일 하나(`flows/.draft/flow.json`). 화면은 브라우저가 그리고 고칠 때마다
+    # 통째로 저장한다; 검사의 한 문장과 그림은 저장의 답으로만 온다(판정은 `drafts.check`, 그림은 `definition.picture`).
+    def _draft_view(flow: dict | None) -> dict:
+        if flow is None:
+            return {"flow": None, "check": None, "picture": None}
+        steps = flow.get("steps")
+        pic = (
+            picture(steps)
+            if isinstance(steps, list) and all(isinstance(s, dict) for s in steps)
+            else ""
+        )
+        return {"flow": flow, "check": drafts.check(config, flow), "picture": pic}
+
+    @app.get("/flows/new")
+    async def draft_screen():
+        """초안 화면 — 판(look.page) 안을 `flow-new.js` 가 그린다."""
+        return HTMLResponse(
+            page(
+                "New flow",
+                "<a href='/'>Board</a> › New flow",
+                "<div id='draft'></div>",
+                "<script src='/static/flow-new.js'></script>",
+            ),
+            headers={"Cache-Control": _NO_CACHE},
+        )
+
+    @app.get("/api/draft")
+    async def draft_get():
+        """``{flow, check, picture}`` — 초안이 없으면 셋 다 null(화면이 빈 것을 만들어 저장한다)."""
+        return _draft_view(await asyncio.to_thread(drafts.load, config))
+
+    @app.put("/api/draft")
+    async def draft_put(flow: dict):
+        """통째로 저장 → ``{check, picture}``."""
+        await asyncio.to_thread(drafts.save, config, flow)
+        view = _draft_view(flow)
+        return {"check": view["check"], "picture": view["picture"]}
+
+    @app.delete("/api/draft")
+    async def draft_discard(request: Request):
+        """Discard — 사람만(브라우저의 요청, `Origin` 이 꼭 있다)."""
+        _need_origin(request)
+        await asyncio.to_thread(drafts.discard, config)
+        return {"discarded": True}
+
+    @app.post("/api/draft/create")
+    async def draft_create(request: Request):
+        """Create flow — 사람만. 흐름은 Stopped 로 생긴다 → ``{url}``(그 흐름 화면). 못 하면 409 와 그 문장."""
+        _need_origin(request)
+        try:
+            name = await asyncio.to_thread(drafts.create, config)
+        except drafts.DraftProblem as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+        return {"url": f"/f/{name}/"}
+
+    @app.post("/api/draft/write-prompt")
+    async def draft_write_prompt(body: WritePrompt):
+        """모델 단계 하나의 글을 그 단계의 서버·모델로 프롬프트로 → ``{prompt}``. 못 하면 409 와 그 문장.
+        초안 파일에는 쓰지 않는다 — 화면이 칸에 넣고(Undo 를 위해 앞 글을 쥔 채) 보통의 저장으로 저장한다."""
+        try:
+            text = await asyncio.to_thread(drafts.write_prompt, config, body.step)
+        except drafts.DraftProblem as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+        return {"prompt": text}
 
     @app.post("/f/{name}/delete")
     async def flow_delete(name: str, request: Request):
