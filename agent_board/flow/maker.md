@@ -29,7 +29,9 @@ list them. `{base}` and the other top-level strings of lab.toml (for example `{s
 
 - Start it with `#!/usr/bin/env python3`, use the standard library only, and make it executable (`chmod +x`).
 - It runs with the flow engine's Python. You may import the template's helpers: `from _flowlib import ...`
-  (`draft/flow/scripts/_flowlib.py` — reading the facts, `fail`, git, the test helpers).
+  (`draft/flow/scripts/_flowlib.py` — reading the facts, `fail`, git, the test helpers). `judged(facts, rows, why)`
+  ends the script: it prints the rows and exits — failing with `why` when there is one, with 0 when not. Nothing
+  after it runs, so call it once, last.
 - The contract, the same for every key: the facts come on standard input as one JSON object; exit code 0 is
   success; standard output is what the script says for the record; when it fails, the last line of standard
   error is the reason (one line, English).

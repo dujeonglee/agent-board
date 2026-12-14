@@ -499,7 +499,8 @@ def test_a_script_judge_needs_a_script_in_run(tmp_path, seed):
     )
 
 
-def test_judged_goes_on_after_a_pass_today(tmp_path):
+def test_judged_ends_the_script_on_a_pass_too(tmp_path):
+    """`judged` 는 스크립트의 끝 — 통과여도 0 으로 끝나 그 뒤의 줄은 돌지 않는다."""
     folder = started(tmp_path)
     script = folder / "flow" / "scripts" / "probe"
     script.write_text(
@@ -515,6 +516,5 @@ def test_judged_goes_on_after_a_pass_today(tmp_path):
         check=False,
     )
     assert out.returncode == 0 and out.stdout.splitlines() == [
-        "| probe | pass | `ok` |",
-        "after",
+        "| probe | pass | `ok` |"
     ]

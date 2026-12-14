@@ -173,6 +173,8 @@ UPDATE events SET back = 'test' WHERE name IN ('ci return', 'review return') AND
 템플릿의 스크립트들은 `scripts/_flowlib.py` 를 함께 쓴다 — 이름의 `_`, `.py`, 실행 권한 없음이 단계의 스크립트가
 아니라는 표시다(표가 가리키지 않고, 엔진의 실행 파일 검사에도 걸리지 않는다). **관점·구역은 건 번호로 다시 계산하므로
 (`_flowlib.lens_and_area`), `areas` 나 관점을 고치면 열려 있는 건이 계산하는 관점·구역(검사가 보는 것)도 바뀐다.**
+`_flowlib.judged(facts, rows, why)` 는 스크립트의 끝이다 — 행을 찍고, 까닭이 있으면 실패로, 없으면 0 으로 끝난다(그 뒤의 줄은
+돌지 않는다).
 
 ### 병합이냐 덮어쓰기냐는 흐름이 정한다
 

@@ -196,7 +196,9 @@ def tests_on_base(facts: dict, tests: list, label: str, patch: str = "") -> tupl
 
 
 def judged(facts: dict, rows: list, why: str = "") -> None:
-    """`run` 스크립트의 끝 — 행을 찍고, ``why`` 가 있으면 실패 블록을 붙이고 실패한다."""
+    """`judged` 는 스크립트의 끝이다 — 행을 찍고, 까닭(``why``)이 있으면 실패 블록을 붙여 실패로, 없으면 0 으로 끝난다.
+
+    통과에서도 끝나므로 그 뒤의 줄은 돌지 않는다(통과 뒤에 실패 줄을 이어 쓰면 깨끗한 코드도 실패하던 잘못)."""
     for r in rows:
         print(r)
     if why:
@@ -204,3 +206,4 @@ def judged(facts: dict, rows: list, why: str = "") -> None:
         if tail:
             print(tail)
         fail(why)
+    sys.exit(0)
