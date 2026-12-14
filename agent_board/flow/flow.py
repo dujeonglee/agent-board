@@ -213,7 +213,7 @@ def cmd_show(_args) -> None:
     print(f"## The task\n{case['body']}")
     for e in LEDGER.events(case["n"]):
         print(
-            f"\n## {e['role']} — {e['name']} ({e['from_state']} → {e['to_state']}, {e['at']})\n{e['note']}"
+            f"\n## {e['by']} — {e['name']} ({e['from_state']} → {e['to_state']}, {e['at']})\n{e['note']}"
         )
 
 

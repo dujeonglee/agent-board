@@ -347,7 +347,7 @@ def test_decisions_go_through_flow_as_the_person(lab: Lab, serve: Serve) -> None
     code, _ = serve.call("POST", f"/case/{n}/accept", {"note": "typed anyway"})
     assert code == 303 and lab.state(n) == "closed"
     assert lab.events(n)[-1]["note"] == "Accepted."
-    assert [e["role"] for e in lab.events(n)][-2:] == ["human", "human"]
+    assert [e["by"] for e in lab.events(n)][-2:] == ["human", "human"]
 
 
 def test_a_refused_decision_keeps_the_reason_and_says_why(

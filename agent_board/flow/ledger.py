@@ -2,7 +2,7 @@
 
 - `cases`: 건 하나에 한 줄. `state` 는 지금 상태(단계 이름, 닫히면 `"closed"`), `title`·`body` 는 사람이 넣은 일.
 - `events`: 덧붙이기만 한다 — 고치거나 지우지 않는다. 사건 하나 = 명령 하나(`"<상태> send|accept|drop"`),
-  누가(`role`: 단계 이름 또는 `human`), 어디서 어디로, 글. 건의 상태는 사건을 적을 때만 바뀐다.
+  누가(`by`: 단계 이름 또는 `human`), 어디서 어디로, 글. 건의 상태는 사건을 적을 때만 바뀐다.
 
 여러 프로세스(방의 `flow`, 인스턴스, 사람)가 같은 파일을 쓴다. 쓰기는 한 트랜잭션에서 "지금 상태가 기대한 것인지"
 를 보고 사건과 상태를 함께 적는다.
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   case_n INTEGER NOT NULL REFERENCES cases(n),
   at TEXT NOT NULL,
-  role TEXT NOT NULL,
+  by TEXT NOT NULL,
   name TEXT NOT NULL,
   from_state TEXT NOT NULL,
   to_state TEXT NOT NULL,
@@ -79,7 +79,7 @@ class Ledger:
         return [dict(r) for r in rows]
 
     def record(
-        self, n: int, role: str, name: str, from_state: str, to_state: str, note: str
+        self, n: int, by: str, name: str, from_state: str, to_state: str, note: str
     ) -> None:
         """사건 하나를 적고 건을 ``to_state`` 로 옮긴다. 건이 지금 ``from_state`` 가 아니면 아무것도 적지 않고 `Moved`."""
         self.db.execute("BEGIN IMMEDIATE")
@@ -90,9 +90,9 @@ class Ledger:
             if row is None or row["state"] != from_state:
                 raise Moved(row["state"] if row else "missing")
             self.db.execute(
-                "INSERT INTO events (case_n, at, role, name, from_state, to_state, note)"
+                "INSERT INTO events (case_n, at, by, name, from_state, to_state, note)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (n, _now(), role, name, from_state, to_state, note),
+                (n, _now(), by, name, from_state, to_state, note),
             )
             self.db.execute("UPDATE cases SET state = ? WHERE n = ?", (to_state, n))
         except BaseException:

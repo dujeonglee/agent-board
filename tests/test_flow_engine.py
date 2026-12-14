@@ -171,7 +171,7 @@ def test_one_case_end_to_end(lab: Lab) -> None:
     lab.human(n, "accept")
     assert lab.state(n) == "closed"
     got = [
-        (e["role"], e["name"], e["from_state"], e["to_state"]) for e in lab.events(n)
+        (e["by"], e["name"], e["from_state"], e["to_state"]) for e in lab.events(n)
     ]
     assert got == [
         ("write", "write send", "write", "review"),
@@ -276,7 +276,7 @@ def test_drop_closes_from_any_state_with_the_reason(lab: Lab) -> None:
     lab.human(n, "drop", note="not needed")
     assert lab.state(n) == "closed"
     (e,) = lab.events(n)
-    assert (e["name"], e["note"], e["role"]) == ("write drop", "not needed", "human")
+    assert (e["name"], e["note"], e["by"]) == ("write drop", "not needed", "human")
     assert "is closed" in lab.human(n, "drop", note="again", ok=False)
     assert "usage: flow drop FILE" in lab.human(n, "drop", ok=False)
 
