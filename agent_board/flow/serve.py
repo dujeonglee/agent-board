@@ -127,13 +127,6 @@ class Instance:
             started.unlink(missing_ok=True)
         self.wake.set()
 
-    def room_count(self) -> int | None:
-        """이 흐름의 방(글의 `flow.name`)의 수 — 보드에 닿지 못하면 None."""
-        try:
-            return len(rooms(self.board, self.name))
-        except OSError:
-            return None
-
     def stop_rooms(self, case: int | None = None) -> list[str]:
         """일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 요청) — ``case`` 를 주면 그 건의 방만. 못 한 것의 문장들."""
         failed = []
@@ -460,11 +453,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             try:
                 if path == "/":
                     asking = "delete" in query
-                    state = (
-                        {**inst.state(), "rooms": inst.room_count()}
-                        if asking
-                        else inst.state()
-                    )
+                    state = inst.state()
                     error = query.get("error", [""])[0]
                     self.send(200, flow_page(state, inst.base, asking, error))
                 elif path == "/api/state":

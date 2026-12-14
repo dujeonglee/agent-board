@@ -16,13 +16,6 @@
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
-  // 단계의 갈 곳 — `to`, 비면 바로 아래 단계, 마지막 단계면 없음(definition.destinations 와 같은 규칙)
-  function goes(i) {
-    const s = D.steps[i];
-    if (s.to.length) return s.to;
-    return i < D.steps.length - 1 ? [D.steps[i + 1].name] : [];
-  }
-
   // ── 저장 ──
   let timer = null;
   let saving = Promise.resolve();
