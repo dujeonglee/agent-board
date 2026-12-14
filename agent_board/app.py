@@ -231,7 +231,7 @@ def build_log_config(log_file: str | Path) -> dict:
 
 
 class FlowRef(BaseModel):
-    """흐름의 방의 소속 (v1.51.0, 실험 기능) — 흐름 이름·단계·건 번호."""
+    """흐름의 방의 소속(실험 기능) — 흐름 이름·단계·건 번호."""
 
     name: str
     step: str
@@ -253,7 +253,7 @@ class NewPost(BaseModel):
     # 모델 서버 (v1.48.0) — config.json 의 서버 이름. 비우면 지금의 기본 서버를 글에 박는다
     # (방은 이름을 기억하므로, 나중에 기본을 바꿔도 이 방은 그대로). 복제는 원본의 서버를 보낸다.
     endpoint: str | None = None
-    # 흐름의 방이면 그 소속 (v1.51.0) — 흐름 인스턴스가 방을 만들 때 준다. 일반 글은 없다.
+    # 흐름의 방이면 그 소속 — 흐름 인스턴스가 방을 만들 때 준다. 일반 글은 없다.
     flow: FlowRef | None = None
 
 

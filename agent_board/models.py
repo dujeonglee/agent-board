@@ -27,7 +27,7 @@ class Post:
     # 서버는 복제로). 빈 문자열 = 기록 없음(v1.48.0 전 글) — 그 방이 뜨면 web.json 에서 배운다.
     endpoint: str = ""
     force_active: bool = False
-    # 흐름의 방이면 그 소속 ``{"name", "step", "case"}`` (v1.51.0) — 흐름 인스턴스는 제목이 아니라
+    # 흐름의 방이면 그 소속 ``{"name", "step", "case"}`` — 흐름 인스턴스는 제목이 아니라
     # 이것으로 자기 방을 찾고, 보드는 방을 띄울 때 이것을 환경 값으로 넣는다. 일반 글은 None.
     flow: dict | None = None
     created_at: str = ""

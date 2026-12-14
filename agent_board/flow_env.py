@@ -1,7 +1,8 @@
-"""흐름의 방의 환경 (v1.51.0, 실험 기능) — 보드와 흐름 엔진(`agent_board.flow`)이 함께 쓰는 이름.
+"""흐름의 방의 환경(실험 기능) — 보드와 흐름 엔진(`agent_board.flow`)이 함께 쓰는 이름.
 
-보드는 흐름의 방(글에 `flow` 소속이 있는 방)을 띄울 때 환경에 흐름 이름·단계·건 번호, 흐름 데이터의 뿌리,
-`flow` 명령의 폴더를 넣는다. 엔진은 같은 이름에서 읽는다.
+보드는 흐름의 방(글에 `flow` 소속이 있는 방)을 띄울 때 환경에 흐름 이름·단계·건 번호(`FLOW_NAME`·`FLOW_STEP`·
+`FLOW_CASE`), 흐름 데이터의 뿌리(`AGENT_BOARD_FLOWS`), 흐름의 공용 폴더(`FLOW_SHARED`), PATH 맨 앞에 `flow` 명령의
+폴더를 넣는다. 엔진은 같은 이름에서 읽는다.
 """
 
 from __future__ import annotations

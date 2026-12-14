@@ -79,7 +79,7 @@ CREATE TABLE posts (
   knobs           TEXT,                  -- 노브 {이름: 값} (모델 포함, §16)
   endpoint        TEXT NOT NULL DEFAULT '', -- 모델 서버 이름 (v1.48.0) — '' = 기록 없음(옛 글)
   force_active    INTEGER NOT NULL DEFAULT 0,
-  flow            TEXT,                  -- 흐름의 방이면 소속 {"name","step","case"} JSON (v1.51.0) — 일반 글은 NULL
+  flow            TEXT,                  -- 흐름의 방이면 소속 {"name","step","case"} JSON — 일반 글은 NULL
   created_at      TEXT NOT NULL,
   last_opened_at  TEXT                   -- 목록 최근순 정렬 키
 );

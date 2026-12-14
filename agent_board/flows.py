@@ -190,7 +190,7 @@ class Flows:
             await asyncio.sleep(0.1)
 
     def to_trash(self, name: str) -> Path:
-        """흐름의 폴더를 ``flows/.trash/<이름>-<날짜시각>/`` 로 옮긴다 — 장부·저장소가 그 안에 남아 되옮기면 돌아온다."""
+        """흐름의 폴더를 ``flows/.trash/<이름>-<날짜시각>/`` 로 옮긴다 — 장부·공용 폴더가 그 안에 남아 되옮기면 돌아온다."""
         trash = self.config.flows_root / ".trash"
         trash.mkdir(exist_ok=True)
         dest = trash / f"{name}-{datetime.now().astimezone():%Y%m%d-%H%M%S}"
