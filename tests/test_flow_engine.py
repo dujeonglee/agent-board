@@ -170,9 +170,7 @@ def test_one_case_end_to_end(lab: Lab) -> None:
     assert lab.state(n) == "you"
     lab.human(n, "accept")
     assert lab.state(n) == "closed"
-    got = [
-        (e["by"], e["name"], e["from_state"], e["to_state"]) for e in lab.events(n)
-    ]
+    got = [(e["by"], e["name"], e["from_state"], e["to_state"]) for e in lab.events(n)]
     assert got == [
         ("write", "write send", "write", "review"),
         ("review", "review send", "review", "check"),
