@@ -50,8 +50,8 @@ class TestPackageData:
 
 
 class TestWheel:
-    def test_wheel_carries_the_flow_definitions(self, tmp_path):
-        """빌드한 wheel 에 흐름 엔진의 내장 정의(flow.toml, roles/*.md)가 들어 있다."""
+    def test_wheel_carries_the_flow_texts(self, tmp_path):
+        """빌드한 wheel 에 흐름 엔진의 글(flow/*.md — STEP.md 에 붙는 공통 글)이 들어 있다."""
         src = _PKG.parent
         subprocess.run(
             [
@@ -70,19 +70,6 @@ class TestWheel:
         )
         (wheel,) = tmp_path.glob("agent_board-*.whl")
         names = set(zipfile.ZipFile(wheel).namelist())
-        want = {
-            str(p.relative_to(src))
-            for p in (_PKG / "flow" / "flows").rglob("*")
-            if p.is_file() and "__pycache__" not in p.parts
-        }
-        assert want and want <= names
-        assert "agent_board/flow/flows/code-improve/flow.toml" in want
-        # 흐름의 스크립트는 실행 비트를 가진 채 실린다 — init 이 그대로 복사하고 표가 실행 가능한지 본다.
-        # `_` 로 시작하는 것(스크립트들이 함께 쓰는 모듈 `_flowlib.py`)은 단계가 아니라 실행 파일이 아니다
-        modes = {
-            i.filename: i.external_attr >> 16
-            for i in zipfile.ZipFile(wheel).infolist()
-            if "/scripts/" in i.filename
-            and not i.filename.rsplit("/", 1)[1].startswith("_")
-        }
-        assert modes and all(m & 0o111 for m in modes.values()), modes
+        want = {str(p.relative_to(src)) for p in (_PKG / "flow").glob("*.md")}
+        assert "agent_board/flow/common.md" in want
+        assert want <= names

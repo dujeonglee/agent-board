@@ -372,7 +372,6 @@ dialog#clone-dlg::backdrop { background: rgba(0, 0, 0, 0.5); }
 }
 .flow-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .flow-name { font-weight: 600; overflow-wrap: anywhere; }
-.flow-kind { color: var(--muted); font-size: 12px; }
 .flow-name { color: var(--text); text-decoration: none; }
 .flow-name:hover { text-decoration: underline; }
 .flow-spacer { flex: 1 1 auto; }
@@ -383,11 +382,10 @@ dialog#clone-dlg::backdrop { background: rgba(0, 0, 0, 0.5); }
 .flow-switch { padding: 3px 10px; font-size: 13px; }
 .flow-err { color: var(--warn); font-size: 12.5px; }
 .flow-err:empty { display: none; }
+.flow-steps { font-size: 12.5px; margin-top: 4px; overflow-wrap: anywhere; }
 .flow-sub { color: var(--text-2); font-size: 12.5px; margin-top: 4px; overflow-wrap: anywhere; }
-/* 흐름의 초안 (v1.56.0) — 흐름 줄과 같은 생김새, 왼쪽 줄은 점선(시안) */
+/* 흐름의 초안 (v1.58.0) — 흐름 줄과 같은 생김새, 왼쪽 줄은 점선(시안) */
 .flow.draft { border-left-style: dashed; }
-.flow-bad { color: var(--warn); }
-a.flow-switch { text-decoration: none; }
 .flow-rooms { margin-top: 6px; }
 .flow-rooms summary { cursor: pointer; color: var(--text-2); font-size: 12.5px; }
 .flow-room-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px;

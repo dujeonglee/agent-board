@@ -16,26 +16,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from test_flow_engine import (
-    FIX,
-    TEST_FAILS_ON_MAIN,
-    Lab,
-    answering_seed,
-    returns_of,
-    small,
-    small_to_review,
-)
+from test_flow_engine import Bench
 
 BASE = "/f/t"  # 보드가 흐름 t 를 넘기는 길 — 화면의 링크·폼 주소가 단다
 
 
 class Serve:
-    def __init__(self, lab: Lab) -> None:
+    def __init__(self, bench: Bench) -> None:
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "agent_board.flow", "serve", "t"]
-            + ["--port", "0", "--board", lab.board_url, "--base-path", BASE],
-            cwd=lab.tmp,
-            env=lab.env,
+            + ["--port", "0", "--board", bench.board_url, "--base-path", BASE],
+            cwd=bench.tmp,
+            env=bench.env,
             stdout=subprocess.PIPE,
             text=True,
         )
@@ -72,6 +64,17 @@ class Serve:
             time.sleep(0.1)
         raise AssertionError(
             f"sentence stayed {self.state()['sentence']!r}, not {sentence!r}"
+        )
+
+    def wait_until(self, cond, what: str, seconds: float = 15) -> None:
+        """문장은 곧 바뀐다(깨운 뒤 유예·바퀴) — 일어난 일(가짜 보드가 받은 요청 등)로 기다린다."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if cond():
+                return
+            time.sleep(0.1)
+        raise AssertionError(
+            f"{what} did not happen; sentence {self.state()['sentence']!r}"
         )
 
     def close(self) -> None:
@@ -119,7 +122,11 @@ class RoomBoard:
         self.requests: list[str] = []
         self.created: list[dict] = []
         self.bodies: dict[str, object] = {}  # 경로 → 마지막으로 받은 본문
+        self.refuse: dict[
+            str, tuple[int, dict]
+        ] = {}  # 길 → (코드, 본문) — 보드의 거절을 흉내
         seen, created, bodies = self.requests, self.created, self.bodies
+        board_ = self
 
         class Handler(BaseHTTPRequestHandler):
             def reply(self, body) -> None:
@@ -141,6 +148,14 @@ class RoomBoard:
                 size = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(size) or b"null")
                 bodies[self.path] = body
+                if self.path in board_.refuse:  # 거절하게 한 길 — (코드, 본문)
+                    code, said = board_.refuse[self.path]
+                    data = json.dumps(said).encode()
+                    self.send_response(code)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 if self.path == "/api/posts":
                     post_id = f"p{len(created) + 1}"
                     ws = workspaces / post_id
@@ -156,6 +171,12 @@ class RoomBoard:
                 else:
                     self.reply({})
 
+            def do_DELETE(self) -> None:  # 글 지우기 — 목록에서도 뺀다
+                seen.append(f"DELETE {self.path}")
+                post_id = self.path.rsplit("/", 1)[1]
+                created[:] = [p for p in created if p["post_id"] != post_id]
+                self.reply({})
+
             def log_message(self, fmt: str, *args) -> None:
                 return
 
@@ -168,272 +189,428 @@ class RoomBoard:
 
 
 @pytest.fixture
-def lab(tmp_path: Path) -> Lab:
-    return Lab(tmp_path)
+def bench(tmp_path: Path) -> Bench:
+    return Bench(tmp_path)
 
 
 @pytest.fixture
-def fake_board(lab: Lab):
+def fake_board(bench: Bench):
     fb = FakeBoard()
-    lab.board_url = fb.url
+    bench.board_url = fb.url
     yield fb
     fb.close()
 
 
 @pytest.fixture
-def serve(lab: Lab):
-    s = Serve(lab)
+def serve(bench: Bench):
+    s = Serve(bench)
     yield s
     s.close()
 
 
-def ledger_rows(lab: Lab) -> tuple[list, list]:
-    db = lab.db()
-    return (
-        [tuple(r) for r in db.execute("SELECT * FROM cases ORDER BY n")],
-        [tuple(r) for r in db.execute("SELECT * FROM events ORDER BY id")],
-    )
+def to_check(bench: Bench, text: str = "# Fix the parser") -> int:
+    """새 건을 사람 단계 check 까지 — write·review 방이 보낸 것처럼."""
+    n = bench.new(text)
+    bench.send("write", n, note="wrote it")
+    bench.send("review", n, "check", note="looks right")
+    return n
 
 
-def test_flow_screen_shows_open_cases_by_step(lab: Lab, serve: Serve) -> None:
-    for _ in range(3):
-        lab.start()
-    lab.say_nothing(1)
-    lab.report(3)
-    html = serve.get("/")
+# ── 흐름 화면 ──
+
+
+def test_the_flow_screen_follows_the_mockup(bench: Bench, serve: Serve) -> None:
+    a, b = to_check(bench), bench.new("# Second")
+    bench.human(bench.new("# Third"), "drop", note="no")
+    screen = serve.get("/")
+    head = screen[
+        screen.index("<div class='bar'>") : screen.index(
+            "</div>", screen.index("<div class='bar'>")
+        )
+    ]
+    assert "<h1>t</h1>" in head and "<span class='chip stop'>Stopped</span>" in head
+    assert "action='/f/t/start'><button>Start</button>" in head
+    assert "2 open · 1 need you" in head
+    assert "<form method='post' action='/f/t/task'>" in screen
+    assert "The flow is stopped. Tasks wait until you press Start." in screen
+    cols = screen[screen.index("<div class='cols'>") :]
+    order = [
+        "<h2>write</h2>",
+        "<h2>review</h2>",
+        "<h2>check <span class='chip you'>you</span></h2>",
+        "<h2>you <span class='chip you'>you</span></h2>",
+        "<h2>done</h2>",
+    ]
+    places = [cols.index(x) for x in order]
+    assert places == sorted(places)
+    assert f"href='/f/t/case/{a}'>#{a} Fix the parser</a>" in cols
+    assert f"href='/f/t/case/{b}'>#{b} Second</a>" in cols
+    assert "<div class='col you'><h2>check" in cols
+    assert "<summary>Steps and prompts</summary>" in screen and "<svg" in screen
     assert (
-        html.index("<h2>report") < html.index("<h2>verify") < html.index("<h2>approve")
+        "<b>2. review</b> <span class='mute'>local · m2 · sends to write, check</span>"
+        in screen
     )
-    assert "#1 " not in html  # 닫힌 건은 없다
-    assert (
-        html.index("<h2>report")
-        < html.index("#2 (untitled)")
-        < html.index("<h2>verify")
-    )
-    assert (
-        html.index("<h2>verify") < html.index("#3 problem 3") < html.index("<h2>patch")
-    )
-    assert "<h2>approve <span class='chip'>you</span></h2>" in html
+    assert "<b>4. you</b> <span class='mute'>you · sends to the end</span>" in screen
+    assert "<pre>Review the change.</pre>" in screen
+    assert "To change the steps, make a new flow." in screen
+    assert f"Shared folder: {bench.dir / 'shared'}</p>" in screen
 
 
-def test_api_state_and_screen_agree(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.say_nothing(1)
-    lab.start()
-    lab.to_review(
-        2, {**FIX, **TEST_FAILS_ON_MAIN}
-    )  # security — 실패하는 테스트가 있어야 한다
-    lab.to_approve(2)
-    lab.start()
-    s = serve.state()
-    assert (s["needs_you"], s["open"], s["open_cases"], s["closed"]) == (1, 2, 3, 1)
-    assert [c["n"] for col in s["steps"] for c in col["cases"]] == [3, 2]
-    html = serve.get("/")
-    assert "Needs you: 1" in html and "Open cases 2 of 3 · Closed 1" in html
-    assert s["sentence"] in html
-
-
-def test_case_buttons_follow_the_state(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.to_review(1, FIX)
-    html = serve.get("/case/1")
-    assert "Your decision" not in html and "formaction='/f/t/case/1/" not in html
-    lab.to_approve(1)
-    html = serve.get("/case/1")
-    for cmd in ("accept", "return", "drop"):
-        assert f"formaction='/f/t/case/1/{cmd}'" in html
-    assert (
-        "Checked by script" in html
-        and "<span class='chip script'>script</span>" in html
-    )
-    assert "<span class='chip'>model · reviewer</span>" in html
-    assert "+1" in html and "pkg/a.py" in html  # Changes
-
-
-def test_accept_pushes_and_closes_like_forge(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.to_review(1, FIX)
-    lab.to_approve(1)
-    code, _ = serve.call("POST", "/case/1/accept")
-    assert code == 303
-    assert lab.state(1) == "closed" and lab.pushed()
-    assert (lab.last(1)["name"], lab.last(1)["role"]) == ("approve accept", "human")
-
-
-def test_the_case_screen_shows_where_the_change_went(lab: Lab, serve: Serve) -> None:
-    answering_seed(lab)
-    lab.start()
-    lab.to_review(1, FIX)
-    lab.to_approve(1)
-    assert serve.call("POST", "/case/1/accept")[0] == 303
-    html = serve.get("/case/1")
-    assert "http://gerrit.example.invalid/c/project/+/101" in html
-
-
-def test_return_needs_a_reason(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.to_review(1, FIX)
-    lab.to_approve(1)
-    before = ledger_rows(lab)
-    code, text = serve.call("POST", "/case/1/return", {"note": "  "})
-    assert code == 409 and "usage: forge return FILE" in text
-    assert ledger_rows(lab) == before
-    code, _ = serve.call("POST", "/case/1/return", {"note": "rename it"})
-    assert code == 303 and lab.state(1) == "patch"
-    assert lab.last(1)["note"] == "rename it"
-
-
-def test_a_command_the_state_does_not_allow_is_409(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.report(1)
-    before = ledger_rows(lab)
-    code, text = serve.call("POST", "/case/1/accept")
-    assert code == 409
-    assert "case #1 is at the verify step, the patcher room&#x27;s turn" in text
-    assert ledger_rows(lab) == before
-    assert (
-        serve.call("POST", "/case/1/start")[0] == 404
-    )  # 엔진의 읽기 명령은 길이 아니다
-    assert ledger_rows(lab) == before
-
-
-def test_text_written_by_models_is_escaped(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.act("finder", 1, "submit", note="# <script>alert(1)</script>\n\n<b>bold</b>")
-    for path in ("/", "/case/1"):
-        html = serve.get(path)
-        assert "<script>alert(1)" not in html and "<b>bold" not in html
-        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
-
-
-def test_get_changes_nothing(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.to_review(1, FIX)
-    lab.to_approve(1)
-    before = ledger_rows(lab)
-    started = lab.dir / "state" / "started"
-    for path in ("/", "/case/1", "/api/state", "/case/1/accept", "/start"):
-        serve.call("GET", path)
-    assert ledger_rows(lab) == before and not started.exists()
-
-
-def test_stopped_wakes_no_room_and_starts_no_case(
-    lab: Lab, fake_board: FakeBoard, serve: Serve
+def test_stopped_hides_the_sentence_unless_it_carries_a_note(
+    bench: Bench, serve: Serve
 ) -> None:
     serve.wait_for("Stopped")
-    assert fake_board.requests == []
-    assert ledger_rows(lab) == ([], [])
-    assert serve.state()["running"] is False
+    assert "class='sentence" not in serve.get("/")
+    serve.call("POST", "/stop")  # 보드(127.0.0.1:9)에 닿지 못해 멈춤 메모가 붙는다
+    serve.wait_for("Stopped — the board was not reachable to stop the rooms")
+    assert (
+        "<p class='sentence mute'>Stopped — the board was not reachable to stop the rooms</p>"
+        in serve.get("/")
+    )
+
+
+def test_running_says_so_and_offers_stop(bench: Bench, serve: Serve) -> None:
+    (bench.dir / "state").mkdir(exist_ok=True)
+    (bench.dir / "state" / "started").touch()
+    screen = serve.get("/")
+    assert "<span class='chip run'>Running</span>" in screen
+    assert "action='/f/t/stop'><button>Stop</button>" in screen
+    assert "Tasks wait until you press Start." not in screen
+
+
+def test_api_state_is_the_engines_view_and_the_sentence(
+    bench: Bench, serve: Serve
+) -> None:
+    to_check(bench)
+    s = serve.state()
+    assert (s["name"], s["open"], s["need_you"], s["running"]) == ("t", 1, 1, False)
+    assert [x["name"] for x in s["steps"]] == ["write", "review", "check", "you"]
+    assert s["sentence"] in ("Starting", "Stopped")
+
+
+def test_add_task_makes_a_case_at_the_first_step_even_when_stopped(
+    bench: Bench, serve: Serve
+) -> None:
+    code, _ = serve.call("POST", "/task", {"task": "# Speed it up\nthe index is slow"})
+    assert code == 303
+    v = bench.view_case(1)
+    assert (v["state"], v["title"], v["body"]) == (
+        "write",
+        "Speed it up",
+        "# Speed it up\nthe index is slow",
+    )
+    code, text = serve.call("POST", "/task", {"task": "  "})
+    assert code == 409 and "Not added" in text
+    assert len(bench.view()["steps"][0]["cases"]) == 1
+
+
+def test_the_text_of_tasks_and_notes_is_escaped(bench: Bench, serve: Serve) -> None:
+    n = bench.new("<script>x</script>")
+    bench.send("write", n, note="<b>bold</b>")
+    assert "<script>x" not in serve.get("/")
+    case = serve.get(f"/case/{n}")
+    assert (
+        "&lt;script&gt;x&lt;/script&gt;" in case and "&lt;b&gt;bold&lt;/b&gt;" in case
+    )
+
+
+def test_get_changes_nothing(bench: Bench, serve: Serve) -> None:
+    n = to_check(bench)
+    before = bench.events(n)
+    for path in ("/", f"/case/{n}", "/api/state", f"/case/{n}/drop", "/task"):
+        serve.call("GET", path)
+    assert bench.events(n) == before and bench.state(n) == "check"
+
+
+# ── 건 화면 ──
+
+
+def test_the_case_screen_at_a_human_step_sends_to_each_place(
+    bench: Bench, serve: Serve
+) -> None:
+    n = to_check(bench)
+    screen = serve.get(f"/case/{n}")
+    assert f"<h1>Task {n}</h1><span class='chip you'>check</span>" in screen
+    assert "<h2>Task</h2><pre># Fix the parser</pre>" in screen
+    form = screen[screen.index("<form class='decide'") : screen.index("</form>")]
+    assert form.count("<textarea name='note'") == 1
+    assert "Reason (needed for every button but Accept)" in form
+    assert (
+        f"<button formaction='/f/t/case/{n}/send' name='to' value='you'>Send to you</button>"
+        in form
+    )
+    assert (
+        f"<button formaction='/f/t/case/{n}/send' name='to' value='write'>Send to write</button>"
+        in form
+    )
+    assert f"<button formaction='/f/t/case/{n}/drop'>Drop the task</button>" in form
+    assert "/accept'" not in form  # Accept 는 마지막 단계에만
+    written = screen[screen.index("<h2>Written so far</h2>") :]
+    assert written.index("looks right") < written.index("wrote it")  # 새것이 위
+
+
+def test_the_last_step_offers_accept_and_drop(bench: Bench, serve: Serve) -> None:
+    n = to_check(bench)
+    bench.human(n, "send", "you", note="ok")
+    form = serve.get(f"/case/{n}")
+    assert (
+        f"<button class='primary' formaction='/f/t/case/{n}/accept'>Accept</button>"
+        in form
+    )
+    assert "Send to" not in form and "/drop'>Drop the task" in form
+
+
+def test_at_a_model_step_only_drop_is_offered(bench: Bench, serve: Serve) -> None:
+    n = bench.new()
+    screen = serve.get(f"/case/{n}")
+    assert "Not your turn — this task is at <b>write</b>." in screen
+    assert "Reason (needed to drop the task)" in screen
+    assert "Send to" not in screen and "/accept'" not in screen
+    assert f"formaction='/f/t/case/{n}/drop'>Drop the task" in screen
+
+
+def test_a_closed_case_says_done(bench: Bench, serve: Serve) -> None:
+    n = bench.new()
+    bench.human(n, "drop", note="no")
+    screen = serve.get(f"/case/{n}")
+    assert "<span class='chip'>done</span>" in screen and "This task is done." in screen
+    assert "<form class='decide'" not in screen
+
+
+def test_decisions_go_through_flow_as_the_person(bench: Bench, serve: Serve) -> None:
+    n = to_check(bench)
+    code, _ = serve.call("POST", f"/case/{n}/send", {"to": "you", "note": "ok"})
+    assert code == 303 and bench.state(n) == "you"
+    # Accept 는 글을 받지 않는다 — 칸에 적혀 있어도 넘기지 않고 받아들여진다
+    code, _ = serve.call("POST", f"/case/{n}/accept", {"note": "typed anyway"})
+    assert code == 303 and bench.state(n) == "closed"
+    assert bench.events(n)[-1]["note"] == "Accepted."
+    assert [e["by"] for e in bench.events(n)][-2:] == ["human", "human"]
+
+
+def test_a_refused_decision_keeps_the_reason_and_says_why(
+    bench: Bench, serve: Serve
+) -> None:
+    n = to_check(bench)
+    code, screen = serve.call("POST", f"/case/{n}/send", {"to": "you", "note": " "})
+    assert code == 409 and "<span class='err'>Write a reason first.</span>" in screen
+    code, screen = serve.call("POST", f"/case/{n}/accept")
+    assert code == 409 and "only the last step (you) accepts" in screen
+    code, screen = serve.call(
+        "POST", f"/case/{n}/send", {"to": "nope", "note": "kept text"}
+    )
+    assert code == 409 and "&#x27;nope&#x27; is not one of them" in screen
+    assert ">kept text</textarea>" in screen
+    assert bench.state(n) == "check"
+
+
+def test_drop_from_a_model_step_closes_the_case(bench: Bench, serve: Serve) -> None:
+    n = bench.new()
+    code, _ = serve.call("POST", f"/case/{n}/drop", {"note": "not needed"})
+    assert code == 303 and bench.state(n) == "closed"
+    assert bench.events(n)[-1]["note"] == "not needed"
+
+
+def test_an_unknown_case_or_command_is_404(bench: Bench, serve: Serve) -> None:
+    assert serve.call("GET", "/case/9")[0] == 404
+    n = bench.new()
+    assert serve.call("POST", f"/case/{n}/return", {"note": "x"})[0] == 404
+
+
+# ── 배차 바퀴 ──
+
+
+def test_stopped_wakes_no_room(
+    bench: Bench, fake_board: FakeBoard, serve: Serve
+) -> None:
+    bench.new()
+    serve.wait_for("Stopped")
+    # 화면·/api/state 는 답을 기다리는 방을 보려고 방 목록을 읽는다 — 그 밖의 요청(깨우기·만들기)은 없다
+    assert set(fake_board.requests) <= {"GET /api/posts"}
 
 
 def test_start_and_stop_switch_the_dispatch(
-    lab: Lab, fake_board: FakeBoard, serve: Serve
+    bench: Bench, fake_board: FakeBoard, serve: Serve
 ) -> None:
     serve.wait_for("Stopped")
     assert serve.call("POST", "/start")[0] == 303
-    assert (lab.dir / "state" / "started").exists() and serve.state()["running"] is True
-    end = time.time() + 15
-    while "GET /api/posts" not in fake_board.requests and time.time() < end:
-        time.sleep(0.1)
+    assert (bench.dir / "state" / "started").exists() and serve.state()[
+        "running"
+    ] is True
+    serve.wait_for("Nothing to do — add a task")
     assert "GET /api/posts" in fake_board.requests  # 켜면 곧바로 한 바퀴 돈다
     assert serve.call("POST", "/stop")[0] == 303
-    assert (
-        not (lab.dir / "state" / "started").exists()
-        and serve.state()["running"] is False
-    )
+    assert not (bench.dir / "state" / "started").exists()
+    serve.wait_for("Stopped")
 
 
-def test_human_column_is_highlighted_only_with_a_case(lab: Lab, serve: Serve) -> None:
-    html = serve.get("/")
-    assert "<div class='col you'>" not in html  # 빈 approve·needs-human 열
-    lab.start()
-    lab.to_review(1, FIX)
-    lab.to_approve(1)
-    html = serve.get("/")
-    assert "<div class='col you'><h2>approve <span class='chip'>you</span></h2>" in html
-    assert "<div class='col'><h2>needs-human <span class='chip'>you</span></h2>" in html
-
-
-def set_lab(lab: Lab, old: str, new: str) -> None:
-    toml = lab.dir / "lab.toml"
-    text = toml.read_text()
-    assert text.count(old) == 1, old
-    toml.write_text(text.replace(old, new))
-
-
-def test_a_refused_start_says_the_engines_reason(
-    lab: Lab, fake_board: FakeBoard, serve: Serve
+def test_with_only_human_turns_the_lap_waits_for_you(
+    bench: Bench, fake_board: FakeBoard, serve: Serve
 ) -> None:
-    set_lab(lab, "open_cases = 3", "open_cases = 0")
+    to_check(bench)
     serve.call("POST", "/start")
-    serve.wait_for("0 cases are open (limit 0); a new case waits until one closes")
+    serve.wait_for("Waiting for you: 1 task(s)")
 
 
-def test_a_start_failing_for_another_reason_says_that_reason(
-    lab: Lab, fake_board: FakeBoard, serve: Serve
-) -> None:
-    set_lab(lab, 'areas = [".", "sub"]', "areas = []")
-    serve.call("POST", "/start")
-    serve.wait_for("ZeroDivisionError: integer division or modulo by zero")
-
-
-def test_a_new_room_is_created_with_its_flow_and_prepared(lab: Lab) -> None:
-    """옛 `bin/new-room` 의 일: 글을 소속과 함께 만들고, 그 작업 폴더에 ROLE.md·repo/·tmp/ 를 준비하고, 깨운다."""
-    rb = RoomBoard(lab.tmp / "ws")
-    lab.board_url = rb.url
-    serve = Serve(lab)
+def test_a_new_room_gets_the_steps_settings_and_step_md(bench: Bench) -> None:
+    rb = RoomBoard(bench.tmp / "ws")
+    bench.board_url = rb.url
+    n = bench.new()
+    bench.send("write", n)  # review 의 차례 — 서버·모델·사고가 write 와 다르다
+    serve = Serve(bench)
     try:
         serve.call("POST", "/start")
-        serve.wait_for("Woke #1 finder")
+        serve.wait_until(lambda: "POST /s/p1/api/input" in rb.requests, "the wake")
     finally:
         serve.close()
         rb.close()
     (post,) = rb.created
-    assert post["flow"] == {"name": "t", "role": "finder", "case": 1}
-    assert post["topic"] == "t #1 finder"
-    assert post["knobs"] == {"model": "m1", "auto_approve": True, "thinking": "on"}
+    assert post["flow"] == {"name": "t", "step": "review", "case": n}
+    assert post["topic"] == f"t #{n} review"
+    assert post["knobs"] == {"model": "m2", "auto_approve": True, "thinking": "on"}
     assert post["endpoint"] == "local"
     ws = Path(post["workspace"])
-    assert "## Your commands" in (ws / "ROLE.md").read_text()
-    assert (ws / "repo" / ".git").is_dir() and (ws / "tmp").is_dir()
-    assert not list(ws.glob(".forge-*"))  # 표식 파일은 만들지 않는다
-    assert f"POST /api/posts/{post['post_id']}/open" in rb.requests
-    assert f"POST /s/{post['post_id']}/api/input" in rb.requests
-
-
-def test_one_form_carries_the_reason_for_all_commands(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.to_review(1, FIX)
-    lab.to_approve(1)
-    html = serve.get("/case/1")
-    assert html.count("<form class='decide'") == 1
-    assert html.count("<textarea name='note'") == 1
-    assert "placeholder='Reason (needed for Return and Drop)'" in html
-    form = html[
-        html.index("<form class='decide'") : html.index(
-            "</form>", html.index("<form class='decide'")
-        )
-    ]
-    for cmd in ("accept", "return", "drop"):
-        assert f"formaction='/f/t/case/1/{cmd}'" in form
+    assert (ws / "STEP.md").read_text() == bench.ok("step-text", step="review")
+    assert sorted(p.name for p in ws.iterdir()) == ["STEP.md", "tmp"]  # repo/ 없음
     assert (
-        "<button formaction='/f/t/case/1/accept' class=primary>Accept and push to Gerrit</button>"
-        in form
+        bench.dir / "shared"
+    ).is_dir()  # 흐름의 공용 폴더 — 없으면 방을 준비할 때 만든다
+    assert f"POST /api/posts/{post['post_id']}/open" in rb.requests
+    assert rb.bodies[f"/s/{post['post_id']}/api/input"] == {
+        "kind": "chat",
+        "content": "Read STEP.md and run one cycle.",
+    }
+
+
+def test_the_oldest_case_at_a_model_step_goes_first(bench: Bench) -> None:
+    rb = RoomBoard(bench.tmp / "ws")
+    bench.board_url = rb.url
+    to_check(bench)  # 사람의 차례 — 건너뛴다
+    second, third = bench.new(), bench.new()
+    serve = Serve(bench)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_until(lambda: "POST /s/p1/api/input" in rb.requests, "the wake")
+    finally:
+        serve.close()
+        rb.close()
+    assert rb.created[0]["flow"]["case"] == second  # 가장 오래된 건이 먼저
+    assert third
+
+
+# ── Stop · Drop 이 일하는 방을 멈춘다 ──
+
+
+class WorkingBoard(RoomBoard):
+    """방 하나가 일하는 중인 가짜 보드 — 건 1 의 write 방."""
+
+    def __init__(self, workspaces: Path) -> None:
+        super().__init__(workspaces)
+        self.created.append(
+            {
+                "post_id": "p9",
+                "topic": "t #1 write",
+                "flow": {"name": "t", "step": "write", "case": 1},
+                "status": "working",
+            }
+        )
+
+
+def test_stop_stops_the_working_room_and_start_wakes_it_again(bench: Bench) -> None:
+    wb = WorkingBoard(bench.tmp / "ws")
+    bench.board_url = wb.url
+    bench.new()
+    serve = Serve(bench)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_for("A room is working: #1 write")
+        assert serve.call("POST", "/stop")[0] == 303  # 멈춤 요청은 응답 전에 끝난다
+        assert wb.bodies["/s/p9/api/stop"] == {
+            "scope": "main"
+        }  # 방 화면의 ■ 와 같은 요청
+        serve.wait_for("Stopped")
+        wb.created[-1]["status"] = "running"  # 턴이 멈춘 방
+        serve.call("POST", "/start")
+        serve.wait_until(  # 같은 방을 다시 깨워 잇는다
+            lambda: "POST /s/p9/api/input" in wb.requests, "the wake"
+        )
+        assert "POST /s/p9/api/input" in wb.requests
+    finally:
+        serve.close()
+        wb.close()
+    assert bench.state(1) == "write"  # 장부는 그 단계에 그대로
+
+
+def test_drop_stops_the_cases_working_room_and_the_lap_deletes_it(bench: Bench) -> None:
+    wb = WorkingBoard(bench.tmp / "ws")
+    bench.board_url = wb.url
+    bench.new()
+    serve = Serve(bench)
+    try:
+        code, _ = serve.call("POST", "/case/1/drop", {"note": "wrong idea"})
+        assert code == 303 and bench.state(1) == "closed"
+        assert wb.bodies["/s/p9/api/stop"] == {"scope": "main"}
+        serve.call("POST", "/start")
+        end = time.time() + 15
+        while "DELETE /api/posts/p9" not in wb.requests and time.time() < end:
+            time.sleep(0.1)
+    finally:
+        serve.close()
+        wb.close()
+    assert "DELETE /api/posts/p9" in wb.requests  # 닫힌 건의 방은 다음 바퀴가 지운다
+
+
+def test_a_room_stop_that_fails_is_said(bench: Bench, serve: Serve) -> None:
+    serve.call("POST", "/stop")  # 보드(127.0.0.1:9)에 닿지 못한다
+    serve.wait_for("Stopped — the board was not reachable to stop the rooms")
+
+
+# ── 인스턴스 ──
+
+
+def test_the_instance_writes_serve_json_and_removes_it_on_sigterm(bench: Bench) -> None:
+    serve = Serve(bench)
+    marker = bench.dir / "serve.json"
+    assert json.loads(marker.read_text()) == {"pid": serve.proc.pid, "port": serve.port}
+    serve.close()  # SIGTERM
+    assert not marker.exists()
+
+
+def test_an_instance_ends_when_its_flow_json_is_gone(
+    bench: Bench, serve: Serve
+) -> None:
+    (bench.dir / "flow.json").unlink()
+    serve.call("POST", "/start")  # 바퀴를 깨운다 — 다음 바퀴가 본다
+    serve.proc.wait(timeout=15)
+    assert not (bench.dir / "serve.json").exists()
+
+
+def test_the_breadcrumbs_lead_to_the_board_and_the_flow(
+    bench: Bench, serve: Serve
+) -> None:
+    n = bench.new()
+    assert "<a href='/'>Board</a> › <a href='/f/t/'>t</a></div>" in serve.get("/")
+    assert (
+        f"<a href='/'>Board</a> › <a href='/f/t/'>t</a> › Task {n}</div>"
+        in serve.get(f"/case/{n}")
     )
-    # 왼쪽 열: Checked by script·Changes, 오른쪽 열: Written by models, 그 아래 History
-    order = [
-        "<div class='two'><div>",
-        "<h2>Checked by script</h2>",
-        "<h2>Changes</h2>",
-        "</div><div>",
-        "<h2>Written by models</h2>",
-        "<h2>History</h2>",
-    ]
-    places = [html.index(x) for x in order]
-    assert places == sorted(places)
-    # 같은 칸의 글을 보낸 accept — 글을 받지 않는 명령이라 엔진에 넘기지 않고, 받아들여진다
-    code, _ = serve.call("POST", "/case/1/accept", {"note": "typed before deciding"})
-    assert code == 303 and lab.state(1) == "closed"
+
+
+def test_the_flow_screen_asks_for_the_name_before_deleting(
+    bench: Bench, serve: Serve
+) -> None:
+    screen = serve.get("/")
+    assert (
+        "<input type='hidden' name='delete' value='1'><button>Delete flow…</button>"
+        in screen
+    )
+    asking = serve.get("/?delete=1&error=That+is+not+the+flow%27s+name.")
+    assert "Type the flow's name to confirm." in asking
+    assert "<form class='btns' method='post' action='/f/t/delete'>" in asking
+    assert "name='name' style='flex:1 1 160px' placeholder='t'>" in asking
+    assert "<span class='err'>That is not the flow&#x27;s name.</span>" in asking
+    assert "location.reload" not in asking  # 이름을 쓰는 동안 다시 그리지 않는다
 
 
 # ── 요청 출처(흐름 화면) ──
@@ -455,8 +632,8 @@ def _flow_call(
 
 
 def test_the_flow_screen_refuses_a_spoofed_host(tmp_path):
-    lab = Lab(tmp_path)
-    serve = Serve(lab)
+    bench = Bench(tmp_path)
+    serve = Serve(bench)
     try:
         assert (
             _flow_call(serve, "GET", "/api/state", {"Host": "evil.example:8791"}) == 403
@@ -470,9 +647,9 @@ def test_the_flow_screen_refuses_a_spoofed_host(tmp_path):
 
 
 def test_the_flow_screen_refuses_a_form_from_another_site(tmp_path):
-    lab = Lab(tmp_path)
-    serve = Serve(lab)
-    started = lab.dir / "state" / "started"
+    bench = Bench(tmp_path)
+    serve = Serve(bench)
+    started = bench.dir / "state" / "started"
     try:
         headers = {
             "Host": f"127.0.0.1:{serve.port}",
@@ -487,240 +664,176 @@ def test_the_flow_screen_refuses_a_form_from_another_site(tmp_path):
         serve.close()
 
 
-# ── Stop ──
+# ── 답을 기다리는 방 (명세 7-2) ──
 
 
-class WorkingBoard(RoomBoard):
-    """방 하나가 일하는 중인 가짜 보드 — 건 1 의 finder 방."""
+class AskingBoard(RoomBoard):
+    """건 1 의 write 방이 사람에게 물어 답을 기다린다 — 런은 끝나 status 는 running, awaiting_input 은 참."""
 
     def __init__(self, workspaces: Path) -> None:
         super().__init__(workspaces)
         self.created.append(
             {
-                "post_id": "p9",
-                "topic": "t #1 finder",
-                "flow": {"name": "t", "role": "finder", "case": 1},
-                "status": "working",
+                "post_id": "p7",
+                "topic": "t #1 write",
+                "flow": {"name": "t", "step": "write", "case": 1},
+                "status": "running",
+                "awaiting_input": True,
             }
         )
 
 
-def test_stop_stops_the_working_room_and_start_wakes_it_again(lab: Lab) -> None:
-    wb = WorkingBoard(lab.tmp / "ws")
-    lab.board_url = wb.url
-    lab.start()
-    serve = Serve(lab)
+@pytest.mark.parametrize("status", ["running", "working"])
+def test_a_room_waiting_for_an_answer_is_not_woken_and_holds_the_flow(
+    bench: Bench, status: str
+) -> None:
+    """질문 중인 방은 status 가 무엇으로 보고되든(런을 끝냈으면 running, 제자리 대기면 working) 깨우지 않고,
+    그동안 다른 건(여기서는 방이 없는 건 2)도 진행하지 않는다."""
+    ab = AskingBoard(bench.tmp / "ws")
+    ab.created[-1]["status"] = status
+    bench.board_url = ab.url
+    bench.new()
+    bench.new()
+    serve = Serve(bench)
     try:
         serve.call("POST", "/start")
-        serve.wait_for("A room is working: #1 finder")
-        assert serve.call("POST", "/stop")[0] == 303  # 멈춤 요청은 응답 전에 끝난다
-        assert "POST /s/p9/api/stop" in wb.requests  # 방 화면의 ■ 와 같은 요청
-        assert wb.bodies["/s/p9/api/stop"] == {"scope": "main"}
-        serve.wait_for("Stopped")
-        wb.created[-1]["status"] = "running"  # 턴이 멈춘 방
-        serve.call("POST", "/start")
-        serve.wait_for("Woke #1 finder")  # 같은 방을 다시 깨워 잇는다
-        assert "POST /s/p9/api/input" in wb.requests
+        serve.wait_for("Waiting for your answer: #1 write")
+        s = serve.state()
+        assert s["need_you"] == 1 and s["waiting"] == {"1": "p7"}
     finally:
         serve.close()
-        wb.close()
-    assert lab.state(1) == "report"  # 장부는 그 단계에 그대로
+        ab.close()
+    assert not [
+        r for r in ab.requests if r.startswith("POST")
+    ]  # 깨우지도, 새 방을 만들지도 않는다
 
 
-def test_a_room_stop_that_fails_is_said(lab: Lab, serve: Serve) -> None:
-    serve.call("POST", "/stop")  # 보드(127.0.0.1:9)에 닿지 못한다
-    serve.wait_for("Stopped — the board was not reachable to stop the rooms")
+def test_the_screens_link_to_the_room_waiting_for_an_answer(bench: Bench) -> None:
+    ab = AskingBoard(bench.tmp / "ws")
+    bench.board_url = ab.url
+    bench.new()
+    serve = Serve(bench)
+    try:
+        link = "<a class='chip you' href='/s/p7/'>waiting for your answer</a>"
+        screen = serve.get("/")
+        assert f"#1 Fix the parser</a> {link}</li>" in screen
+        assert "1 open · 1 need you" in screen
+        case = serve.get("/case/1")
+        assert f"<span class='chip'>write</span> {link}</div>" in case
+        assert "Send to" not in case and "/accept'" not in case  # 사람 단계가 아니다
+        assert "formaction='/f/t/case/1/drop'>Drop the task" in case
+    finally:
+        serve.close()
+        ab.close()
 
 
-def test_stop_ends_a_running_script_without_a_verdict(lab: Lab) -> None:
-    finished = lab.tmp / "slow-step-finished"  # 끝까지 돌았다면 생긴다
-    toml = lab.dir / "lab.toml"
-    step = json.dumps(["sh", "-c", f"sleep 3; touch {finished}"])
-    toml.write_text(
-        toml.read_text()
-        + f'\n[[ci.step]]\nname = "slow"\nwhen = ["pkg/slow"]\ncmd = {step}\n'
-    )
-    lab.start()
-    lab.to_review(1, {**FIX, "pkg/slow.py": "S = 1\n"})
-    lab.act("reviewer", 1, "accept", note="ok")
-    assert lab.state(1) == "ci"
-    rb = RoomBoard(lab.tmp / "ws")  # 닿는 보드, 방은 없다
-    lab.board_url = rb.url
-    serve = Serve(lab)
+def test_a_task_added_behind_the_instance_is_seen_by_the_next_lap_within_seconds(
+    bench: Bench, fake_board: FakeBoard, serve: Serve
+) -> None:
+    """바퀴 간격 5 초 — 인스턴스를 거치지 않고(깨우지 않고) 생긴 일도 곧 본다(방을 만들려다 가짜 보드에 거절된다)."""
+    serve.call("POST", "/start")
+    serve.wait_for("Nothing to do — add a task")
+    bench.new()  # 엔진을 직접 — 인스턴스의 바퀴를 깨우지 않는다
+    end = time.time() + 8
+    while (
+        serve.state()["sentence"] == "Nothing to do — add a task" and time.time() < end
+    ):
+        time.sleep(0.2)
+    assert serve.state()["sentence"] != "Nothing to do — add a task"
+    assert "POST /api/posts" in fake_board.requests
+
+
+def test_a_board_refusal_says_what_was_refused(
+    bench: Bench, fake_board: FakeBoard, serve: Serve
+) -> None:
+    """가짜 보드는 POST 를 404 로 거절한다 — 방을 만들다 거절되면 그 까닭을 말한다(닿지 않는다가 아니다)."""
+    bench.new()
+    serve.call("POST", "/start")
+    serve.wait_for("Could not create the room for #1 write: HTTP 404")
+
+
+def test_the_boards_detail_is_the_reason(bench: Bench) -> None:
+    rb = RoomBoard(bench.tmp / "ws")
+    rb.refuse = {"/api/posts": (400, {"detail": "The model m has no dialect."})}
+    bench.board_url = rb.url
+    bench.new()
+    serve = Serve(bench)
     try:
         serve.call("POST", "/start")
-        serve.wait_for("Script step is running: #1 ci")
-        serve.call("POST", "/stop")
-        serve.wait_for("Stopped")
-        time.sleep(5)  # 끊기지 않았다면 그 사이 단계가 끝나 판정이 적혔을 것이다
-        assert not finished.exists()
-        assert lab.state(1) == "ci"
-        assert not [e for e in lab.events(1) if e["name"].startswith("ci ")]
-        serve.call("POST", "/start")
         serve.wait_for(
-            "Script step is running: #1 ci"
-        )  # 끊긴 판정은 다음 바퀴에 다시 돈다
-        serve.call("POST", "/stop")
+            "Could not create the room for #1 write: The model m has no dialect."
+        )
     finally:
         serve.close()
         rb.close()
-    assert not [e for e in lab.events(1) if e["name"].startswith("ci ")]
 
 
-def test_the_instance_writes_serve_json_and_removes_it_on_sigterm(lab: Lab) -> None:
-    serve = Serve(lab)
-    marker = lab.dir / "serve.json"
-    assert json.loads(marker.read_text()) == {"pid": serve.proc.pid, "port": serve.port}
-    serve.close()  # SIGTERM
-    assert not marker.exists()
+def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> None:
+    """명세 7-4 — 가짜 보드의 방은 깨우면 곧 일을 마친 것처럼 보인다(running), 건은 그 단계에 그대로.
+
+    ① Start 직후 바퀴가 곧바로 다시 돌아도(재현한 경합) 유예 안이라 같은 방을 또 깨우지 않는다 ② 유예 뒤에는
+    "보내지 않고 끝났다" — 다시 깨우지 않고 need you 에 세고 링크, 다른 건은 진행 ③ 사람이 말을 걸어 working 이면
+    일하는 방이다 ④ 답을 기다리면 7-2 가 먼저 ⑤ Stop → Start 는 다시 깨운다."""
+    rb = RoomBoard(bench.tmp / "ws")
+    bench.board_url = rb.url
+    bench.new()
+    serve = Serve(bench)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_for(
+            "A room is working: #1 write", 4
+        )  # 유예 안 — 깨운 방은 일하는 중
+        assert rb.requests.count("POST /s/p1/api/input") == 1
+        serve.wait_for("Ended without sending: #1 write", 15)
+        s = serve.state()
+        assert (s["need_you"], s["ended"], s["waiting"]) == (1, {"1": "p1"}, {})
+        link = "<a class='chip you' href='/s/p1/'>ended without sending</a>"
+        assert f"#1 Fix the parser</a> {link}</li>" in serve.get("/")
+        assert f"<span class='chip'>write</span> {link}</div>" in serve.get("/case/1")
+        # 다른 건은 계속 간다
+        bench.new("# Second")
+        serve.call("POST", "/task", {"task": "# Third"})  # 바퀴를 곧바로 깨운다
+        serve.wait_for("A room is working: #2 write", 6)
+        assert rb.requests.count("POST /s/p2/api/input") == 1
+        assert rb.requests.count("POST /s/p1/api/input") == 1
+        # 사람이 그 방에 말을 걸었다 — working 이면 일하는 방이다(한 번에 방 하나)
+        rb.created[0]["status"] = "working"
+        serve.wait_for("A room is working: #1 write", 15)
+        rb.created[0]["status"] = "running"
+        rb.created[0]["awaiting_input"] = True  # 답을 기다리면 7-2 가 먼저
+        serve.wait_for("Waiting for your answer: #1 write", 8)
+        s = serve.state()
+        assert s["waiting"] == {"1": "p1"} and "1" not in s["ended"]
+        rb.created[0]["awaiting_input"] = False
+        # Stop → Start 는 다시 깨우는 길이다
+        serve.call("POST", "/stop")
+        serve.call("POST", "/start")
+        end = time.time() + 15
+        while rb.requests.count("POST /s/p1/api/input") < 2 and time.time() < end:
+            time.sleep(0.2)
+        assert rb.requests.count("POST /s/p1/api/input") == 2
+    finally:
+        serve.close()
+        rb.close()
 
 
-def test_the_screens_carry_the_base_path(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.report(1)
-    html = serve.get("/")
-    assert "action='/f/t/stop'" not in html and "action='/f/t/start'" in html
-    assert "href='/f/t/case/1'" in html
-    assert "href='/f/t/'" in serve.get("/case/1")
-    code, _ = serve.call("POST", "/start")
-    assert code == 303
-
-
-def test_the_breadcrumbs_lead_to_the_board_and_the_flow(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.report(1)
-    html = serve.get("/")
-    crumbs = html[
-        html.index("<div class='crumbs'>") : html.index("<div class='frame'>")
-    ]
-    assert "<a href='/'>agent-board</a>" in crumbs  # base path 밖 — 보드의 목록
-    assert "<a href='/f/t/'>t flow</a>" in crumbs
-    case = serve.get("/case/1")
-    crumbs = case[
-        case.index("<div class='crumbs'>") : case.index("<div class='frame'>")
-    ]
-    assert "<a href='/f/t/'>t flow</a>" in crumbs and "<span>#1</span>" in crumbs
-
-
-def test_the_case_screen_says_whose_turn_it_is(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.report(1)
-    html = serve.get("/case/1")
-    assert "Not your turn — this case is at <b>verify</b>." in html
-    assert "Your decision" not in html
-    lab.act("patcher", 1, "return", note="no")
-    lab.act("finder", 1, "nothing", note="withdrawn")
-    html = serve.get("/case/1")
-    assert "This case is closed." in html and "Not your turn" not in html
-
-
-def test_the_case_screen_shows_the_assignment_where_lens_and_area_were(
-    lab: Lab, serve: Serve
-) -> None:
-    lab.start()
-    html = serve.get("/case/1")
-    # 첫 줄만 — 시안의 한 줄을 지킨다(이미 낸 제목 목록은 finder 의 것, 전문은 forge show)
-    assert (
-        "step: <b style='color:var(--fg)'>report</b> · this cycle's lens: refactor; "
-        "this cycle's area: files directly in `pkg/` (not its sub-directories)</p>"
-    ) in html.replace("&#x27;", "'")
-    assert "look for:" not in html and "lens: refactor · area:" not in html
-
-
-def test_several_destinations_give_one_return_button_each(
-    lab: Lab, serve: Serve
-) -> None:
-    small(lab)
-    lab.start()
-    small_to_review(lab, 1)
-    lab.act("reviewer", 1, "accept", note="ok")
-    lab.ci()
-    html = serve.get("/case/1")
-    for b in ("report", "patch"):
-        assert (
-            f"<button formaction='/f/t/case/1/return' name='to' value='{b}'>Return to {b}</button>"
-            in html
-        )
-    assert "placeholder='Reason (needed for Return and Drop)'" in html
-    code, _ = serve.call("POST", "/case/1/return", {"note": "redo", "to": "report"})
-    assert code == 303 and lab.state(1) == "report"
-    assert returns_of(lab, 1)[-1] == ("approve return", "report", "report")
-
-
-def test_the_flow_screen_header_and_columns_follow_the_mockup(
-    lab: Lab, serve: Serve
-) -> None:
-    lab.start()
-    lab.to_review(1, FIX)
-    lab.to_approve(1)
-    html = serve.get("/")
-    assert "<span class='chip stop'>Stopped</span>" in html
-    assert "<span class='chip you'>Needs you: 1</span>" in html
-    assert "<h2>verify <span class='mute'>patcher</span></h2>" in html
-    assert "<h2>ci <span class='chip script'>script</span></h2>" in html
-    assert "Open cases 1 of 3 · Closed 0" in html
-    case = serve.get("/case/1")
-    assert "placeholder='Reason (needed for Return and Drop)'" in case
-    assert "(summary → approve, " in case  # 접힌 기록의 (from → to, age)
-
-
-def test_a_refused_decision_keeps_the_reason_and_says_why(
-    lab: Lab, serve: Serve
-) -> None:
-    lab.start()
-    lab.to_review(1, FIX)
-    lab.to_approve(1)
-    code, html = serve.call("POST", "/case/1/return", {"note": "   "})
-    assert code == 409 and "<span class='err'>usage: forge return FILE</span>" in html
-
-
-def test_decision_buttons_carry_the_tables_labels(lab: Lab, serve: Serve) -> None:
-    lab.start()
-    lab.to_review(1, FIX)
-    lab.to_approve(1)
-    html = serve.get("/case/1")
-    assert "class=primary>Accept and push to Gerrit</button>" in html  # 표의 글자
-    assert ">Return to patcher</button>" in html
-    assert ">Drop</button>" in html  # 글자가 없는 명령은 이름 그대로
-    assert (
-        "placeholder='Reason (needed for Return and Drop)'" in html
-    )  # 사유 칸은 명령 이름
-
-
-def test_an_edited_flow_folders_label_wins(lab: Lab, serve: Serve) -> None:
-    lab.edit_table('return = "Return to patcher"', 'return = "Send back <b>"')
-    lab.start()
-    lab.to_review(1, FIX)
-    lab.to_approve(1)
-    assert ">Send back &lt;b&gt;</button>" in serve.get("/case/1")
-
-
-# ── 흐름 지우기 (4b-1) ───────────────────────────────────────────────────
-
-
-def test_the_flow_screen_asks_for_the_name_before_deleting(
-    lab: Lab, serve: Serve
-) -> None:
-    html = serve.get("/")
-    assert "<a class='mute' href='/f/t/?delete=1'>Delete flow…</a>" in html
-    asking = serve.get("/?delete=1&error=Type+t+to+delete+it")
-    assert "Type the flow's name to confirm." in asking
-    assert "<form class='btns' method='post' action='/f/t/delete'>" in asking
-    assert "<input name='name' placeholder='t'" in asking
-    assert "<span class='err'>Type t to delete it</span>" in asking
-    assert "location.reload" not in asking  # 이름을 쓰는 동안 다시 그리지 않는다
-
-
-def test_an_instance_ends_when_its_lab_toml_is_gone(lab: Lab, serve: Serve) -> None:
-    (lab.dir / "lab.toml").unlink()
-    serve.call("POST", "/start")  # 바퀴를 깨운다 — 다음 바퀴가 본다
-    serve.proc.wait(timeout=15)
-    assert not (lab.dir / "serve.json").exists()
-
-
-def test_a_disabled_button_looks_disabled_even_when_primary(
-    lab: Lab, serve: Serve
-) -> None:
-    """꺼진 버튼은 시안의 꺼진 버튼처럼(흐린 보통 버튼) — `primary` 여도 파랗지 않다(초안 화면도 같은 판 스타일)."""
-    style = "button:disabled, button.primary:disabled { background:var(--panel)"
-    assert style in serve.get("/")
+def test_a_refusal_with_a_reason_says_the_boards_sentence(bench: Bench) -> None:
+    """보드의 사유 dict 는 사람의 문장(message)을 함께 준다 — 흐름은 보드 화면과 같은 그 문장을 보인다."""
+    rb = RoomBoard(bench.tmp / "ws")
+    said = "Model 'm' has no dialect binding on server 'local' — set it in ⚙ admin"
+    detail = {
+        "reason": "dialect_unbound",
+        "model": "m",
+        "endpoint": "local",
+        "message": said,
+    }
+    rb.refuse = {"/api/posts": (400, {"detail": detail})}
+    bench.board_url = rb.url
+    bench.new()
+    serve = Serve(bench)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_for(f"Could not create the room for #1 write: {said}")
+    finally:
+        serve.close()
+        rb.close()

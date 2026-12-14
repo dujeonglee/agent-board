@@ -1,23 +1,21 @@
 """serve — 흐름 인스턴스. 흐름 하나 = 프로세스 하나:
 `python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>` — 보드가 띄운다.
 
-한 프로세스가 셋을 함께 돈다.
-- 배차 바퀴(1분마다, Start 때는 곧바로): 닫힌 건의 방을 지우고, 방이 일하는 중이면 기다리고, 아니면
-  `forge todo` 의 첫 줄(가장 오래된 건)의 방을 (없으면 만들어) 깨운다. 할 일도 도는 스크립트도 없을 때만
-  `forge start` 로 새 건을 시작한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
-- 스크립트 판정: 스크립트 단계를 기다리는 건이 있으면 `forge ci-run` 을 하위 프로세스로 돌린다.
-- HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`,
-  사람의 명령 `POST /case/<n>/<command>`, `POST /start`·`POST /stop`. 상태를 바꾸는 것은 POST 뿐이다.
+한 프로세스가 둘을 함께 돈다.
+- 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고, 방이 일하는 중이면 기다리고,
+  아니면 모델 단계의 차례인 가장 오래된 건(`flow todo` 의 첫 줄)의 방을 (없으면 만들어) 깨운다. 한 번에 방
+  하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
+- HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`, 새 일 `POST /task`,
+  사람의 결정 `POST /case/<n>/send|accept|drop`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
   보드가 `/f/<이름>/…` 를 이리로 넘긴다(앞을 떼고) — 화면의 링크·폼 주소는 `--base-path` 를 단다.
-- 뜨면 흐름 폴더에 `serve.json` `{pid, port}` 을 쓰고, 정상 종료(SIGTERM 포함) 때 지운다 — 보드가 이것으로
-  살아 있는 인스턴스를 잇는다.
+- 뜨면 흐름 폴더에 `serve.json` `{pid, port}` 을 쓰고, 정상 종료(SIGTERM 포함) 때 지운다. 바퀴마다 자기
+  `flow.json` 을 보고, 없으면(지워졌거나 .trash 로 옮겨졌다) 스스로 끝난다.
 
-`state/started` 가 "배차를 도는가" 의 스위치다. 없으면(Stopped) 방을 깨우지도, 새 건을 시작하지도,
-스크립트를 돌리지도 않는다 — 화면과 사람의 명령은 된다. Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을
-멈추고(방 화면의 ■ 와 같은 `POST /s/<id>/api/stop`), 도는 스크립트 판정을 끝낸다(판정 사건은 적히지 않는다).
+`state/started` 가 "배차를 도는가" 의 스위치다. 없으면(Stopped) 방을 깨우지 않는다 — 화면과 사람의 명령은 된다.
+Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 `POST /s/<id>/api/stop`).
 
-화면의 값은 모두 엔진의 `forge view`·`forge view-case`(JSON)에서 오고, 사람의 명령은 `forge` 의 사람
-명령을 그대로 부른다 — 이 파일에는 판정 규칙이 없다.
+화면의 값은 모두 엔진의 `flow view`·`flow view-case`(JSON)에서 오고, 사람의 명령은 `flow` 를 그대로 부른다
+(`FLOW_STEP=human`) — 이 파일에는 판정 규칙이 없다. 그림은 `definition.picture` 하나(초안 화면과 같은 것).
 """
 
 from __future__ import annotations
@@ -27,28 +25,27 @@ import json
 import os
 import re
 import signal
-import subprocess
 import sys
 import tempfile
 import threading
 import time
 import urllib.parse
-from datetime import datetime
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from agent_board.flow.definition import FLOW_FILE, HUMAN, picture
 from agent_board.flow.dispatch import (
     WAKE,
+    BoardRefused,
     RoomError,
     board,
+    command,
     flow_dir,
-    forge,
-    forge_cmd,
-    forge_env,
     new_room,
     rooms,
 )
+from agent_board.flow.look import page
 from agent_board.request_origin import (
     ALLOWED_HOSTS_ENV,
     allowed_hosts,
@@ -56,8 +53,12 @@ from agent_board.request_origin import (
     refusal,
 )
 
-LAP_SECONDS = 60
+LAP_SECONDS = 5  # 방은 10~20 초에 끝난다 — 다음 단계가 곧 깨어나게(v1.58.0, 60 → 5)
 REFRESH_SECONDS = 5
+# 깨운 방을 일하는 중으로 보는 유예 — 깨우기 요청(POST /api/input 이 돌아온 때)이 방의 status 에 working 으로
+# 보이기까지. 방은 받은 말을 줄에 넣었다가 곧 꺼내 돌지만, 바퀴가 곧바로 다시 돌면(Start·새 일·결정이 바퀴 도중에 왔다)
+# 그 틈에 방을 본다. 새 방의 open·health 는 깨우기 전에 끝나므로 유예에 들지 않는다.
+WAKE_GRACE_SECONDS = 10
 
 
 class EngineError(Exception):
@@ -65,16 +66,20 @@ class EngineError(Exception):
 
 
 class Instance:
-    def __init__(self, lab: str, board_url: str, base: str) -> None:
-        self.lab, self.dir = lab, flow_dir(lab)
+    def __init__(self, name: str, board_url: str, base: str) -> None:
+        self.name, self.dir = name, flow_dir(name)
         self.board = board_url
         # 화면의 링크·폼 주소 앞에 붙는다("" 이면 `/` 기준)
         self.base = base.rstrip("/")
         self.sentence = "Starting"
         self.stop_note = ""  # Stop 이 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
-        self.script: subprocess.Popen | None = None
-        self.script_what = ""
         self.wake = threading.Event()
+        # 이 인스턴스가 깨운 (건, 단계) → 깨운 때(monotonic). 메모리에만 — 인스턴스가 다시 뜨면 한 번 더 깨운다.
+        # 건이 그 단계를 떠나면 지우고, Start 는 모두 지운다(명세 7-4)
+        self.woke: dict[tuple[int, str], float] = {}
+        self.woke_lock = (
+            threading.Lock()
+        )  # 바퀴(지움·더함)와 Start(모두 지움)가 함께 고친다
         # 요청 출처 규칙 — 보드와 같은 판정, 같은 설정(`AGENT_BOARD_ALLOWED_HOSTS`)
         self.allowed = allowed_hosts(
             names_from_env(os.environ.get(ALLOWED_HOSTS_ENV, ""))
@@ -82,38 +87,76 @@ class Instance:
 
     # ── 엔진 ──
     def engine(self, *args: str, case: int | None = None) -> dict:
-        out = forge(self.lab, *args, case=case)
+        out = command(self.name, *args, case=case)
         if out.returncode != 0:
-            raise EngineError(out.stderr.strip().removeprefix("forge: "))
+            raise EngineError(out.stderr.strip().removeprefix("flow: "))
         return json.loads(out.stdout)
 
-    def state(self) -> dict:
-        """화면과 `/api/state` 가 함께 쓰는 값 — 엔진의 view 에 배차의 한 문장을 더한다."""
-        return {**self.engine("view"), "sentence": self.sentence}
+    def marks(self, here: list[dict], at: dict[int, str]) -> tuple[dict, dict]:
+        """사람이 볼 방 둘 — (답을 기다리는 방, 보내지 않고 끝난 방), 각각 건 번호 → 글 id. ``at`` 은 열린 건의 단계.
 
-    def human(self, n: int, command: str, note: str, to: str = "") -> str | None:
-        """사람의 명령 하나 — `FORGE_ROLE=human forge <command> [<to>] [FILE]` 그대로. 거절이면 그 문장.
+        답을 기다리는 방(7-2)이 먼저다 — 한 건에 둘이 함께 오지 않는다. 끝난 방(7-4)은 이 인스턴스가 깨웠고, 유예가
+        지났고, working 이 아니고, 건이 아직 그 단계에 있는 방이다."""
+        now = time.monotonic()
+        with self.woke_lock:
+            woke = dict(self.woke)
+        waiting, ended = {}, {}
+        for r in here:
+            n, step = r["case"], r["step"]
+            if at.get(n) != step:
+                continue
+            if r.get("awaiting_input"):
+                waiting[n] = r["post_id"]
+            elif (
+                r["status"] != "working"
+                and (n, step) in woke
+                and now - woke[(n, step)] >= WAKE_GRACE_SECONDS
+            ):
+                ended[n] = r["post_id"]
+        return waiting, ended
 
-        ``to`` 는 갈 곳이 여럿인 되돌림의 갈 곳(버튼마다 하나).
-
-        화면의 사유 칸은 버튼들이 함께 쓴다 — 엔진이 글을 받지 않는다고 말하는 명령에는 넘기지 않는다."""
+    def mark_of(self, n: int, step: str) -> str:
+        """건 화면의 표시 — 그 건의 방이 답을 기다리거나 보내지 않고 끝났으면 그 방으로 가는 링크(없으면 "")."""
         try:
-            takes = {
-                x["name"]: x["file"]
-                for x in self.engine("view-case", case=n)["commands"]
-            }
-        except EngineError as e:
-            return str(e)
-        if not takes.get(command, True):
-            note = ""
+            here = rooms(self.board, self.name)
+        except OSError:
+            return ""
+        waiting, ended = self.marks(here, {n: step})
+        return room_link(waiting.get(n), WAITING) + room_link(ended.get(n), ENDED)
+
+    def state(self) -> dict:
+        """화면과 `/api/state` 가 함께 쓰는 값 — 엔진의 view 에 배차의 한 문장과, 사람이 볼 방(답을 기다리는 방·
+        보내지 않고 끝난 방)을 더한다. 방 목록을 먼저 읽고 view 를 뒤에 읽는다 — 방이 보내고 끝난 순간에 옛 단계로
+        보지 않게.
+
+        그 방들의 건은 `need_you` 에 센다(모델 단계의 건이라 사람 단계의 건과 겹치지 않는다).
+        ``waiting``·``ended`` 는 건 번호(문자열) → 그 방의 글 id."""
+        try:
+            here = rooms(self.board, self.name)
+        except OSError:
+            here = []
+        view = self.engine("view")
+        at = {c["n"]: col["name"] for col in view["steps"] for c in col["cases"]}
+        waiting, ended = self.marks(here, at)
+        return {
+            **view,
+            "need_you": view["need_you"] + len(waiting) + len(ended),
+            "waiting": {str(n): p for n, p in waiting.items()},
+            "ended": {str(n): p for n, p in ended.items()},
+            "sentence": self.sentence,
+        }
+
+    def human(self, *args: str, note: str = "", case: int | None = None) -> str | None:
+        """사람의 명령 하나 — `FLOW_STEP=human flow <args…> [FILE]`. 글이 있으면 FILE 로 넘긴다. 거절이면 그 문장."""
         with tempfile.TemporaryDirectory() as tmp:
-            args = [command, *([to] if to else [])]
+            extra = []
             if note.strip():
-                (Path(tmp) / "reason.md").write_text(note)
-                args.append(str(Path(tmp) / "reason.md"))
-            out = forge(self.lab, *args, role="human", case=n)
+                (Path(tmp) / "note.md").write_text(note)
+                extra.append(str(Path(tmp) / "note.md"))
+            out = command(self.name, *args, *extra, step=HUMAN, case=case)
+        self.wake.set()  # 건이 움직였다 — 바퀴가 곧바로 본다
         return (
-            None if out.returncode == 0 else out.stderr.strip().removeprefix("forge: ")
+            None if out.returncode == 0 else out.stderr.strip().removeprefix("flow: ")
         )
 
     def switch(self, on: bool) -> None:
@@ -122,136 +165,127 @@ class Instance:
             started.parent.mkdir(parents=True, exist_ok=True)
             started.touch()
             self.stop_note = ""
+            with self.woke_lock:
+                self.woke = {}  # Start 는 다시 깨우는 길이다
         else:
             started.unlink(missing_ok=True)
         self.wake.set()
 
-    def room_count(self) -> int | None:
-        """이 흐름의 방(글의 `flow.name`)의 수 — 보드에 닿지 못하면 None."""
-        try:
-            return len(rooms(self.board, self.lab))
-        except OSError:
-            return None
-
-    def end_script(self) -> None:
-        """도는 스크립트 판정을 끝낸다 — ci-run 과 그 아래(시험 등)를 함께. 판정 사건은 적히지 않는다."""
-        if self.script is not None and self.script.poll() is None:
-            try:
-                os.killpg(self.script.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass  # 그 사이 끝났다
-            self.script.wait()
-        self.script = None
-
-    def stop(self) -> None:
-        """배차를 끄고 지금 하던 일도 멈춘다 — 도는 스크립트 판정을 끝내고(판정은 적히지 않는다), 일하는 방의
-        턴을 멈춘다(방 화면의 ■ 와 같은 요청). 방·장부·저장소는 남는다. 멈추지 못한 것은 한 문장에 남긴다."""
-        self.switch(False)
-        self.end_script()
+    def stop_rooms(self, case: int | None = None) -> list[str]:
+        """일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 요청) — ``case`` 를 주면 그 건의 방만. 못 한 것의 문장들."""
         failed = []
         try:
             working = [
-                r for r in rooms(self.board, self.lab) if r["status"] == "working"
+                r
+                for r in rooms(self.board, self.name)
+                if r["status"] == "working" and case in (None, r["case"])
             ]
         except OSError:
-            failed.append("the board was not reachable to stop the rooms")
-            working = []
+            return ["the board was not reachable to stop the rooms"]
         for r in working:
             try:
                 board(
                     self.board, "POST", f"/s/{r['post_id']}/api/stop", {"scope": "main"}
                 )
             except OSError as e:
-                failed.append(f"could not stop the room #{r['case']} {r['role']}: {e}")
-        self.stop_note = "; ".join(failed)
+                failed.append(f"could not stop the room #{r['case']} {r['step']}: {e}")
+        return failed
+
+    def stop(self) -> None:
+        """배차를 끄고 지금 하던 일도 멈춘다 — 일하는 방의 턴을 멈춘다. 방·장부는 남는다."""
+        self.switch(False)
+        self.stop_note = "; ".join(self.stop_rooms())
 
     # ── 배차 바퀴 ──
-    def run_script(self, view: dict) -> str:
-        """스크립트 단계를 기다리는 가장 오래된 건이 있으면 `forge ci-run` 을 띄운다. 도는 중이면 그 문장."""
-        if self.script is not None and self.script.poll() is None:
-            return self.script_what
-        self.script = None
-        waiting = [
-            c for col in view["steps"] if col["by"] == "script" for c in col["cases"]
-        ]
-        if not waiting:
-            return ""
-        oldest = min(waiting, key=lambda c: c["n"])
-        with (self.dir / "script.log").open("a") as log:
-            self.script = subprocess.Popen(
-                forge_cmd("ci-run"),
-                env=forge_env(self.lab),
-                cwd=self.dir,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,  # Stop 이 그 아래 프로세스까지 끝낼 수 있게
-            )
-        self.script_what = f"Script step is running: #{oldest['n']} {oldest['state']}"
-        return self.script_what
-
     def lap(self) -> str:
         view = self.engine("view")
         if not view["running"]:
             return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
-        script = self.run_script(view)
         open_cases = {c["n"] for col in view["steps"] for c in col["cases"]}
-        try:
-            here = rooms(self.board, self.lab)
-        except OSError:
-            return "Board is not reachable"
+        here = rooms(self.board, self.name)
         for r in here:
             if r["case"] not in open_cases:
                 board(self.board, "DELETE", f"/api/posts/{r['post_id']}")
         here = [r for r in here if r["case"] in open_cases]
+        # 답을 기다리는 방은 깨우지 않고, 그동안 다른 건도 진행하지 않는다 — 그 방의 status 가 무엇이든
+        asking = [r for r in here if r.get("awaiting_input")]
+        if asking:
+            return f"Waiting for your answer: #{asking[0]['case']} {asking[0]['step']}"
         working = [r for r in here if r["status"] == "working"]
         if working:
-            return f"A room is working: #{working[0]['case']} {working[0]['role']}"
-        todo = forge(self.lab, "todo").stdout.splitlines()
-        if not todo:
-            if script:
-                return script
-            started = forge(self.lab, "start")
-            if started.returncode != 0:  # 엔진이 말한 까닭 그대로 — 그 마지막 줄
-                said = (started.stderr or started.stdout).strip().splitlines()
-                return (
-                    said[-1].removeprefix("forge: ") if said else "forge start failed"
-                )
-            todo = forge(self.lab, "todo").stdout.splitlines()
-        case, role, _line = todo[0].split(" ", 2)
+            return f"A room is working: #{working[0]['case']} {working[0]['step']}"
+        # 모델 단계의 차례인 건 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛 단계로 보지 않게)
+        todo = [
+            row.split(" ", 2)[:2]
+            for row in command(self.name, "todo").stdout.splitlines()
+        ]
+        due = {(int(n), s) for n, s in todo}
+        now = time.monotonic()
+        with self.woke_lock:
+            # 건이 그 단계를 떠났으면 기억을 지운다
+            self.woke = {k: at for k, at in self.woke.items() if k in due}
+            woke = dict(self.woke)
+        # 유예 안의 깨운 방은 working 이 아니어도 일하는 중이다 — 다시 깨우지 않고 다른 건도 시작하지 않는다
+        fresh = [k for k, at in woke.items() if now - at < WAKE_GRACE_SECONDS]
+        if fresh:
+            return f"A room is working: #{fresh[0][0]} {fresh[0][1]}"
+        # 유예가 지난 깨운 방은 보내지 않고 끝났다 — 다시 깨우지 않는다(사람이 말을 걸거나 Stop → Start). 다른 건은 간다
+        ready = [(n, s) for n, s in todo if (int(n), s) not in woke]
+        if not ready:
+            if woke:
+                n, s = min(woke)
+                return f"Ended without sending: #{n} {s}"
+            if view["need_you"]:
+                return f"Waiting for you: {view['need_you']} task(s)"
+            return "Nothing to do — add a task"
+        case, step = ready[0]
         room = next(
-            (r for r in here if str(r["case"]) == case and r["role"] == role), None
+            (r for r in here if str(r["case"]) == case and r["step"] == step), None
         )
+        # 보드가 거절하면 그 까닭을 그대로 — "닿지 않는다" 는 정말 닿지 못했을 때만(loop)
         if room is None:
             try:
-                post_id = new_room(self.board, self.lab, role, int(case))
-            except RoomError as e:
-                return f"Could not create the room for #{case} {role}: {e}"
+                post_id = new_room(self.board, self.name, step, int(case))
+            except (RoomError, BoardRefused) as e:
+                return f"Could not create the room for #{case} {step}: {e}"
         elif room["status"] != "running":  # 내려가 있다 — 띄우고 다음 바퀴에 깨운다
-            board(self.board, "POST", f"/api/posts/{room['post_id']}/open")
-            return f"Opening the room for #{case} {role}"
+            try:
+                board(self.board, "POST", f"/api/posts/{room['post_id']}/open")
+            except BoardRefused as e:
+                return f"Could not open the room for #{case} {step}: {e}"
+            return f"Opening the room for #{case} {step}"
         else:
             post_id = room["post_id"]
-        board(
-            self.board,
-            "POST",
-            f"/s/{post_id}/api/input",
-            {"kind": "chat", "content": WAKE},
-        )
-        return f"Woke #{case} {role}"
+        try:
+            board(
+                self.board,
+                "POST",
+                f"/s/{post_id}/api/input",
+                {"kind": "chat", "content": WAKE},
+            )
+        except BoardRefused as e:
+            return f"Could not wake #{case} {step}: {e}"
+        with self.woke_lock:
+            self.woke[(int(case), step)] = (
+                time.monotonic()
+            )  # 깨운 때 = 깨우기 요청이 돌아온 때
+        return f"Woke #{case} {step}"
 
     def loop(self) -> None:
         while True:
-            if not (self.dir / "lab.toml").is_file():
+            if not (self.dir / FLOW_FILE).is_file():
                 # 흐름이 지워졌다(Delete flow 가 .trash 로 옮겼거나 손으로 지웠다) — 인스턴스도 끝난다.
-                # SIGTERM 과 같은 길(main 의 finally 가 판정을 끝내고 serve.json 을 치운다)
+                # SIGTERM 과 같은 길(main 의 finally 가 serve.json 을 치운다)
                 print(
-                    f"{time.strftime('%m-%d %H:%M:%S')} lab.toml is gone; ending",
+                    f"{time.strftime('%m-%d %H:%M:%S')} {FLOW_FILE} is gone; ending",
                     flush=True,
                 )
                 os.kill(os.getpid(), signal.SIGTERM)
                 return
             try:
                 said = self.lap()
+            except BoardRefused as e:  # 방 목록·지우기 등 그 밖의 요청이 거절됐다
+                said = f"The board refused: {e}"
             except OSError:
                 said = "Board is not reachable"
             except EngineError as e:
@@ -265,65 +299,6 @@ class Instance:
 
 # ── 화면 ────────────────────────────────────────────────────────────────
 
-# 승인된 시안(flow-ui-prototype.html)의 생김새 — 흐린 바탕 위의 판(frame), 줄(bar), 칩(run·stop·you·script),
-# 단계 열(사람 차례의 열은 노랗게), 결정 칸, 두 열, 접힌 기록. 밝은·어두운 테마 둘 다.
-STYLE = """
-:root { --bg:#f6f6f4; --panel:#ffffff; --fg:#1d1f23; --mute:#666c75; --line:#d8d8d2; --card:#efefeb;
-  --accent:#0b62c4; --you:#fff3c9; --you-line:#c79a00; --ok:#1f7a3d; --bad:#c62828; --code:#f0efea; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg:#151618; --panel:#1e2023; --fg:#ecebe7; --mute:#9da3ac; --line:#383b40; --card:#26282c;
-    --accent:#62a8ff; --you:#3b3100; --you-line:#e0b400; --ok:#58c27d; --bad:#ff6b63; --code:#25272b;
-    color-scheme:dark; } }
-* { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--fg);
-  font:14px/1.5 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
-  padding-inline:16px; padding-block:16px 48px; }
-main { max-width:1040px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
-button { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line);
-  border-radius:6px; padding:3px 10px; cursor:pointer; }
-button:hover { border-color:var(--accent); }
-button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-button:disabled, button.primary:disabled { background:var(--panel); border-color:var(--line); color:var(--fg);
-  opacity:.45; cursor:default; }
-a { color:var(--accent); text-decoration:none; }
-a:hover { text-decoration:underline; }
-.mute { color:var(--mute); }
-.crumbs { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:13px; }
-.frame { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; min-width:0; }
-.bar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
-.bar h1 { font-size:18px; margin:0; overflow-wrap:anywhere; }
-.bar form { margin:0; }
-.chip { font-size:12px; border:1px solid var(--line); border-radius:10px; padding:0 7px; white-space:nowrap; }
-.chip.run { color:var(--ok); border-color:var(--ok); }
-.chip.stop { color:var(--mute); }
-.chip.you { background:var(--you); border-color:var(--you-line); }
-.chip.script { border-color:var(--ok); color:var(--ok); }
-.sentence { margin:8px 0 0; }
-.spacer { flex:1 1 auto; }
-.cols { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
-.col { flex:1 1 130px; min-width:0; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px; }
-.col.you { background:var(--you); border-color:var(--you-line); }
-.col h2 { font-size:12px; margin:0 0 6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
-.col ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
-.col li { font-size:13px; overflow-wrap:anywhere; }
-section { margin-top:16px; }
-section > h2 { font-size:14px; margin:0 0 6px; }
-pre { margin:6px 0; background:var(--code); border:1px solid var(--line); border-radius:6px; padding:8px;
-  white-space:pre-wrap; overflow-wrap:anywhere; font:12.5px/1.5 ui-monospace, Menlo, monospace; }
-.decide { display:flex; flex-direction:column; gap:8px; background:var(--you); border:1px solid var(--you-line);
-  border-radius:8px; padding:10px; margin:0; }
-.decide .btns { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-textarea { width:100%; min-height:58px; font:inherit; color:var(--fg); background:var(--panel);
-  border:1px solid var(--line); border-radius:6px; padding:6px; }
-.err { color:var(--bad); font-size:13px; }
-.add { color:var(--ok); } .del { color:var(--bad); }
-details { border-top:1px solid var(--line); padding:5px 0; }
-details summary { cursor:pointer; font-size:13px; }
-table { border-collapse:collapse; font-size:13px; } td { padding:1px 10px 1px 0; overflow-wrap:anywhere; }
-.two { display:flex; flex-wrap:wrap; gap:16px; }
-.two > div { flex:1 1 320px; min-width:0; }
-"""
-
 # 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나 열어 본 기록이 있으면 건너뛴다
 REFRESH = """<script>
 setInterval(function () {
@@ -334,200 +309,186 @@ setInterval(function () {
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
 
 
-def page(title: str, crumbs: str, body: str, script: str = REFRESH) -> str:
-    """시안의 판 하나 — 흐름 화면은 몇 초마다 다시 그린다(``REFRESH``), 흐름의 초안 화면은 자기 것을 준다."""
-    return (
-        "<!doctype html><html><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-        f"<title>{escape(title)}</title><style>{STYLE}</style></head>"
-        f"<body><main><div class='crumbs'>{crumbs}</div>"
-        f"<div class='frame'>{body}</div></main>{script}</body></html>"
-    )
-
-
-def crumbs(lab: str, base: str, case: int | None = None) -> str:
-    """`agent-board › <흐름> flow › #<n>` — agent-board 는 보드의 목록(base path 밖의 `/`)."""
-    out = (
-        "<a href='/'>agent-board</a> <span class='mute'>›</span> "
-        f"<a href='{base}/'>{escape(lab)} flow</a>"
-    )
+def crumbs(name: str, base: str, case: int | None = None) -> str:
+    """`Board › <흐름> › Task <n>` — Board 는 보드의 목록(base path 밖의 `/`)."""
+    out = f"<a href='/'>Board</a> › <a href='{base}/'>{escape(name)}</a>"
     if case is not None:
-        out += f" <span class='mute'>›</span> <span>#{case}</span>"
+        out += f" › Task {case}"
     return out
 
 
-def age(since: str) -> str:
-    secs = max(
-        0,
-        int(
-            (
-                datetime.now().astimezone() - datetime.fromisoformat(since)
-            ).total_seconds()
-        ),
-    )
-    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
-        if secs >= size:
-            return f"{secs // size}{unit}"
-    return f"{secs}s"
+def first(text: str, n: int) -> str:
+    line = text.splitlines()[0] if text else ""
+    return line[:n] + "…" if len(line) > n else line
 
 
-def column_head(col: dict) -> str:
-    """단계 열의 머리 — 사람의 단계는 `you` 칩, 스크립트는 `script` 칩, 그 밖은 역할(흐리게)."""
-    if col["human"]:
-        mark = "<span class='chip'>you</span>"
-    elif col["by"] == "script":
-        mark = "<span class='chip script'>script</span>"
-    else:
-        mark = f"<span class='mute'>{escape(col['role'])}</span>"
-    return f"<h2>{escape(col['name'])} {mark}</h2>"
+WAITING, ENDED = (
+    "waiting for your answer",
+    "ended without sending",
+)  # 사람이 볼 방의 두 표시(7-2·7-4)
+
+
+def room_link(post_id: str | None, text: str) -> str:
+    """사람이 볼 방으로 가는 링크 — 흐름 화면의 건 옆과 건 화면. 방은 보드의 `/s/<글 id>/`."""
+    if not post_id:
+        return ""
+    return f" <a class='chip you' href='/s/{escape(post_id)}/'>{text}</a>"
 
 
 def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
-    """흐름 화면. ``asking`` 이면 맨 아래에 Delete flow 의 확인 칸(이름을 적는다) — 쓰는 동안 다시 그리지 않는다."""
+    """흐름 화면(시안의 flowscreen) — 머리줄, 새 일, 단계마다 열과 done 열, 단계와 프롬프트(읽기만), Delete flow.
+
+    ``asking`` 이면 Delete 의 확인 칸(이름을 적는다) — 쓰는 동안 다시 그리지 않는다."""
     run = "Running" if s["running"] else "Stopped"
     switch = "stop" if s["running"] else "start"
-    you = " you" if s["needs_you"] else ""
-    head = (
-        f"<div class='bar'><h1>{escape(s['lab'])}</h1><span class='mute'>{escape(s['flow'])}</span>"
-        f"<span class='chip {'run' if s['running'] else 'stop'}'>{run}</span>"
-        f"<span class='chip{you}'>Needs you: {s['needs_you']}</span><span class='spacer'></span>"
-        f"<form method='post' action='{base}/{switch}'><button>{switch.title()}</button></form>"
-        f"</div><p class='sentence'>{escape(s['sentence'])}</p>"
+    counts = f"{s['open']} open" + (
+        f" · {s['need_you']} need you" if s["need_you"] else ""
     )
-    cols = []
-    for col in s["steps"]:
-        items = "".join(
-            f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(c['title'] or '(untitled)')}</a>"
-            f" <span class='mute'>{age(c['since'])}</span></li>"
-            for c in col["cases"]
+    head = (
+        f"<div class='bar'><h1>{escape(s['name'])}</h1>"
+        f"<span class='chip {'run' if s['running'] else 'stop'}'>{run}</span>"
+        f"<form method='post' action='{base}/{switch}'><button>{switch.title()}</button></form>"
+        f"<span class='spacer'></span><span class='mute'>{counts}</span></div>"
+        # 바퀴의 한 문장 — 멈춰 있으면 칩과 같은 말이라 감춘다(멈춤 메모가 붙은 문장은 보인다)
+        + (
+            ""
+            if s["sentence"] == "Stopped"
+            else f"<p class='sentence mute'>{escape(s['sentence'])}</p>"
         )
-        # 사람이 할 일이 있을 때만 그 열을 노랗게
-        lit = " you" if col["human"] and col["cases"] else ""
-        cols.append(f"<div class='col{lit}'>{column_head(col)}<ul>{items}</ul></div>")
-    foot = (
-        f"<p class='mute' style='margin:10px 0 0'>Open cases {s['open']} of "
-        f"{s['open_cases']} · Closed {s['closed']}</p>"
+    )
+    stopped = (
+        ""
+        if s["running"]
+        else "<span class='mute' style='font-size:13px'>The flow is stopped. Tasks wait until you press Start.</span>"
+    )
+    task = (
+        f"<section><h2>New task</h2><form method='post' action='{base}/task'>"
+        "<textarea name='task' placeholder='What should this flow do? The first step gets this text.'></textarea>"
+        "<div class='btns' style='margin-top:6px'><button class='primary'>Add task</button>"
+        f"{stopped}</div></form></section>"
+    )
+
+    def items(cases: list[dict]) -> str:
+        return (
+            "".join(
+                f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(first(c['title'], 34))}</a>"
+                + room_link(s["waiting"].get(str(c["n"])), WAITING)
+                + room_link(s["ended"].get(str(c["n"])), ENDED)
+                + "</li>"
+                for c in cases
+            )
+            or "<li class='mute'>—</li>"
+        )
+
+    cols = ""
+    for st in s["steps"]:
+        you = st["by"] == HUMAN
+        mark = " <span class='chip you'>you</span>" if you else ""
+        cols += (
+            f"<div class='col{' you' if you else ''}'><h2>{escape(st['name'])}{mark}</h2>"
+            f"<ul>{items(st['cases'])}</ul></div>"
+        )
+    cols += f"<div class='col'><h2>done</h2><ul>{items(s['done'])}</ul></div>"
+    notes = "".join(
+        f"<div class='note'><b>{i}. {escape(st['name'])}</b> <span class='mute'>"
+        f"{'you' if st['by'] == HUMAN else escape(st['endpoint'] + ' · ' + st['model'])} · sends to "
+        f"{escape(', '.join(st['to']) or 'the end')}</span>"
+        + (f"<pre>{escape(st['prompt'])}</pre>" if st["prompt"] else "")
+        + "</div>"
+        for i, st in enumerate(s["steps"], 1)
+    )
+    steps = (
+        "<section><details><summary>Steps and prompts</summary>"
+        f"<p class='mute' style='font-size:13px;margin:4px 0'>Shared folder: {escape(s['shared'])}</p>"
+        f"{picture(s['steps'])}{notes}"
+        "<p class='mute' style='font-size:13px;margin:4px 0 0'>To change the steps, make a new flow.</p>"
+        "</details></section>"
     )
     # Delete flow — 보드가 받는다(`POST /f/<이름>/delete`, 사람만): 멈추고·인스턴스를 끝내고·그 흐름의 방을 지우고·
     # 폴더를 flows/.trash/ 로. 시안처럼 화면 안에서 이름을 다시 적어 확인한다(브라우저 대화상자 없음)
-    rooms_n = s.get("rooms")
-    its = f"its {rooms_n} rooms" if rooms_n is not None else "its rooms"
     delete = (
-        "<div class='decide'><span>Deleting stops the flow, removes "
-        f"{its} and moves its folder (ledger and repository) to flows/.trash/. Type the flow's name "
-        f"to confirm.</span><form class='btns' method='post' action='{base}/delete'>"
-        f"<input name='name' placeholder='{escape(s['lab'])}' style='font:inherit;padding:3px 6px;"
-        "border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg)'>"
-        f"<button>Delete flow</button><button formmethod='get' formaction='{base}/'>Cancel</button>"
-        f"<span class='err'>{escape(error)}</span></form></div>"
+        "<div class='decide'><span>Deleting stops the flow, removes its rooms and moves its folder to "
+        "flows/.trash/. Type the flow's name to confirm.</span>"
+        f"<form class='btns' method='post' action='{base}/delete'>"
+        f"<input type='text' name='name' style='flex:1 1 160px' placeholder='{escape(s['name'])}'>"
+        f"<button>Delete</button><button formmethod='get' formaction='{base}/'>Cancel</button></form>"
+        f"<span class='err'>{escape(error)}</span></div>"
         if asking
-        else f"<a class='mute' href='{base}/?delete=1'>Delete flow…</a>"
+        else f"<form method='get' action='{base}/'><input type='hidden' name='delete' value='1'>"
+        "<button>Delete flow…</button></form>"
     )
-    foot += f"<section style='border-top:1px solid var(--line);padding-top:10px'>{delete}</section>"
-    return page(
-        f"{s['lab']} — {s['flow']}",
-        crumbs(s["lab"], base),
-        head + f"<div class='cols'>{''.join(cols)}</div>" + foot,
-        "" if asking else REFRESH,
-    )
-
-
-def note_block(e: dict) -> str:
-    chip = (
-        "<span class='chip script'>script</span>"
-        if e["kind"] == "script"
-        else f"<span class='chip'>model · {escape(e['role'])}</span>"
-    )
-    return (
-        f"<p style='margin:8px 0 0'>{chip} {escape(e['name'])}"
-        f" <span class='mute'>{age(e['at'])} ago</span></p><pre>{escape(e['note'])}</pre>"
-    )
-
-
-def case_page(c: dict, base: str, lab: str, error: str = "", reason: str = "") -> str:
-    n = c["n"]
-    # 배정 글의 첫 줄(관점·구역이 있던 자리) — 전문은 `forge show` 에 있다
-    first = c["assignment"].strip().splitlines()[0] if c["assignment"].strip() else ""
-    head = (
-        f"<div class='bar'><h1>#{n} {escape(c['title'] or '(untitled)')}</h1></div>"
-        f"<p class='mute' style='margin:4px 0 0'>step: <b style='color:var(--fg)'>"
-        f"{escape(c['state'])}</b>{' · ' + escape(first) if first else ''}</p>"
-    )
-    if c["commands"]:
-        # 결정: 사유 칸 하나를 버튼들이 함께 쓴다. 무엇을 거절할지는 엔진이 정한다(글이 필요한데 비었으면 409)
-        needs = list(
-            dict.fromkeys(cmd["name"].title() for cmd in c["commands"] if cmd["file"])
-        )
-        textarea = (
-            f"<textarea name='note' placeholder='Reason (needed for {' and '.join(needs)})'>"
-            f"{escape(reason)}</textarea>"
-            if needs
-            else ""
-        )
-        buttons = "".join(
-            f"<button formaction='{base}/case/{n}/{escape(cmd['name'])}'"
-            + (f" name='to' value='{escape(cmd['to'])}'" if "to" in cmd else "")
-            + f"{' class=primary' if cmd['name'] == 'accept' else ''}>"
-            f"{escape(cmd['label'])}</button>"
-            for cmd in c["commands"]
-        )
-        decision = (
-            "<section><h2>Your decision</h2><form class='decide' method='post'>"
-            f"{textarea}<div class='btns'>{buttons}"
-            f"<span class='err'>{escape(error)}</span></div></form></section>"
-        )
-    elif c["state"] == "closed":
-        decision = "<section><p class='mute'>This case is closed.</p></section>"
-    else:
-        decision = (
-            "<section><p class='mute'>Not your turn — this case is at "
-            f"<b>{escape(c['state'])}</b>.</p></section>"
-        )
-    if (
-        error and not c["commands"]
-    ):  # 결정 칸이 없는 상태에서 거절된 명령 — 그 문장을 따로 보인다
-        decision += f"<p class='err'>{escape(error)}</p>"
-    script = "".join(note_block(e) for e in c["events"] if e["kind"] == "script")
-    model = "".join(note_block(e) for e in c["events"] if e["kind"] == "model")
-    rows = []
-    for line in c["numstat"].splitlines():
-        added, removed, name = line.split("\t", 2)
-        rows.append(
-            f"<tr><td class='add'>+{escape(added)}</td><td class='del'>−{escape(removed)}</td>"
-            f"<td>{escape(name)}</td></tr>"
-        )
-    changes = (
-        f"<p class='mute' style='margin:0'>{escape(c['branch'])} against {escape(c['base'])}</p>"
-        f"<table>{''.join(rows)}</table><pre>{escape(c['diff'])}</pre>"
-        if rows
-        else f"<p class='mute'>No change on {escape(c['branch'])} yet.</p>"
-    )
-    nothing = "<p class='mute'>Nothing yet.</p>"
-    history = "".join(
-        f"<details><summary>{escape(e['name'])} — {escape(e['role'])} <span class='mute'>"
-        f"({escape(e['from_state'])} → {escape(e['to_state'])}, {age(e['at'])} ago)</span>"
-        f"</summary><pre>{escape(e['note'])}</pre></details>"
-        for e in c["events"]
-    )
-    left = (
-        f"<section><h2>Checked by script</h2>{script or nothing}</section>"
-        f"<section><h2>Changes</h2>{changes}</section>"
-    )
-    right = f"<section><h2>Written by models</h2>{model or nothing}</section>"
     body = (
         head
-        + decision
-        + f"<div class='two'><div>{left}</div><div>{right}</div></div>"
-        + f"<section><h2>History</h2>{history or nothing}</section>"
+        + task
+        + f"<div class='cols'>{cols}</div>"
+        + steps
+        + f"<section style='border-top:1px solid var(--line);padding-top:10px'>{delete}</section>"
     )
-    return page(f"#{n} {c['title']}", crumbs(lab, base, n), body)
+    return page(s["name"], crumbs(s["name"], base), body, "" if asking else REFRESH)
 
 
-def message_page(title: str, text: str, lab: str, base: str) -> str:
+def case_page(
+    c: dict,
+    base: str,
+    name: str,
+    error: str = "",
+    reason: str = "",
+    mark: str = "",
+) -> str:
+    """건 화면(시안의 casescreen) — 일(본문), 사람의 결정(차례일 때), 지금까지 쓴 것(새것이 위).
+
+    `Drop the task` 는 닫히지 않은 건이면 언제나 있다 — `flow drop` 은 어느 상태에서든 된다."""
+    n, state = c["n"], c["state"]
+    chip = "done" if c["closed"] else state
+    head = (
+        f"<div class='bar'><h1>Task {n}</h1><span class='chip{' you' if c['human'] else ''}'>"
+        f"{escape(chip)}</span>{'' if c['closed'] else mark}</div>"
+        f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
+    )
+    if c["closed"]:
+        decision = "<section><p class='mute'>This task is done.</p></section>"
+    else:
+        buttons = ""
+        if c["accept"]:
+            buttons += f"<button class='primary' formaction='{base}/case/{n}/accept'>Accept</button>"
+        buttons += "".join(
+            f"<button formaction='{base}/case/{n}/send' name='to' value='{escape(to)}'>Send to {escape(to)}</button>"
+            for to in c["sends"]
+        )
+        buttons += f"<button formaction='{base}/case/{n}/drop'>Drop the task</button>"
+        why = (
+            "Reason (needed for every button but Accept)"
+            if c["human"]
+            else "Reason (needed to drop the task)"
+        )
+        turn = (
+            ""
+            if c["human"]
+            else f"<p class='mute' style='margin:0'>Not your turn — this task is at <b>{escape(state)}</b>.</p>"
+        )
+        decision = (
+            f"<section><h2>Your decision</h2>{turn}<form class='decide' method='post'>"
+            f"<textarea name='note' placeholder='{why}'>{escape(reason)}</textarea>"
+            f"<div class='btns'>{buttons}</div><span class='err'>{escape(error)}</span></form></section>"
+        )
+    written = (
+        "".join(
+            f"<div class='note'><b>{escape(e['from_state'])}</b> <span class='mute'>→ {escape(e['to_state'])}</span>"
+            f"<pre>{escape(e['note'])}</pre></div>"
+            for e in reversed(c["events"])
+        )
+        or "<p class='mute'>Nothing yet.</p>"
+    )
+    body = head + decision + f"<section><h2>Written so far</h2>{written}</section>"
+    return page(f"Task {n}", crumbs(name, base, n), body, REFRESH)
+
+
+def message_page(title: str, text: str, name: str, base: str) -> str:
     return page(
         title,
-        crumbs(lab, base),
+        crumbs(name, base),
         f"<div class='bar'><h1>{escape(title)}</h1></div><pre>{escape(text)}</pre>",
+        REFRESH,
     )
 
 
@@ -561,7 +522,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 inst.allowed,
             )
             if why is not None:
-                self.send(403, message_page("Refused", why, inst.lab, inst.base))
+                self.send(403, message_page("Refused", why, inst.name, inst.base))
             return why is not None
 
         def do_GET(self) -> None:
@@ -573,25 +534,24 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             try:
                 if path == "/":
                     asking = "delete" in query
-                    state = (
-                        {**inst.state(), "rooms": inst.room_count()}
-                        if asking
-                        else inst.state()
-                    )
+                    state = inst.state()
                     error = query.get("error", [""])[0]
                     self.send(200, flow_page(state, inst.base, asking, error))
                 elif path == "/api/state":
                     self.send(200, json.dumps(inst.state()), "application/json")
                 elif m:
                     view = inst.engine("view-case", case=int(m.group(1)))
-                    self.send(200, case_page(view, inst.base, inst.lab))
+                    mark = inst.mark_of(view["n"], view["state"])
+                    self.send(200, case_page(view, inst.base, inst.name, mark=mark))
                 else:
-                    self.send(404, message_page("Not found", path, inst.lab, inst.base))
+                    self.send(
+                        404, message_page("Not found", path, inst.name, inst.base)
+                    )
             except EngineError as e:
                 if path == "/api/state":  # 보드가 읽어 목록의 줄에 그 문장을 보인다
                     self.send(500, json.dumps({"error": str(e)}), "application/json")
                 else:
-                    page_ = message_page("Engine", str(e), inst.lab, inst.base)
+                    page_ = message_page("Engine", str(e), inst.name, inst.base)
                     self.send(404 if m else 500, page_)
 
         def do_POST(self) -> None:
@@ -600,29 +560,50 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             path = urllib.parse.urlsplit(self.path).path
             size = int(self.headers.get("Content-Length") or 0)
             form = urllib.parse.parse_qs(self.rfile.read(size).decode())
-            m = re.fullmatch(r"/case/(\d+)/([a-z-]+)", path)
+            m = re.fullmatch(r"/case/(\d+)/(send|accept|drop)", path)
             if path == "/start":
                 inst.switch(True)
                 self.see_other(f"{inst.base}/")
             elif path == "/stop":
                 inst.stop()
                 self.see_other(f"{inst.base}/")
-            elif m and m.group(2) in inst.engine("view")["verbs"]:
-                n, command = int(m.group(1)), m.group(2)
-                note = form.get("note", [""])[0]
-                refused = inst.human(n, command, note, form.get("to", [""])[0])
+            elif path == "/task":  # 새 일 — 첫 단계의 차례가 된다(`flow new`)
+                refused = inst.human("new", note=form.get("task", [""])[0])
                 if refused is None:
-                    self.see_other(f"{inst.base}/case/{n}")
+                    self.see_other(f"{inst.base}/")
+                else:
+                    self.send(
+                        409, message_page("Not added", refused, inst.name, inst.base)
+                    )
+            elif m:
+                n, verb = int(m.group(1)), m.group(2)
+                note = form.get("note", [""])[0]
+                to = form.get("to", [""])[0]
+                args = [verb, *([to] if verb == "send" and to else [])]
+                # Accept 는 글을 받지 않고, 그 밖의 버튼은 사유가 글이 된다(화면의 칸 하나를 함께 쓴다)
+                if verb == "accept":
+                    refused = inst.human(*args, case=n)
+                elif not note.strip():
+                    refused = "Write a reason first."
+                else:
+                    refused = inst.human(*args, note=note, case=n)
+                if refused is None:
+                    if (
+                        verb == "drop"
+                    ):  # 닫힌 건의 방이 일하고 있으면 멈춘다(Stop 과 같은 요청)
+                        inst.stop_rooms(n)
+                    self.see_other(f"{inst.base}/")
                     return
-                # 거절 — 건 화면을 그 문장과 쓰던 사유를 그대로 둔 채 다시 그린다(시안의 결정 칸 오류 줄)
+                # 거절 — 건 화면을 그 문장과 쓰던 사유를 그대로 둔 채 다시 그린다
                 try:
                     view = inst.engine("view-case", case=n)
-                    body = case_page(view, inst.base, inst.lab, refused, note)
+                    mark = inst.mark_of(n, view["state"])
+                    body = case_page(view, inst.base, inst.name, refused, note, mark)
                 except EngineError:
-                    body = message_page("Not done", refused, inst.lab, inst.base)
+                    body = message_page("Not done", refused, inst.name, inst.base)
                 self.send(409, body)
             else:
-                self.send(404, message_page("Not found", path, inst.lab, inst.base))
+                self.send(404, message_page("Not found", path, inst.name, inst.base))
 
         def log_message(self, fmt: str, *args) -> None:  # 요청마다 찍지 않는다
             return
@@ -645,9 +626,8 @@ def main(args: list[str]) -> None:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         marker.write_text(json.dumps({"pid": os.getpid(), "port": port}))
-        print(f"{inst.lab}: listening on http://127.0.0.1:{port}", flush=True)
+        print(f"{inst.name}: listening on http://127.0.0.1:{port}", flush=True)
         threading.Thread(target=inst.loop, daemon=True).start()
         server.serve_forever()
     finally:
-        inst.end_script()  # 인스턴스가 끝나면 그 판정도 — 홀로 남은 판정이 장부에 적지 않게
         marker.unlink(missing_ok=True)

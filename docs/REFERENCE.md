@@ -239,7 +239,7 @@ board-proxy 게이트웨이에서는 모든 방이 한 origin 으로 프록시�
 | `AGENT_BOARD_CADDY_BASIC_AUTH` | `""` | Caddy 라우트 basic-auth `user:bcrypt` (`gateway=caddy` 일 때만) |
 | **─ 흐름 (실험 기능, [FLOW.md](FLOW.md)) ─** | | |
 | `AGENT_BOARD_FLOWS` | (없음) | 흐름 엔진이 읽는 흐름 데이터의 뿌리. 보드는 흐름 인스턴스와 흐름의 방에 `<data_dir>/flows` 를 넣는다 — 명령줄에서는 직접 준다. 흐름 화면은 보드의 `/f/<이름>/`, 흐름 목록은 `GET /api/flows` (v1.53.0) |
-| `FORGE_FLOW`·`FORGE_ROLE`·`FORGE_CASE` | (없음) | 흐름 이름·역할·건 번호. 보드가 흐름의 방(글에 `flow` 가 있는 방)을 띄울 때 넣는다 |
+| `FLOW_NAME`·`FLOW_STEP`·`FLOW_CASE`·`FLOW_SHARED` | (없음) | 흐름 이름·단계·건 번호·공용 폴더(v1.58.0). 보드가 흐름의 방(글에 `flow` 가 있는 방)을 띄울 때 넣는다 |
 
 > **요청 출처 (v1.52.0)**: 보드(API·화면·방 프록시 `/s/…`)와 흐름 화면은 다른 무엇보다 먼저 두 가지를 본다 —
 > agent-cli 방과 같은 규칙. ① 요청의 `Host` 이름이 IP 주소·`localhost`·이 컴퓨터의 이름(과 `.local` 꼴)·

@@ -1,178 +1,208 @@
-"""흐름의 초안 — 보드 쪽 (v1.56.0, 실험 기능).
+"""흐름의 초안 (v1.58.0, 실험 기능) — 초안은 하나이고 파일 하나다: ``<data_dir>/flows/.draft/flow.json``.
 
-- **초안 = 흐름을 만드는 방의 작업 폴더 `ws/<방>/draft/`** (실제 흐름과 같은 모양). 보드는 초안을 저장하지 않는다 —
-  `draft/steps.json` 이 있는 방이 초안이고, 목록의 초안 줄은 그 파일과 `draft/check.json` 에서 그린다.
-- 초안을 다루는 일(템플릿에서 시작·검사·화면·편집·Create)은 엔진 패키지의 `agent_board.flow.draft` 가 한다.
-  보드는 엔진 패키지를 import 하지 않으므로(3.10 에서도 돌아야 한다) 흐름 인스턴스와 같은 파이썬으로
-  `python -m agent_board.flow draft <폴더> <동사>` 를 하위 프로세스로 부른다.
+모양은 흐름과 같고(:mod:`agent_board.flow.definition`), 초안에만 있는 열쇠가 하나 있다: ``writer``(프롬프트를 쓰는
+모델 ``{endpoint, model, thinking}``) — 정의가 아니라 판정이 보지 않고, Create 가 흐름에 옮기지 않는다. 초안 화면(``/flows/new``)이 고칠 때마다 통째로 저장하고,
+저장의 답에 검사의 한 문장과 그림이 온다 — 판정은 여기 하나(``check``)다. 폴더 이름이 이름 규칙에 맞지 않아
+흐름의 목록에는 나오지 않는다.
+
+- ``check``: 정의의 판정(``definition.problem``) → 없으면 같은 이름의 흐름(폴더). 검사 줄·초안 줄·Create 가 함께 쓴다.
+- ``create``: 검사가 None 일 때만, 흐름의 폴더와 공용 폴더(``shared/``)를 만들고 ``flow.json`` 을 옮기고 ``.draft`` 폴더를 지운다.
+- ``write_prompt``: 모델 단계 하나의 "하고자 하는 일" 을 ``writer`` 로 한 번 물어 프롬프트로 바꾼다 —
+  보드는 모델과 직접 말하지 않고 ``agent-cli run`` 을 빈 임시 폴더에서 한 번 띄운다(끝나면 그 폴더를 지운다).
 """
 
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
-import sys
+import tempfile
 from pathlib import Path
+from string import Template
 
 from agent_board.config import Config
-from agent_board.flow_env import (
-    CASE_ENV,
-    FLOW_ENV,
-    FLOWS_ENV,
-    ROLE_ENV,
-    name_problem,
-    python_problem,
-    seed_git_env,
-)
+from agent_board.flow.definition import FLOW_FILE, HUMAN, destinations, problem
+from agent_board.flow_env import SHARED_DIR
 
-GUIDE = (
-    Path(__file__).resolve().parent / "flow" / "maker.md"
-)  # 만드는 방의 안내 글(패키지의 것)
-TEMPLATES = (
-    Path(__file__).resolve().parent / "flow" / "flows"
-)  # 패키지의 흐름 템플릿(파일로만 본다)
-DRAFT_TIMEOUT_S = 120  # 초안 동사 하나의 상한(검사의 원본 확인 60초를 품는다)
-INIT_TIMEOUT_S = 600  # Create 의 `forge init`(원본 clone) 상한
+WRITER = "writer"  # 초안에만 있는 열쇠 — 프롬프트를 쓰는 모델
+DRAFT = (
+    ".draft"  # 초안의 폴더 — 이름 규칙(점으로 시작할 수 없다)에 맞지 않아 흐름이 아니다
+)
+QUERY = Path(__file__).resolve().parent / "flow" / "write_prompt.md"
+WRITE_S = 300  # 프롬프트 작성 한 번의 시간 상한
+WRITE_TURNS = 3  # 답은 종결 호출로 온다 — 산문만 쓴 턴은 런을 끝내지 않아 1 이 아니라 3
 
 
 class DraftProblem(Exception):
-    """초안을 다루지 못했다 — 글은 화면에 보이는 한 문장(영어)."""
+    """초안으로 할 수 없는 일 — 글은 화면에 보일 한 문장."""
 
 
-def templates() -> list[str]:
-    return sorted(d.name for d in TEMPLATES.iterdir() if (d / "flow.toml").is_file())
+def path(config: Config) -> Path:
+    return config.flows_root / DRAFT / FLOW_FILE
 
 
-def folder_of(config: Config, post_id: str) -> Path:
-    return config.workspace_for(post_id) / "draft"
-
-
-def write_guide(config: Config, post_id: str) -> None:
-    """만드는 방의 작업 폴더에 `MAKER.md` — 보드의 파일이라 늘 덮어쓴다(초안을 시작할 때와 Write 요청마다).
-    판이 바뀌면 다음 요청부터 새 글이다. 요청 글은 그것을 읽으라고만 한다(흐름의 방의 ROLE.md 와 같은 모양)."""
-    (config.workspace_for(post_id) / "MAKER.md").write_text(GUIDE.read_text())
-
-
-def run(folder: Path, verb: str, given: dict | None = None) -> dict:
-    """초안 동사 하나 → 그 JSON. 못 하면 :class:`DraftProblem`(엔진이 말한 문장)."""
-    problem = python_problem(sys.version_info)
-    if problem:
-        raise DraftProblem(problem)
+def load(config: Config) -> dict | None:
+    """초안 — 없거나 JSON 이 아니면 None(화면이 빈 것을 만들어 저장한다)."""
     try:
-        out = subprocess.run(
-            [sys.executable, "-m", "agent_board.flow", "draft", str(folder), verb],
-            input=json.dumps(given) if given is not None else "",
-            env=dict(os.environ),
-            capture_output=True,
-            text=True,
-            timeout=DRAFT_TIMEOUT_S,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as e:
-        raise DraftProblem(
-            f"the draft {verb} took longer than {DRAFT_TIMEOUT_S} s"
-        ) from e
-    if out.returncode != 0:
-        lines = [x.strip() for x in out.stderr.splitlines() if x.strip()]
-        raise DraftProblem(lines[-1] if lines else f"the draft {verb} failed")
-    return json.loads(out.stdout)
+        got = json.loads(path(config).read_text())
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
 
 
-def taken(config: Config, name: str) -> str | None:
-    """그 이름으로 흐름을 만들 수 없으면 그 문장 — 이름 규칙(`flow_env.name_problem`) 또는 같은 이름의 흐름.
-    새 초안·초안 줄·Create 가 이 하나로 읽는다(방이 steps.json 의 이름을 바꿀 수 있으니 Create 도 다시 본다).
-
-    같은 이름의 흐름이 있으면 초안 줄은 그리지 않는다(Create 한 뒤의 초안 — 파일은 지우지 않는다)."""
-    problem = name_problem("flow name", name)
-    if problem:
-        return problem
-    if (config.flows_root / name).exists():
-        return f"There is already a flow named {name}"
-    return None
+def save(config: Config, flow: dict) -> None:
+    """통째로 쓴다 — 반쯤 쓴 파일이 읽히지 않게 옆에 쓰고 바꿔 넣는다."""
+    target = path(config)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_suffix(".part")
+    part.write_text(json.dumps(flow, indent=2, ensure_ascii=False) + "\n")
+    part.replace(target)
 
 
-def rows(config: Config, posts) -> list[dict]:
-    """목록의 초안 줄 — `draft/steps.json` 이 있는 방마다, 같은 이름의 흐름이 없는 것만.
-    검사 결과는 `draft/check.json`(검사가 쓴 것)."""
-    out = []
-    for post in posts:
-        folder = folder_of(config, post.post_id)
-        try:
-            draft = json.loads((folder / "steps.json").read_text())
-        except (OSError, ValueError):
-            continue
-        if not name_problem("flow name", draft["name"]) and taken(
-            config, draft["name"]
-        ):
-            continue  # 같은 이름의 흐름이 있다 — 규칙 밖의 이름은 검사의 문장으로 줄에 보인다
-        try:
-            checked = json.loads((folder / "check.json").read_text())
-        except (OSError, ValueError):
-            checked = {"ok": False, "said": "Not checked yet"}
-        out.append(
-            {
-                "room": post.post_id,
-                "room_title": post.topic,
-                "name": draft["name"],
-                "template": draft["template"],
-                "ok": checked["ok"],
-                "said": checked["said"],
-                "url": f"/draft/{post.post_id}/",
-                "create_url": f"/draft/{post.post_id}/create",
-            }
-        )
-    return out
+def check(config: Config, flow: dict) -> str | None:
+    """빠진 것 한 문장(없으면 None) — 정의의 판정, 그다음 같은 이름의 흐름(어떤 폴더든 있으면)."""
+    why = problem(flow)
+    if why is None and (config.flows_root / flow["name"]).exists():
+        why = f"A flow named {flow['name']} already exists."
+    return why
 
 
-def create(config: Config, folder: Path) -> str:
-    """초안을 흐름으로 — 검사하고, `flows/<이름>/` 에 lab.toml·house-rules.md·flow/ 를 복사하고 `forge init`(clone).
+def discard(config: Config) -> None:
+    shutil.rmtree(config.flows_root / DRAFT, ignore_errors=True)
 
-    흐름은 Stopped 로 생긴다(`state/started` 없음). 같은 이름은 거절. init 이 못 하면 막 만든 그 폴더 하나를
-    치우고 그 문장으로 :class:`DraftProblem`. 흐름의 이름을 돌려준다."""
-    got = run(folder, "check")
-    if not got["ok"]:
-        raise DraftProblem(got["said"])
-    name = json.loads((folder / "steps.json").read_text())["name"]
-    why = taken(config, name)
+
+def create(config: Config) -> str:
+    """초안을 흐름으로 → 그 이름. 검사가 None 이 아니면 그 문장으로 `DraftProblem`."""
+    flow = load(config)
+    if flow is None:
+        raise DraftProblem("There is no draft.")
+    why = check(config, flow)
     if why:
         raise DraftProblem(why)
-    dest = config.flows_root / name
-    dest.mkdir(parents=True)
-    try:
-        shutil.copy2(folder / "lab.toml", dest / "lab.toml")
-        shutil.copy2(folder / "house-rules.md", dest / "house-rules.md")
-        shutil.copytree(folder / "flow", dest / "flow")
-        env = {  # clone 은 검사의 ls-remote 와 같은 환경으로(한쪽만 되는 일이 없게)
-            **seed_git_env(),
-            FLOWS_ENV: str(config.flows_root),
-            FLOW_ENV: name,
-            ROLE_ENV: "",
-            CASE_ENV: "",
-        }
-        out = subprocess.run(
-            [sys.executable, "-m", "agent_board.flow", "init"],
-            cwd=dest,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=INIT_TIMEOUT_S,
-            check=False,
+    folder = config.flows_root / flow["name"]
+    folder.mkdir()
+    (folder / SHARED_DIR).mkdir()  # 흐름의 공용 폴더
+    defined = {
+        k: v for k, v in flow.items() if k != WRITER
+    }  # 프롬프트를 쓰는 모델은 정의가 아니다
+    (folder / FLOW_FILE).write_text(
+        json.dumps(defined, indent=2, ensure_ascii=False) + "\n"
+    )
+    discard(config)
+    return flow["name"]
+
+
+def query(flow: dict, i: int) -> str:
+    """단계 i 의 프롬프트를 쓰게 하는 질의 — 패키지의 글(`write_prompt.md`)을 이 흐름으로 채운다."""
+    steps = flow["steps"]
+    step = steps[i]
+    places = destinations(steps, i)
+
+    def line(n: int, s: dict) -> str:
+        who = "a person" if s.get("by") == HUMAN else "a model"
+        to = ", ".join(destinations(steps, n)) or "nothing (the task ends here)"
+        return f"{n + 1}. {s.get('name') or '(unnamed)'}, done by {who}, sends the task to {to}"
+
+    if len(places) > 1:
+        send = f"`flow send <step> FILE`, where <step> is one of: {', '.join(places)}."
+        criteria = (
+            "- for each place it can send the task to, when to send it there: "
+            + ", ".join(places)
+            + "."
         )
-        if out.returncode != 0:
-            lines = [x.strip() for x in out.stderr.splitlines() if x.strip()]
-            raise DraftProblem(
-                lines[-1].removeprefix("forge: ") if lines else "forge init failed"
+    else:
+        send = "`flow send FILE` sends the task on."
+        criteria = ""
+    return Template(QUERY.read_text()).substitute(
+        flow=flow.get("name") or "(unnamed)",
+        steps="\n".join(line(n, s) for n, s in enumerate(steps)),
+        rules=str(flow.get("rules") or "").strip() or "(none)",
+        step=step.get("name") or f"step {i + 1}",
+        places=", ".join(places) or "nothing",
+        text=str(step.get("prompt") or "").strip(),
+        send=send,
+        criteria=criteria,
+    )
+
+
+def without_checked_lines(answer: str) -> str:
+    """답 끝의 `Checked:` / `Not checked:` 두 줄을 뗀다 — 그 둘이 그 순서로 맨 끝에 있을 때만.
+
+    agent-cli 의 끝내는 호출(`complete`, tools/virtual.py)은 일에 기댄 답이면 끝에 이 고정 틀 두 줄을 붙이라고 한다.
+    `--result-file` 은 그 답 원문이라 두 줄이 프롬프트 칸에 섞여 들어왔다. 프롬프트가 아니라 답의 꼬리다."""
+    lines = answer.rstrip().splitlines()
+    if (
+        len(lines) >= 2
+        and lines[-1].startswith("Not checked:")
+        and lines[-2].startswith("Checked:")
+    ):
+        return "\n".join(lines[:-2]).rstrip()
+    return answer.strip()
+
+
+def write_prompt(config: Config, i: int) -> str:
+    """초안의 단계 i 의 글을 프롬프트를 쓰는 모델(``writer``)로 프롬프트로 바꾼다 → 그 글. 못 하면 `DraftProblem`.
+
+    `agent-cli run` 한 번: 빈 임시 폴더에서(읽을 것이 없다), 턴 상한, `--result-file` 의 답 원문만 읽는다.
+    `--auto-approve` 는 주지 않는다 — 확인이 필요한 명령은 묻는 사람이 없어 거절된다."""
+    flow = load(config)
+    steps = flow.get("steps") if flow else None
+    if not isinstance(steps, list) or not 0 <= i < len(steps):
+        raise DraftProblem("There is no such step in the draft.")
+    step = steps[i]
+    if not isinstance(step, dict) or step.get("by") == HUMAN:
+        raise DraftProblem("Only a model step has a prompt.")
+    if not str(step.get("prompt") or "").strip():
+        raise DraftProblem("Write what the step should do first.")
+    writer = flow.get(WRITER)
+    if (
+        not isinstance(writer, dict)
+        or not writer.get("endpoint")
+        or not writer.get("model")
+    ):
+        raise DraftProblem("Choose the prompt writer's server and model first.")
+    work = Path(tempfile.mkdtemp(prefix="agent-board-prompt-"))
+    answer = work / "answer.md"
+    cmd = [
+        config.agent_cli_bin,
+        "run",
+        "--endpoint",
+        str(writer["endpoint"]),
+        "--model",
+        str(writer["model"]),
+        "--thinking",
+        "on" if writer.get("thinking") == "on" else "off",
+        "--max-turns",
+        str(WRITE_TURNS),
+        "--no-record-turns",
+        "--result-file",
+        str(answer),
+        query(flow, i),
+    ]
+    try:
+        try:
+            out = subprocess.run(
+                cmd,
+                cwd=work,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=WRITE_S,
+                check=False,
             )
-    except subprocess.TimeoutExpired:
-        shutil.rmtree(dest)  # 막 만든 그 폴더 하나
-        raise DraftProblem(f"forge init took longer than {INIT_TIMEOUT_S} s") from None
-    except DraftProblem:
-        shutil.rmtree(dest)
-        raise
-    except OSError as e:
-        shutil.rmtree(dest)
-        raise DraftProblem(f"Could not copy the draft: {e}") from None
-    return name
+        except subprocess.TimeoutExpired:
+            raise DraftProblem(
+                f"The model did not answer in {WRITE_S} seconds."
+            ) from None
+        except OSError as e:
+            raise DraftProblem(f"agent-cli could not start: {e}") from None
+        text = without_checked_lines(answer.read_text()) if answer.is_file() else ""
+        if not text:
+            said = (out.stderr or out.stdout).strip().splitlines()
+            tail = f": {said[-1]}" if said else ""
+            raise DraftProblem(
+                f"The model gave no prompt (agent-cli exit {out.returncode}){tail}"
+            )
+        return text
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

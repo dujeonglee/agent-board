@@ -40,12 +40,8 @@
     <select id="new-endpoint" title="Model server — the room keeps it; clone the room to use another server"></select>
     <select id="new-model" title="Model — only the selected server's models with a dialect binding are listed (set it in ⚙ admin)"></select>
     <button id="new-adv" type="button" class="btn-ghost" aria-expanded="false" title="Knobs — thinking, grammar, agent cap, compaction, stall, auto-approve, audit. Empty = agent-cli defaults. After creation, change them from the chips inside the room." hidden>⚙ Advanced</button>
-    <!-- 흐름 만들기 (v1.56.0): 보통의 새 방 폼에 흐름의 이름·템플릿을 더한다 — 처음 누르면 두 칸이 열리고, 다시 누르면 만든다 -->
-    <span id="new-flow-fields" hidden>
-      <input id="new-flow-name" type="text" placeholder="Flow name — e.g. wifi-driver" maxlength="40">
-      <select id="new-flow-template" title="The flow starts from this template"></select>
-    </span>
-    <button id="new-flow" type="button" class="btn-ghost" title="Opens the usual new-room form; the room then asks what the flow should do">+ New flow</button>
+    <!-- 흐름 만들기 (v1.58.0): 초안 화면으로 간다 — 방을 만들지 않는다 -->
+    <button id="new-flow" type="button" class="btn-ghost" title="Opens the flow draft — a new one if there is none">+ New flow</button>
     <button id="new-create" type="button" class="btn-primary">+ New post</button>
     <!-- 노브 폼 (v1.36.0): 컨트롤은 agent-cli 의 표(/api/knobs/spec)에서 그려진다 -->
     <div id="new-knobs" class="knob-form" hidden></div>

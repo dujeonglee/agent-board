@@ -1,0 +1,393 @@
+// 흐름의 초안 화면 (v1.58.0) — 시안(flow-prompt-only-prototype.html)의 newflow 를 옮긴 것.
+// 초안은 하나, 파일 하나(`flows/.draft/flow.json`). 고칠 때마다 0.4 초 묶어 통째로 저장하고(PUT /api/draft),
+// 검사의 한 문장과 그림은 저장의 답으로만 바뀐다 — 판정과 그림은 서버 하나(`drafts.check`, `definition.picture`).
+(function () {
+  "use strict";
+  const $root = document.getElementById("draft");
+  // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, endpoint, model, thinking, prompt, to}]} 에
+  // 초안에만 있는 writer(프롬프트를 쓰는 모델 {endpoint, model, thinking}) 하나 — Create 가 흐름에 옮기지 않는다
+  let D = null;
+  let CHOICES = []; // [{endpoint, model}] — 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처)
+  let DEFAULT = { endpoint: "", model: "" };
+  let saved = { check: null, picture: "" };
+  const prev = new Map(); // 단계 객체 → Write 전의 글(Undo 한 번), 저장하지 않는다
+  const writing = new Set(); // 프롬프트를 쓰는 중인 단계 객체
+  const said = new Map(); // 단계 객체 → 작성 실패의 한 문장
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  }
+
+  // ── 저장 ──
+  let timer = null;
+  let saving = Promise.resolve();
+  function body() {
+    // 사람 단계에는 서버·모델·사고·프롬프트가 없다
+    return {
+      name: D.name,
+      rules: D.rules,
+      writer: D.writer,
+      steps: D.steps.map((s) =>
+        s.by === "human"
+          ? { name: s.name, by: "human", to: s.to }
+          : { name: s.name, by: "model", endpoint: s.endpoint, model: s.model, thinking: s.thinking, prompt: s.prompt, to: s.to }
+      ),
+    };
+  }
+  function saveSoon() {
+    clearTimeout(timer);
+    timer = setTimeout(saveNow, 400);
+  }
+  function saveNow() {
+    clearTimeout(timer);
+    timer = null;
+    const sent = JSON.stringify(body());
+    saving = saving.then(() =>
+      fetch("/api/draft", { method: "PUT", headers: { "Content-Type": "application/json" }, body: sent })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+        .then((got) => {
+          saved = got;
+          showSaved();
+        })
+        .catch((e) => {
+          saved = { check: "The draft was not saved: " + e.message, picture: saved.picture };
+          showSaved();
+        })
+    );
+    return saving;
+  }
+  function flush() {
+    return timer ? saveNow() : saving;
+  }
+
+  function showSaved() {
+    const pic = document.getElementById("pic");
+    if (pic) pic.innerHTML = saved.picture || "";
+    const el = document.getElementById("check");
+    if (!el) return;
+    el.className = saved.check ? "err" : "okline";
+    el.textContent = saved.check || "Ready to create. The flow starts stopped and empty; you give it tasks on its screen.";
+    document.getElementById("create").disabled = !!saved.check;
+  }
+
+  // ── 그리기 ──
+  // 고를 수 있는 서버·모델 — 저장된 값이 목록에 없으면(서버가 지워졌다) 그것을 맨 앞에 둔다(몰래 바꾸지 않는다)
+  function pickList(s) {
+    const here = CHOICES.some((c) => c.endpoint === s.endpoint && c.model === s.model);
+    return here || !s.model ? CHOICES : [{ endpoint: s.endpoint, model: s.model }].concat(CHOICES);
+  }
+  function options(s) {
+    const opts = pickList(s).map(
+      (c, k) =>
+        `<option value="${k}"${c.endpoint === s.endpoint && c.model === s.model ? " selected" : ""}>${esc(c.endpoint + " · " + c.model)}</option>`
+    );
+    if (!opts.length) opts.push('<option value="">No model — set one in ⚙ admin</option>');
+    return opts.join("");
+  }
+  function picker(s, i) {
+    return (
+      '<label class="mute" style="font-size:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">Server · model' +
+      `<select data-pick="${i}" style="width:auto;flex:1 1 200px;min-width:0">${options(s)}</select>` +
+      `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-think="${i}"${s.thinking === "on" ? " checked" : ""}>Thinking</span></label>`
+    );
+  }
+  function dests(i) {
+    const s = D.steps[i];
+    const last = i === D.steps.length - 1;
+    const cands = D.steps.filter((p, j) => j !== i && p.name);
+    if (!cands.length) return "";
+    const below = !last && D.steps[i + 1].name;
+    const n = s.to.length;
+    const say =
+      s.by === "human"
+        ? n
+          ? "— one button for each."
+          : last
+            ? ""
+            : "— nothing chosen: one button, on to " + esc(below || "the step below") + "."
+        : n === 0
+          ? "— nothing chosen: when done, on to " + esc(below || "the step below") + "."
+          : n === 1
+            ? "— when done, always there."
+            : "— this step chooses one and writes why.";
+    return (
+      `<div class="backs"><span class="mute">${last ? "Can send back to:" : "Sends the task to:"}</span>` +
+      cands
+        .map(
+          (p) =>
+            `<label><input type="checkbox" data-to="${i}" value="${esc(p.name)}"${s.to.includes(p.name) ? " checked" : ""}>${esc(p.name)}</label>`
+        )
+        .join("") +
+      `<span class="mute">${say}</span></div>`
+    );
+  }
+
+  function render() {
+    const last = D.steps.length - 1;
+    let h =
+      '<div class="bar"><h1>New flow</h1></div>' +
+      `<section><div class="fields"><label>Name<input type="text" data-f="name" value="${esc(D.name)}" placeholder="write-up"></label>` +
+      '<label>Prompt writer<span style="display:flex;gap:6px;align-items:center">' +
+      `<select data-writer style="width:auto;flex:1 1 200px;min-width:0">${options(D.writer)}</select>` +
+      `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-writer-think${D.writer.thinking === "on" ? " checked" : ""}>Thinking</span>` +
+      "</span></label></div></section>" +
+      '<section><h2>Picture</h2><div id="pic"></div></section>' +
+      '<section><h2>Steps</h2><p class="mute" style="margin:0 0 8px">A task goes through the steps from top to bottom. Each model step gets its own room and reads what the steps before it wrote.</p><div class="steps">';
+    D.steps.forEach((s, i) => {
+      const you = s.by === "human";
+      const fixed = i === last;
+      h +=
+        `<div class="step${you ? " you" : ""}"><div class="head"><span class="num">${i + 1}</span>` +
+        `<input type="text" data-s="${i}" data-k="name" value="${esc(s.name)}" placeholder="step name">` +
+        (fixed
+          ? '<span class="chip you">You · always last</span>'
+          : `<span class="seg"><button data-who="${i}" data-v="model" class="${you ? "" : "on"}">Model</button>` +
+            `<button data-who="${i}" data-v="human" class="${you ? "on" : ""}"${i === 0 ? " disabled" : ""}>You</button></span>` +
+            `<button data-mv="${i}" data-d="-1"${i === 0 ? " disabled" : ""} aria-label="Move up">↑</button>` +
+            `<button data-mv="${i}" data-d="1"${i >= last - 1 ? " disabled" : ""} aria-label="Move down">↓</button>` +
+            `<button data-rm="${i}"${last < 2 ? " disabled" : ""} aria-label="Remove step">✕</button>`) +
+        "</div>" +
+        (you ? "" : picker(s, i)) +
+        (you
+          ? `<div class="mute" style="font-size:13px">${
+              fixed
+                ? "You read what the steps wrote and press Accept, which ends the task, or send it back with a reason."
+                : "You read what the steps wrote and send the task on with a button."
+            }</div>`
+          : `<textarea data-s="${i}" data-k="prompt" placeholder="What this step does, in your own words. You can tell it to clone a repository, write and run scripts, search the web — anything a room can do.">${esc(s.prompt)}</textarea>` +
+            '<div class="btns">' +
+            (writing.has(s)
+              ? "<button disabled>Writing…</button>"
+              : `<button data-gen="${i}"${s.prompt.trim() ? "" : " disabled"}>Write the prompt from this</button>`) +
+            (prev.has(s) && !writing.has(s) ? `<button data-undo="${i}">Undo</button>` : "") +
+            (said.has(s)
+              ? `<span class="err">${esc(said.get(s))}</span>`
+              : '<span class="mute" style="font-size:12px">Write what the step should do in a line or two; the prompt writer turns it into a full prompt you can edit.</span>') +
+            "</div>") +
+        `<div data-dests="${i}">${dests(i)}</div>` +
+        "</div>";
+      if (i === last - 1) h += '<div class="down"><button data-act="add">+ Add step</button></div>';
+      else if (i < last) h += '<div class="down">↓</div>';
+    });
+    h +=
+      "</div></section>" +
+      `<section><details${D.rules ? " open" : ""}><summary>Rules for every step (optional)</summary>` +
+      `<textarea data-f="rules" placeholder="Added to every step's prompt. For example: answer in Korean; never push to main.">${esc(D.rules)}</textarea></details></section>` +
+      '<section><div id="check"></div><div class="btns" style="margin-top:8px">' +
+      '<button class="primary" id="create" data-act="create">Create flow</button>' +
+      '<button data-act="board">Back to the board</button>' +
+      '<span class="mute" style="font-size:13px">The draft is saved as you type.</span></div></section>';
+    $root.innerHTML = h;
+    showSaved();
+  }
+
+  // 갈 곳에서 없어진 이름·자기 자신을 뺀다(이름을 바꾸거나 단계를 지우거나 옮긴 뒤)
+  function fixBacks() {
+    const ok = D.steps.map((p) => p.name);
+    D.steps.forEach((s) => {
+      s.to = s.to.filter((b) => b !== s.name && ok.includes(b));
+    });
+  }
+
+  // 모델 단계의 서버·모델·사고 — 없으면 위 단계의 것, 첫 단계면 기본
+  function inherit(i) {
+    const s = D.steps[i];
+    if (s.endpoint && s.model) return;
+    const above = D.steps.slice(0, i).reverse().find((p) => p.by === "model" && p.model);
+    const from = above || { ...DEFAULT, thinking: "off" };
+    s.endpoint = from.endpoint;
+    s.model = from.model;
+    s.thinking = from.thinking || "off";
+  }
+
+  function newStep(i) {
+    const s = { name: "", by: "model", endpoint: "", model: "", thinking: "off", prompt: "", to: [] };
+    D.steps.splice(i, 0, s);
+    inherit(i);
+  }
+
+  // ── 고침 ──
+  document.addEventListener("input", (e) => {
+    const t = e.target;
+    if (t.dataset.f) {
+      D[t.dataset.f] = t.value;
+    } else if (t.dataset.k) {
+      const s = D.steps[+t.dataset.s];
+      const old = s.name;
+      s[t.dataset.k] = t.value;
+      if (t.dataset.k === "prompt") {
+        const gb = t.parentNode.querySelector("[data-gen]");
+        if (gb) gb.disabled = !t.value.trim();
+      }
+      if (t.dataset.k === "name") {
+        D.steps.forEach((x) => {
+          const j = x.to.indexOf(old);
+          if (j >= 0) x.to[j] = t.value;
+        });
+      }
+    } else return;
+    saveSoon();
+  });
+
+  document.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.dataset.to) {
+      const s = D.steps[+t.dataset.to];
+      const j = s.to.indexOf(t.value);
+      if (t.checked && j < 0) s.to.push(t.value);
+      if (!t.checked && j >= 0) s.to.splice(j, 1);
+    } else if (t.dataset.pick) {
+      const s = D.steps[+t.dataset.pick];
+      const c = pickList(s)[+t.value];
+      if (c) {
+        s.endpoint = c.endpoint;
+        s.model = c.model;
+      }
+    } else if (t.dataset.writer !== undefined) {
+      const c = pickList(D.writer)[+t.value];
+      if (c) D.writer = { ...D.writer, endpoint: c.endpoint, model: c.model };
+    } else if (t.dataset.writerThink !== undefined) {
+      D.writer.thinking = t.checked ? "on" : "off";
+    } else if (t.dataset.think) {
+      D.steps[+t.dataset.think].thinking = t.checked ? "on" : "off";
+    } else if (t.dataset.k === "name") {
+      // 이름이 바뀌면 갈 곳 체크만 다시 그린다 — 전체를 다시 그리면 사용자가 옮겨 간 칸의 커서를 빼앗는다
+      fixBacks();
+      $root.querySelectorAll("[data-dests]").forEach((el) => {
+        el.innerHTML = dests(+el.dataset.dests);
+      });
+      saveSoon();
+      return;
+    } else return;
+    render();
+    saveSoon();
+  });
+
+  document.addEventListener("click", async (e) => {
+    const t = e.target.closest("[data-act],[data-who],[data-mv],[data-rm],[data-gen],[data-undo]");
+    if (!t || !$root.contains(t)) return;
+    const a = t.dataset.act;
+    if (t.dataset.who) {
+      const i = +t.dataset.who;
+      D.steps[i].by = t.dataset.v;
+      if (t.dataset.v === "model") inherit(i);
+      fixBacks();
+    } else if (t.dataset.mv) {
+      const i = +t.dataset.mv;
+      const j = i + +t.dataset.d;
+      [D.steps[i], D.steps[j]] = [D.steps[j], D.steps[i]];
+      if (D.steps[0].by !== "model") {
+        D.steps[0].by = "model";
+        inherit(0);
+      }
+      fixBacks();
+    } else if (t.dataset.rm) {
+      D.steps.splice(+t.dataset.rm, 1);
+      if (D.steps[0].by !== "model") {
+        D.steps[0].by = "model";
+        inherit(0);
+      }
+      fixBacks();
+    } else if (t.dataset.gen) {
+      await writePrompt(D.steps[+t.dataset.gen]);
+      return;
+    } else if (t.dataset.undo) {
+      const s = D.steps[+t.dataset.undo];
+      s.prompt = prev.get(s);
+      prev.delete(s);
+    } else if (a === "add") {
+      newStep(D.steps.length - 1);
+    } else if (a === "board") {
+      await flush();
+      location.href = "/";
+      return;
+    } else if (a === "create") {
+      await create();
+      return;
+    } else return;
+    render();
+    saveSoon();
+  });
+
+  // 단계의 글 → 그 단계의 서버·모델이 쓴 프롬프트. 저장된 초안을 보내므로 먼저 저장을 끝낸다
+  async function writePrompt(s) {
+    await flush();
+    const i = D.steps.indexOf(s);
+    writing.add(s);
+    said.delete(s);
+    render();
+    let got = null;
+    try {
+      const r = await fetch("/api/draft/write-prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ step: i }),
+      });
+      const b = await r.json().catch(() => ({}));
+      if (r.ok) got = b.prompt;
+      else said.set(s, String(b.detail || "HTTP " + r.status));
+    } catch (err) {
+      said.set(s, String(err));
+    }
+    writing.delete(s);
+    if (got != null) {
+      prev.set(s, s.prompt);
+      s.prompt = got;
+      saveSoon();
+    }
+    render();
+  }
+
+  async function create() {
+    await flush();
+    if (saved.check) return;
+    const r = await fetch("/api/draft/create", { method: "POST" });
+    const b = await r.json().catch(() => ({}));
+    if (r.ok) {
+      location.href = b.url;
+      return;
+    }
+    saved = { check: String(b.detail || "HTTP " + r.status), picture: saved.picture };
+    showSaved();
+  }
+
+  // ── 시작 ── 서버·모델 목록(새 방 폼과 같은 출처) → 초안(없으면 빈 것을 만들어 저장)
+  async function start() {
+    const servers = await fetch("/api/endpoints")
+      .then((r) => (r.ok ? r.json() : { default: null, servers: [] }))
+      .catch(() => ({ default: null, servers: [] }));
+    for (const sv of servers.servers) {
+      const models = await fetch("/api/models?endpoint=" + encodeURIComponent(sv.name))
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => []);
+      models.filter((m) => m.dialect).forEach((m) => CHOICES.push({ endpoint: sv.name, model: m.id }));
+    }
+    const home = servers.servers.find((sv) => sv.name === servers.default);
+    const mine = CHOICES.filter((c) => c.endpoint === servers.default);
+    DEFAULT = mine.find((c) => home && c.model === home.default_model) || mine[0] || CHOICES[0] || DEFAULT;
+    const got = await fetch("/api/draft").then((r) => r.json());
+    if (got.flow) {
+      D = got.flow;
+      D.name = D.name || "";
+      D.rules = D.rules || "";
+      D.steps = Array.isArray(D.steps) ? D.steps : [];
+      D.steps.forEach((s) => {
+        s.to = Array.isArray(s.to) ? s.to : [];
+        s.prompt = s.prompt || "";
+        s.thinking = s.thinking || "off";
+      });
+      saved = { check: got.check, picture: got.picture };
+      const fresh = !D.writer;
+      D.writer = D.writer || { ...DEFAULT, thinking: "off" }; // 기본은 보드의 기본 서버·기본 모델
+      render();
+      if (fresh) saveNow();
+    } else {
+      D = { name: "", rules: "", writer: { ...DEFAULT, thinking: "off" }, steps: [] };
+      newStep(0);
+      D.steps.push({ name: "decide", by: "human", to: [] });
+      render();
+      saveNow();
+    }
+  }
+  start();
+})();

@@ -43,7 +43,8 @@ from agent_board import (
 from agent_board import clone as clone_mod
 from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
-from agent_board.flow_env import name_problem
+from agent_board.flow.definition import picture
+from agent_board.flow.look import page
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
     KeepAliveManager,
@@ -230,10 +231,10 @@ def build_log_config(log_file: str | Path) -> dict:
 
 
 class FlowRef(BaseModel):
-    """흐름의 방의 소속 (v1.51.0, 실험 기능) — 흐름 이름·역할·건 번호."""
+    """흐름의 방의 소속(실험 기능) — 흐름 이름·단계·건 번호."""
 
     name: str
-    role: str
+    step: str
     case: int
 
 
@@ -252,18 +253,12 @@ class NewPost(BaseModel):
     # 모델 서버 (v1.48.0) — config.json 의 서버 이름. 비우면 지금의 기본 서버를 글에 박는다
     # (방은 이름을 기억하므로, 나중에 기본을 바꿔도 이 방은 그대로). 복제는 원본의 서버를 보낸다.
     endpoint: str | None = None
-    # 흐름의 방이면 그 소속 (v1.51.0) — 흐름 인스턴스가 방을 만들 때 준다. 일반 글은 없다.
+    # 흐름의 방이면 그 소속 — 흐름 인스턴스가 방을 만들 때 준다. 일반 글은 없다.
     flow: FlowRef | None = None
 
 
-class NewDraft(BaseModel):
-    """흐름의 초안 (v1.56.0) — 보통의 새 방 폼(주제·서버·모델·노브)에 흐름의 이름과 템플릿을 더한 것."""
-
-    name: str
-    template: str
-    topic: str = ""
-    knobs: dict = {}
-    endpoint: str | None = None
+class WritePrompt(BaseModel):
+    step: int  # 초안의 단계 번호(0 부터)
 
 
 class ForceActive(BaseModel):
@@ -293,17 +288,33 @@ def model_problem(
     - ``no_server``: 저장된 서버가 없다(또는 기본이 없다) — admin 에서 서버를 추가.
     - ``endpoint_missing``: 방의 서버 이름이 config.json 에 없다(지워짐).
     - ``dialect_unbound``: 모델이 그 서버의 표에 없거나 ``dialect`` 가 없다.
+
+    사유마다 사람이 읽는 문장 ``message`` 가 함께 간다(:func:`refusal_detail`).
     """
     if not model_id:
-        return {"reason": "model_required"}
+        return refusal_detail("model_required")
     names, _default = models_registry.server_names(config.agent_cli_config_json)
     if not endpoint:
-        return {"reason": "no_server"}
+        return refusal_detail("no_server")
     if endpoint not in names:
-        return {"reason": "endpoint_missing", "endpoint": endpoint}
+        return refusal_detail("endpoint_missing", endpoint=endpoint)
     if models_registry.model_binding(config.models_json, endpoint, model_id) is None:
-        return {"reason": "dialect_unbound", "model": model_id, "endpoint": endpoint}
+        return refusal_detail("dialect_unbound", model=model_id, endpoint=endpoint)
     return None
+
+
+def refusal_detail(reason: str, **facts: str) -> dict:
+    """거절의 detail ``{reason, …사실, message}`` — ``message`` 는 사람이 읽는 문장 하나. 보드 화면(app.js)과
+    흐름의 문장(흐름 인스턴스가 보드의 거절을 그대로 보인다)이 이 문장을 함께 쓴다 — 문장의 출처는 여기 하나다."""
+    messages = {
+        "model_required": "This room has no model — pick one",
+        "no_server": "No model server is set up — add one in ⚙ admin",
+        "endpoint_missing": "Server '{endpoint}' is not in the settings — add a server with that name again "
+        "in ⚙ admin, or 📋 clone the room to another server",
+        "dialect_unbound": "Model '{model}' has no dialect binding on server '{endpoint}' — set it in ⚙ admin",
+        "bad_knob": "Bad knob value: {error}",
+    }
+    return {"reason": reason, **facts, "message": messages[reason].format(**facts)}
 
 
 def room_counts(config: Config, store: Store) -> dict[str, int]:
@@ -345,7 +356,7 @@ def _post_view(
     view = {
         "post_id": post.post_id,
         "topic": post.topic,
-        # 작업 폴더의 절대 경로 (v1.51.0) — 흐름 인스턴스가 새 방을 여기서 준비한다(ROLE.md, forge setup).
+        # 작업 폴더의 절대 경로 (v1.51.0) — 흐름 인스턴스가 새 방을 여기서 준비한다(STEP.md, tmp/).
         "workspace": str(ws),
         # 저장된 노브(모델 포함) — 떠 있으면 방이 보고한 값과 같다(위 거울).
         "knobs": post.knobs,
@@ -602,172 +613,8 @@ def create_app(
     async def list_flows():
         return await flows.rows()
 
-    # ── 흐름의 초안 (v1.56.0) — 흐름을 만드는 방의 작업 폴더 `draft/`. 보드는 저장하지 않는다(파일에서 그린다).
-    @app.get("/api/drafts")
-    async def list_drafts():
-        return {
-            "templates": drafts.templates(),
-            "drafts": drafts.rows(config, store.list_posts()),
-        }
-
-    @app.post("/api/drafts")
-    async def new_draft(body: NewDraft):
-        """`+ New flow` — 보통의 방을 만들고 그 작업 폴더에 템플릿에서 초안을 시작한다. 못 하면 방을 되돌린다."""
-        why = drafts.taken(config, body.name)
-        if why:  # 이름 규칙이면 400, 같은 이름이면 409
-            code = 400 if name_problem("flow name", body.name) else 409
-            raise HTTPException(status_code=code, detail=why)
-        if body.template not in drafts.templates():
-            raise HTTPException(
-                status_code=400,
-                detail=f"There is no flow template named {body.template}",
-            )
-        post = await create_post(
-            NewPost(
-                topic=body.topic.strip() or f"New flow {body.name}",
-                # 만드는 방은 사람이 승인을 누르는 방이 아니다 — 흐름의 방(dispatch)과 같이 자동 승인, 폼의 값보다 앞선다.
-                # 방이 쓴 스크립트는 사람이 Create 확인 화면에서 읽는다
-                knobs={**body.knobs, "auto_approve": True},
-                endpoint=body.endpoint,
-            )
-        )
-        given = {
-            "template": body.template,
-            "name": body.name,
-            "seed": "",
-            "base": "",
-            "rooms": {
-                "endpoint": post["endpoint"],
-                "model": post["knobs"]["model"],
-                "thinking": post["knobs"].get("thinking", "off"),
-                "roles": {},
-            },
-        }
-        folder = drafts.folder_of(config, post["post_id"])
-        try:
-            await asyncio.to_thread(drafts.run, folder, "start", given)
-        except drafts.DraftProblem as e:
-            await delete_post(post["post_id"])
-            raise HTTPException(status_code=400, detail=str(e)) from None
-        drafts.write_guide(config, post["post_id"])
-        return drafts.rows(config, [store.get(post["post_id"])])[0]
-
-    def _draft_folder(room: str):
-        folder = drafts.folder_of(config, room)
-        if store.get(room) is None or not (folder / "steps.json").is_file():
-            raise HTTPException(status_code=404, detail="no such draft")
-        return folder
-
-    def _draft_page(
-        room: str,
-        folder,
-        sel: int,
-        error: str = "",
-        opened: str = "",
-        sent: bool = False,
-    ):
-        names, _default = models_registry.server_names(config.agent_cli_config_json)
-        servers = {  # 방의 서버·모델 선택지 — 새 방 폼과 같이 방언이 정해진 모델만
-            name: [
-                m["id"]
-                for m in models_registry.list_models(config.models_json, name)
-                if m["dialect"]
-            ]
-            for name in names
-        }
-        name = json.loads((folder / "steps.json").read_text())["name"]
-        given = {
-            "base": f"/draft/{room}",
-            "sel": sel,
-            "error": error,
-            "open": opened,
-            "servers": servers,
-            # Create 한 뒤 — Create 는 그 문장으로 꺼진다
-            "taken": drafts.taken(config, name) or "",
-            "sent": sent,  # 방에게 요청을 보낸 직후의 화면 — 그 문장만(상태 저장 없음)
-        }
-        try:
-            got = drafts.run(folder, "page", given)
-        except drafts.DraftProblem as e:
-            raise HTTPException(status_code=500, detail=str(e)) from None
-        return HTMLResponse(got["html"], status_code=409 if error else 200)
-
-    @app.get("/draft/{room}")
-    async def draft_root(room: str):
-        _draft_folder(room)
-        return RedirectResponse(f"/draft/{room}/")
-
-    @app.get("/draft/{room}/")
-    async def draft_screen(room: str, sel: int = 0, open: str = "", sent: int = 0):
-        folder = _draft_folder(room)
-        return await asyncio.to_thread(
-            _draft_page, room, folder, sel, "", open, bool(sent)
-        )
-
-    room_port = default_port_for(config, store)
-
-    @app.post("/draft/{room}/write")
-    async def draft_write(room: str, request: Request):
-        """`Write prompt and script` — 사람만. 만드는 방에게 보내는 보통의 요청 하나(흐름 인스턴스가 방을 깨우는 것과
-        같은 `api/input` chat). 방이 내려가 있으면 보드의 방 띄우기(open)로 띄운다. 방의 답을 읽는 코드는 없다 —
-        "썼다" 는 방이 `forge draft-set` 으로만 남긴다."""
-        _need_origin(request)
-        folder = _draft_folder(room)
-        sel = int((await request.form()).get("sel") or 0)
-        try:
-            got = await asyncio.to_thread(drafts.run, folder, "request", {"sel": sel})
-        except drafts.DraftProblem as e:
-            return await asyncio.to_thread(_draft_page, room, folder, sel, str(e))
-        drafts.write_guide(config, room)
-        try:
-            await open_post(room)
-        except HTTPException as e:
-            why = f"The room did not come up: {e.detail}"
-            return await asyncio.to_thread(_draft_page, room, folder, sel, why)
-        port = room_port(room)
-        try:
-            if port is None:
-                raise httpx.ConnectError("the room has no address yet")
-            async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
-                r = await client.post(
-                    f"http://127.0.0.1:{port}/api/input",
-                    json={"kind": "chat", "content": got["text"]},
-                )
-                r.raise_for_status()
-        except httpx.HTTPError as e:
-            why = f"Could not send to the room: {e}"
-            return await asyncio.to_thread(_draft_page, room, folder, sel, why)
-        return RedirectResponse(f"/draft/{room}/?sel={sel}&sent=1", status_code=303)
-
-    @app.post("/draft/{room}/edit")
-    async def draft_edit(room: str, request: Request):
-        """화면의 고침 하나 — 폼을 초안의 고침(`draft … edit`)으로 넘기고 그 단계로 다시 그린다."""
-        folder = _draft_folder(room)
-        form = await request.form()
-        op = {k: v for k, v in form.items() if k not in ("back", "has_back")}
-        if "has_back" in form:  # 판정 단계의 되돌림 칸 — 하나도 고르지 않았으면 빈 목록
-            op["back"] = form.getlist("back")
-        sel = int(op.get("sel") or 0)
-        try:
-            got = await asyncio.to_thread(drafts.run, folder, "edit", op)
-        except drafts.DraftProblem as e:
-            return await asyncio.to_thread(_draft_page, room, folder, sel, str(e))
-        opened = "settings" if op.get("op") == "settings" else ""
-        return RedirectResponse(
-            f"/draft/{room}/?sel={got['sel']}" + (f"&open={opened}" if opened else ""),
-            status_code=303,
-        )
-
-    def _confirm_page(room: str, folder, error: str = ""):
-        given = {"base": f"/draft/{room}", "error": error}
-        try:
-            got = drafts.run(folder, "confirm", given)
-        except drafts.DraftProblem as e:
-            raise HTTPException(status_code=500, detail=str(e)) from None
-        return HTMLResponse(got["html"], status_code=409 if error else 200)
-
     def _need_origin(request: Request) -> None:
-        """사람만 하는 요청(Create·Delete) — 브라우저의 폼이어야 한다(`Origin` 이 꼭 있다)."""
+        """사람만 하는 요청(초안의 Create·Discard, Delete flow) — 브라우저의 요청이어야 한다(`Origin` 이 꼭 있다)."""
         why = refusal(
             request.method,
             request.headers.get("host"),
@@ -778,32 +625,81 @@ def create_app(
         if why is not None:
             raise HTTPException(status_code=403, detail=why)
 
-    @app.get("/draft/{room}/create")
-    async def draft_confirm(room: str):
-        folder = _draft_folder(room)
-        return await asyncio.to_thread(_confirm_page, room, folder)
+    # ── 흐름의 초안 (v1.58.0) — 하나, 파일 하나(`flows/.draft/flow.json`). 화면은 브라우저가 그리고 고칠 때마다
+    # 통째로 저장한다; 검사의 한 문장과 그림은 저장의 답으로만 온다(판정은 `drafts.check`, 그림은 `definition.picture`).
+    def _draft_view(flow: dict | None) -> dict:
+        if flow is None:
+            return {"flow": None, "check": None, "picture": None}
+        steps = flow.get("steps")
+        pic = (
+            picture(steps)
+            if isinstance(steps, list) and all(isinstance(s, dict) for s in steps)
+            else ""
+        )
+        return {"flow": flow, "check": drafts.check(config, flow), "picture": pic}
 
-    @app.post("/draft/{room}/create")
-    async def draft_create(room: str, request: Request):
-        """Create flow — 사람만(브라우저의 폼). 흐름은 Stopped 로 생기고 목록으로 돌아간다."""
+    @app.get("/flows/new")
+    async def draft_screen():
+        """초안 화면 — 판(look.page) 안을 `flow-new.js` 가 그린다."""
+        return HTMLResponse(
+            page(
+                "New flow",
+                "<a href='/'>Board</a> › New flow",
+                "<div id='draft'></div>",
+                "<script src='/static/flow-new.js'></script>",
+            ),
+            headers={"Cache-Control": _NO_CACHE},
+        )
+
+    @app.get("/api/draft")
+    async def draft_get():
+        """``{flow, check, picture}`` — 초안이 없으면 셋 다 null(화면이 빈 것을 만들어 저장한다)."""
+        return _draft_view(await asyncio.to_thread(drafts.load, config))
+
+    @app.put("/api/draft")
+    async def draft_put(flow: dict):
+        """통째로 저장 → ``{check, picture}``."""
+        await asyncio.to_thread(drafts.save, config, flow)
+        view = _draft_view(flow)
+        return {"check": view["check"], "picture": view["picture"]}
+
+    @app.delete("/api/draft")
+    async def draft_discard(request: Request):
+        """Discard — 사람만(브라우저의 요청, `Origin` 이 꼭 있다)."""
         _need_origin(request)
-        folder = _draft_folder(room)
+        await asyncio.to_thread(drafts.discard, config)
+        return {"discarded": True}
+
+    @app.post("/api/draft/create")
+    async def draft_create(request: Request):
+        """Create flow — 사람만. 흐름은 Stopped 로 생긴다 → ``{url}``(그 흐름 화면). 못 하면 409 와 그 문장."""
+        _need_origin(request)
         try:
-            await asyncio.to_thread(drafts.create, config, folder)
+            name = await asyncio.to_thread(drafts.create, config)
         except drafts.DraftProblem as e:
-            return await asyncio.to_thread(_confirm_page, room, folder, str(e))
-        return RedirectResponse("/", status_code=303)
+            raise HTTPException(status_code=409, detail=str(e)) from None
+        return {"url": f"/f/{name}/"}
+
+    @app.post("/api/draft/write-prompt")
+    async def draft_write_prompt(body: WritePrompt):
+        """모델 단계 하나의 글을 그 단계의 서버·모델로 프롬프트로 → ``{prompt}``. 못 하면 409 와 그 문장.
+        초안 파일에는 쓰지 않는다 — 화면이 칸에 넣고(Undo 를 위해 앞 글을 쥔 채) 보통의 저장으로 저장한다."""
+        try:
+            text = await asyncio.to_thread(drafts.write_prompt, config, body.step)
+        except drafts.DraftProblem as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+        return {"prompt": text}
 
     @app.post("/f/{name}/delete")
     async def flow_delete(name: str, request: Request):
-        """Delete flow — 사람만(브라우저의 폼, 흐름 화면에서 이름을 다시 적는다). 차례로: Stop(일하던 방·스크립트까지)
+        """Delete flow — 사람만(브라우저의 폼, 흐름 화면에서 이름을 다시 적는다). 차례로: Stop(일하던 방까지)
         → 인스턴스 종료 → 그 흐름의 방(글의 `flow.name` 이 이 흐름인 것만)을 지움 → 폴더를 flows/.trash/ 로."""
         _need_origin(request)
         if name not in flows.names():
             raise HTTPException(status_code=404, detail="no such flow")
         typed = str((await request.form()).get("name", "")).strip()
         if typed != name:
-            why = urllib.parse.quote(f"Type {name} to delete it")
+            why = urllib.parse.quote("That is not the flow's name.")
             return RedirectResponse(f"/f/{name}/?delete=1&error={why}", status_code=303)
         await flows.end(name)
         for post in store.list_posts():
@@ -1116,7 +1012,7 @@ def create_app(
             knobs = knobs_spec.validate(spec, body.knobs)
         except ValueError as e:
             raise HTTPException(
-                status_code=400, detail={"reason": "bad_knob", "error": str(e)}
+                status_code=400, detail=refusal_detail("bad_knob", error=str(e))
             ) from e
         endpoint = (body.endpoint or "").strip() or models_registry.server_names(
             config.agent_cli_config_json
@@ -1130,7 +1026,7 @@ def create_app(
             knobs=knobs,
             endpoint=endpoint,
             flow=(
-                {"name": body.flow.name, "role": body.flow.role, "case": body.flow.case}
+                {"name": body.flow.name, "step": body.flow.step, "case": body.flow.case}
                 if body.flow
                 else None
             ),

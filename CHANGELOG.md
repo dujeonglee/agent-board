@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.58.0] - 2026-12-15
+
+> **v1.57.0 이하의 흐름은 읽지 않는다 — 목록에 나오지 않고, 그 흐름의 방은 올리기 전에 지운다.**
+> 옛 흐름 폴더(`lab.toml`)는 목록에 나오지 않고 지워지지도 않는다. 옛 흐름의 방(글의 `flow` 가 `{name, role, case}`)은
+> 열면 오류가 나고, 남겨 둔 채 같은 이름의 새 흐름을 만들면 그 흐름의 배차가 멈추고 보드 목록이 그려지지 않는다.
+
+### Changed — 프롬프트 흐름 (실험 기능)
+
+- 흐름은 `flows/<이름>/flow.json` 하나다: 이름·`rules`·단계 목록. 단계 = 프롬프트 하나 + 보낼 곳(`to`), 누가는
+  모델 또는 사람. 규칙 하나: 단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다(곳이 여럿이면 보내는 쪽이 적는다).
+  판정은 `definition.problem` 하나(초안의 검사 줄·Create·엔진).
+- 엔진 명령: `flow new|send [<step>]|accept|drop` 와 읽기(`next`·`show`·`status`·`todo`·`view`·`view-case`·`step-text`·
+  `room-settings`). 방의 지침 `STEP.md` = 프롬프트 + 명령 표 + 공통 글 + rules. 방 폴더는 `STEP.md`·`tmp/` 만.
+- 명령 이름 `forge` → `flow`, 환경 값 `FORGE_*` → `FLOW_NAME`·`FLOW_STEP`·`FLOW_CASE`(별칭 없음). 사건의 '누가' 열은 `by`.
+- 새 흐름 화면(시안): 머리줄·`New task`/`Add task`·단계마다 열과 `done`·`Steps and prompts`(그림, 읽기만)·`Delete flow…`.
+  건 화면: `Task`·결정 칸(갈 곳마다 `Send to`, 마지막 단계의 `Accept`, 어느 상태에서든 `Drop the task`)·`Written so far`.
+  보드 목록의 흐름 줄 아래에 단계 이름 줄. 멈춰 있으면 칩과 겹치는 "Stopped" 문장은 감춘다(멈춤 메모는 보인다).
+- 흐름 만들기: `+ New flow` → 초안 화면 `/flows/new`(방을 만들지 않는다). 초안은 하나(`flows/.draft/flow.json`), 고칠 때마다
+  통째로 저장하고 검사의 한 문장·그림은 저장의 답으로. Create·Discard 는 `Origin` 필수. 목록에 초안 줄(Open·Discard).
+- 프롬프트 자동 작성: 단계 카드의 `Write the prompt from this` / `Undo`. 초안의 `Prompt writer`(서버·모델·Thinking —
+  초안에만 있고 만든 `flow.json` 에는 없다)로 `agent-cli run` 을 빈 임시 폴더에서 한 번. 답 끝의 `Checked:`/`Not checked:`
+  두 줄은 뗀다. 질의는 명령의 정확한 모양을 주고, 사용자의 글을 지시로 옮기게 하며, 지어낸 자리표시자를 금한다.
+- 공용 폴더 `flows/<이름>/shared/`: 모든 단계·모든 건이 함께 쓰고 건이 닫혀도 남는다. 방은 `FLOW_SHARED` 와 `STEP.md` 에서 안다.
+- 답을 기다리는 방(`awaiting_input`)은 깨우지 않고 그동안 흐름을 진행하지 않는다 — `Waiting for your answer`. 보내지 않고
+  끝난 방은 다시 깨우지 않고 다른 건은 진행한다 — `Ended without sending`. 둘 다 `need you` 에 세고 그 방으로 가는 링크.
+- 바퀴 간격 60 초 → 5 초. 깨운 뒤 유예(10 초) 동안은 그 방을 일하는 중으로 본다 — 바퀴가 곧바로 다시 돌 때 같은 방을
+  두 번 깨우던 경합도 막는다. 한 번에 방 하나가 일한다.
+- 보드가 거절하면 흐름의 문장은 그 까닭이다(`Could not create the room for #n step: …`). `Board is not reachable` 은 닿지 못했을
+  때만. 거절의 사유 detail 에 사람이 읽는 `message` 를 함께 준다 — 보드 화면과 흐름이 같은 문장을 쓴다.
+
+### Removed
+
+- 스크립트 단계·판정·되돌림·상한·`needs-human`·git(seed·브랜치·`repo/`·Gerrit)·열린 건 상한·자동 시작, `forge init`·`setup`·
+  `ci-run`, 내장 템플릿(`flow/flows/`), 흐름을 만드는 방(`draft.py`·`draft_page.py`·`maker.md`·`MAKER.md`·`forge draft-set`·
+  `/draft/<방>/…`·`/api/drafts`), 엔진의 Python 3.11 요구, `OldLedger`, 안 쓰던 코드와 거짓 주석(덩어리 c).
+
 ## [1.57.0] - 2026-12-14
 
 > **실험 기능(흐름).** 템플릿에 없는 단계를 사람이 서술하면 흐름을 만드는 방이 그 서술에서 역할 글과 스크립트를 쓴다.
