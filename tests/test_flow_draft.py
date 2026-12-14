@@ -466,3 +466,14 @@ def test_the_makers_facts_are_the_docs_facts():
         return set(re.findall(r"`([a-z_]+)`", text))
 
     assert keys(facts) == keys(listed)
+
+
+def test_draft_set_says_written_while_the_prompt_is_missing_today(tmp_path, seed):
+    folder, _ = checked(tmp_path, seed)
+    draft.edit(
+        folder, {"op": "add", "sel": 0}
+    )  # make, role worker — roles/worker.md 가 없다
+    draft.edit(folder, {"op": "step", "sel": 1, "about": "Collect the facts."})
+    out = draft_set(tmp_path, folder, "step-8", {})
+    assert out.returncode == 0 and "recorded as written" in out.stdout
+    assert not draft.written(folder, draft.read_steps(folder)["steps"][1])
