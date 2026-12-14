@@ -161,15 +161,13 @@ def test_no_flow_section_without_flows(board, browser):
     assert _wait(lambda: page.locator("#flows").is_hidden())
 
 
-def test_a_stopped_row_repeats_the_chip_in_its_sentence_today(board, browser):
+def test_a_stopped_row_hides_the_sentence_that_repeats_the_chip(board, browser):
     inst = FakeInstance(board)
     inst.running = False
     try:
         page = browser.new_context().new_page()
         page.goto(board.url, wait_until="load")
         page.wait_for_selector(".flow[data-flow='t'] .flow-chip.stop", timeout=8000)
-        assert page.locator(".flow[data-flow='t'] .flow-sub").inner_text() == (
-            "Stopped · 2 open"
-        )
+        assert page.locator(".flow[data-flow='t'] .flow-sub").inner_text() == "2 open"
     finally:
         inst.close()

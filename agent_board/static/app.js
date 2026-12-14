@@ -459,9 +459,9 @@
         `<span class="flow-chip ${st.cls}">${st.label}</span>` +
         `<button class="flow-switch btn-ghost" type="button" data-act="${act}">${act === "stop" ? "Stop" : "Start"}</button>`;
       row.querySelector(".flow-steps").textContent = (f.steps || []).join(" → ");
-      row.querySelector(".flow-sub").textContent = f.problem
-        ? f.problem
-        : `${f.sentence} · ${f.open} open`;
+      // 바퀴의 한 문장 — 멈춰 있으면 칩과 같은 말이라 감춘다(멈춤 메모가 붙은 문장은 보인다, 흐름 화면과 같다)
+      const said = f.sentence === "Stopped" ? "" : `${f.sentence} · `;
+      row.querySelector(".flow-sub").textContent = f.problem ? f.problem : `${said}${f.open} open`;
     });
     countRooms();
   }
