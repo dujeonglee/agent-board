@@ -655,3 +655,16 @@ def test_the_flow_making_room_approves_on_its_own(tmp_path, lab):
     room = new_draft(c, knobs={"model": "m", "auto_approve": False}).json()["room"]
     post = next(p for p in c.get("/api/posts").json() if p["post_id"] == room)
     assert post["knobs"]["auto_approve"] is True
+
+
+# ── 프롬프트 흐름 (v1.58.0) ──────────────────────────────────────────────
+
+
+def test_a_flow_json_folder_is_not_a_flow_today(tmp_path, lab):
+    folder = tmp_path / "flows" / "support"
+    folder.mkdir(parents=True)
+    (folder / "flow.json").write_text('{"name": "support", "steps": []}')
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL)
+    assert [f["name"] for f in c.get("/api/flows").json()] == [
+        "t"
+    ]  # lab.toml 의 흐름만
