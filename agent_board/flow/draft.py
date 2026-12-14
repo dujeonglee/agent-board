@@ -301,14 +301,14 @@ def edit(folder: Path, op: dict) -> dict:
     with open(folder / "steps.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         draft = read_steps(folder)
-        sel = apply(draft, op)
+        sel = apply(draft, op, folder)
         write_steps(folder, draft)
         generate(folder)
     check(folder)
     return {"sel": sel}
 
 
-def apply(draft: dict, op: dict) -> int:
+def apply(draft: dict, op: dict, folder: Path) -> int:
     """``op`` 하나를 초안에 — 단계 더하기·옮기기·지우기·고치기, 흐름 설정. 고른 단계의 자리를 돌려준다.
 
     순서·되돌림·상한·흐름 설정은 "쓰였다" 를 건드리지 않는다(해시는 서술·종류·누가·역할만)."""
@@ -339,6 +339,8 @@ def apply(draft: dict, op: dict) -> int:
     if what == "step":
         edit_step(steps, sel, op)
         return sel
+    if what == "set-scripts":
+        return set_scripts(folder, steps, op["step"], op["keys"])
     if what == "settings":
         for k in ("seed", "base", "settings"):
             if k in op:
@@ -360,6 +362,83 @@ def apply(draft: dict, op: dict) -> int:
             draft["open_cases"] = int(op["open_cases"])
         return sel
     raise DraftError(f"unknown edit {what!r}")
+
+
+# 방이 `forge draft-set` 으로 적는 키 — 단계 종류마다. 되돌림이 갈 수 있는 곳은 사람이 고르고, 실패의 까닭마다
+# (스크립트 하나·기준 브랜치와의 병합) 그 가운데 어디로 갈지는 방이 적는다(`run`·`do` 항목의 `back`, `merge_back`).
+ROOM_KEYS = {
+    "make": ("check", "nothing"),
+    "judge-model": (),
+    "judge-script": ("run", "merge_back"),
+    "judge-human": ("do",),
+}
+
+
+def room_keys(steps: list[dict], step: dict) -> tuple[str, ...]:
+    """그 단계에서 방이 적을 수 있는 키 — 첫 단계(만들기)는 `assign` 도."""
+    keys = ROOM_KEYS[mode_of(step)]
+    return ("assign", *keys) if step is steps[0] else keys
+
+
+def is_executable(folder: Path, script: str) -> bool:
+    """초안의 `flow/` 안에 있는 실행 파일인가 — 밖을 가리키는 경로(`../`)는 아니다."""
+    flow = (folder / "flow").resolve()
+    path = (flow / script).resolve()
+    return path.is_relative_to(flow) and path.is_file() and os.access(path, os.X_OK)
+
+
+def set_scripts(folder: Path, steps: list[dict], name: str, keys: dict) -> int:
+    """방이 쓴 단계를 적는다(`forge draft-set`) — 그 단계의 스크립트 키를 ``keys`` 그대로로 바꾸고(없는 키는 뺀다)
+    "쓰였다" 를 지금의 서술·종류·역할로 적는다. 스크립트가 하나도 필요 없는 단계도 빈 ``keys`` 로 이것을 부른다.
+
+    사람의 것(이름·순서·서술·종류·역할·되돌림의 갈 곳·상한·버튼 글자·흐름 설정)은 받지 않는다."""
+    names = [s["name"] for s in steps]
+    if name not in names:
+        raise DraftError(
+            f"There is no step named {name}; the steps are: {', '.join(names)}"
+        )
+    sel = names.index(name)
+    step = steps[sel]
+    allowed = room_keys(steps, step)
+    if not isinstance(keys, dict):
+        raise DraftError("The file must hold a JSON object of script keys, e.g. {}")
+    for k, v in keys.items():
+        if k not in allowed:
+            which = ", ".join(allowed) or "none — write {}"
+            raise DraftError(f"The step {name} does not take {k!r}; it takes: {which}")
+        if k == "merge_back":
+            if v not in step.get("back", []):
+                raise DraftError(
+                    f"merge_back must be one of the step's returns: {', '.join(step.get('back', []))}"
+                )
+            continue
+        entries = v if isinstance(v, list) else None
+        if entries is None:
+            raise DraftError(f"{k} must be a list of script paths")
+        for x in entries:
+            script, back = (
+                (x.get("script"), x.get("back")) if isinstance(x, dict) else (x, None)
+            )
+            if isinstance(x, dict) and (
+                k not in ("run", "do") or set(x) - {"script", "back"}
+            ):
+                raise DraftError(
+                    f"{k} entries are script paths"
+                    + (" or { script, back }" if k in ("run", "do") else "")
+                )
+            if not isinstance(script, str) or not is_executable(folder, script):
+                raise DraftError(
+                    f"{k} names {script!r}, which is not an executable file under draft/flow"
+                )
+            if back is not None and back not in step.get("back", []):
+                raise DraftError(
+                    f"{script}: back must be one of the step's returns: {', '.join(step.get('back', []))}"
+                )
+    for k in allowed:
+        step.pop(k, None)
+    step.update(keys)
+    step["written"] = step_hash(step)
+    return sel
 
 
 def keep_backs_earlier(steps: list[dict]) -> None:

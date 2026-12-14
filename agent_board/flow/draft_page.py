@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from html import escape
 from pathlib import Path
@@ -27,6 +28,7 @@ from agent_board.flow.draft import (
     written,
 )
 from agent_board.flow.serve import page
+from agent_board.flow_env import DRAFT_ENV
 
 MODE_TEXT = {
     "make": "A model makes something",
@@ -398,6 +400,31 @@ def confirm_view(folder: Path, given: dict) -> dict:
     return {
         "html": page(f"create {d['name']}", crumbs(f"create {d['name']}"), body, "")
     }
+
+
+def draft_set(args: list[str]) -> None:
+    """`forge draft-set <step> FILE` — 만드는 방이 단계를 쓴 뒤 그 단계의 스크립트 키(FILE, JSON)를 적고 "썼다" 를
+    남기는 단 하나의 길. 초안 폴더는 보드가 방에 준 `FORGE_DRAFT`. 화면의 고침과 같은 함수(draft.edit, 잠금 하나)."""
+    if len(args) != 2:
+        sys.exit(
+            "usage: forge draft-set STEP FILE   (FILE: JSON with the step's script keys, {} if none)"
+        )
+    folder = os.environ.get(DRAFT_ENV, "")
+    if not folder or not (Path(folder) / "steps.json").is_file():
+        print(f"forge: this room has no flow draft ({DRAFT_ENV})", file=sys.stderr)
+        sys.exit(2)
+    try:
+        keys = json.loads(Path(args[1]).read_text())
+    except (OSError, ValueError) as e:
+        print(f"forge: {args[1]} is not a JSON file: {e}", file=sys.stderr)
+        sys.exit(2)
+    try:
+        edit(Path(folder), {"op": "set-scripts", "step": args[0], "keys": keys})
+    except DraftError as e:
+        print(f"forge: {e}", file=sys.stderr)
+        sys.exit(2)
+    said = checked(Path(folder))["said"]
+    print(f"step {args[0]} recorded as written; the draft check says: {said}")
 
 
 def main(args: list[str]) -> None:

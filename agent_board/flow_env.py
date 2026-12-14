@@ -19,6 +19,9 @@ FLOWS_ENV = (
 FLOW_ENV = "FORGE_FLOW"  # 흐름의 이름 — `<뿌리>/<이름>/`
 ROLE_ENV = "FORGE_ROLE"
 CASE_ENV = "FORGE_CASE"
+DRAFT_ENV = (
+    "FORGE_DRAFT"  # 흐름을 만드는 방의 초안 폴더 — `forge draft-set` 이 고친다(v1.57.0)
+)
 
 
 def python_problem(version: tuple[int, ...]) -> str | None:
