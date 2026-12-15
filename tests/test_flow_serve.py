@@ -837,3 +837,22 @@ def test_a_refusal_with_a_reason_says_the_boards_sentence(bench: Bench) -> None:
     finally:
         serve.close()
         rb.close()
+
+
+def test_under_caddy_the_board_does_not_carry_the_wake_today(bench: Bench) -> None:
+    """caddy 게이트웨이의 보드에는 방 프록시가 없다 — 보드의 `/s/…` 로 보낸 깨우기는 거절된다(리드가 Caddy 로 재현한 문장)."""
+    rb = RoomBoard(bench.tmp / "ws")
+    rb.refuse = {
+        "/s/p1/api/input": (404, {"detail": "instance stopped — reopen from the board"})
+    }
+    bench.board_url = rb.url
+    bench.new()
+    serve = Serve(bench)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_for(
+            "Could not wake #1 write: instance stopped — reopen from the board"
+        )
+    finally:
+        serve.close()
+        rb.close()
