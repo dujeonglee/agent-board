@@ -1898,11 +1898,12 @@ class TestPortField:
             json.dumps({"busy": False, "awaiting_input": False})
         )
 
-    def test_a_post_does_not_say_its_port_today(self, tmp_path):
+    def test_a_post_says_its_port_while_it_is_up(self, tmp_path):
         cfg, store, c = _client(tmp_path)
         post_id = c.post(
             "/api/posts", json={"knobs": {"model": "m"}, "topic": "t"}
         ).json()["post_id"]
+        assert c.get("/api/posts").json()[0]["port"] is None  # 내려가 있다
         self._live(cfg, store, post_id, 50123)
         (row,) = c.get("/api/posts").json()
-        assert row["status"] == "running" and "port" not in row
+        assert (row["status"], row["port"]) == ("running", 50123)

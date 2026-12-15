@@ -1,7 +1,10 @@
-"""dispatch — 흐름 인스턴스(serve.py)가 보드와 엔진에 말하는 길.
+"""dispatch — 흐름 인스턴스(serve.py)가 보드·방·엔진에 말하는 길.
 
-- 보드: 방 목록(`GET /api/posts`), 방 만들기·준비(`new_room`), 깨우기·띄우기·지우기. 흐름의 방은 글에
+- 보드(`board`): 보드의 일만 — 방 목록(`GET /api/posts`), 방 만들기(`new_room`)·띄우기·지우기. 흐름의 방은 글에
   기록한 소속(`flow` = 이름·단계·건 번호)으로 찾는다 — 제목(`<이름> #<건> <단계>`)은 사람이 읽는 표시일 뿐이다.
+- 방(`room`): 방의 loopback 포트(글의 `port`)로 직접 — 준비 확인(health)·깨우기(input)·멈춤(stop). 방은
+  `--trust-local` 이라 loopback 요청에 토큰이 없다. 게이트웨이(board-proxy·caddy)는 브라우저의 길이라 거치지 않는다
+  — 두 게이트웨이에서 같은 코드다.
 - 엔진: `python -m agent_board.flow` 를 하위 프로세스로 부른다(엔진은 흐름·단계·건 번호를 환경 값에서 읽는다).
 """
 
@@ -22,11 +25,11 @@ WAKE = "Read STEP.md and run one cycle."
 READY_S = 30  # 새 방이 뜨기를 기다리는 상한
 
 
-class BoardRefused(OSError):
-    """보드가 답했지만 거절했다(4xx·5xx) — 글은 보드가 말한 까닭(`detail` 의 글, 사유 dict 면 그 `message`), 없으면
-    `HTTP <코드>`.
+class Refused(OSError):
+    """보드나 방이 답했지만 거절했다(4xx·5xx) — 글은 상대가 말한 까닭(`detail` 의 글, 사유 dict 면 그 `message`),
+    없으면 `HTTP <코드>`. 누가 거절했는지는 바퀴의 문장 앞부분이 말한다.
 
-    urllib 의 HTTPError 처럼 OSError 라 "보드와 말하지 못했다" 를 받는 곳은 그대로 받는다. 바퀴의 문장만 이것을
+    urllib 의 HTTPError 처럼 OSError 라 "말하지 못했다" 를 받는 곳은 그대로 받는다. 바퀴의 문장만 이것을
     먼저 잡아 "닿지 않는다" 와 가른다."""
 
 
@@ -39,9 +42,19 @@ def flow_dir(name: str) -> Path:
 
 
 def board(url: str, method: str, path: str, body: dict | None = None):
-    """보드(`url`, 흐름의 `board`)에 한 번 묻는다. 거절하면 `BoardRefused`, 닿지 않으면 OSError."""
+    """보드(`url`, 흐름의 `board`)에 한 번 묻는다. 거절하면 `Refused`, 닿지 않으면 OSError."""
+    return _ask(url, method, path, body)
+
+
+def room(port: int, method: str, path: str, body: dict | None = None):
+    """방(그 loopback 포트)에 한 번 묻는다. 거절하면 `Refused`, 닿지 않으면 OSError."""
+    return _ask(f"http://127.0.0.1:{port}", method, path, body)
+
+
+def _ask(base: str, method: str, path: str, body: dict | None):
+    """HTTP JSON 한 번 — 답의 JSON(없으면 None)."""
     req = urllib.request.Request(
-        url + path,
+        base + path,
         method=method,
         data=None if body is None else json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
@@ -58,7 +71,7 @@ def board(url: str, method: str, path: str, body: dict | None = None):
             detail, dict
         ):  # 사유 dict — 보드가 함께 준 사람의 문장(app.refusal_detail)
             detail = detail.get("message")
-        raise BoardRefused(str(detail) if detail else f"HTTP {e.code}") from None
+        raise Refused(str(detail) if detail else f"HTTP {e.code}") from None
     return json.loads(raw) if raw else None
 
 
@@ -95,10 +108,11 @@ def command(
     )
 
 
-def new_room(url: str, name: str, step: str, case: int) -> str:
-    """흐름의 방 하나를 만들고 준비해 띄운다 → 글 id. 서버·모델·사고는 그 단계의 값(`flow room-settings`).
+def new_room(url: str, name: str, step: str, case: int) -> int:
+    """흐름의 방 하나를 만들고 준비해 띄운다 → 그 방의 포트. 서버·모델·사고는 그 단계의 값(`flow room-settings`).
 
-    준비: 방 폴더에 `STEP.md`(`flow step-text`)와 `tmp/`, 흐름의 공용 폴더(없으면). 방은 준비될 때까지 기다린다. 못 하면 `RoomError`."""
+    준비: 방 폴더에 `STEP.md`(`flow step-text`)와 `tmp/`, 흐름의 공용 폴더(없으면). 띄운 뒤 글 목록에 그 글의 `port` 가
+    생기고 그 방의 health 가 busy false 일 때까지 기다린다. 못 하면 `RoomError`."""
     settings = command(name, "room-settings", step=step)
     if settings.returncode != 0:
         raise RoomError(settings.stderr.strip().removeprefix("flow: "))
@@ -127,8 +141,16 @@ def new_room(url: str, name: str, step: str, case: int) -> str:
     deadline = time.monotonic() + READY_S
     while time.monotonic() < deadline:
         try:
-            if board(url, "GET", f"/s/{post_id}/api/health").get("busy") is False:
-                return post_id
+            port = next(
+                (
+                    p.get("port")
+                    for p in board(url, "GET", "/api/posts")
+                    if p["post_id"] == post_id
+                ),
+                None,
+            )
+            if port and room(port, "GET", "/api/health").get("busy") is False:
+                return port
         except OSError:
             pass  # 아직 뜨는 중
         time.sleep(1)

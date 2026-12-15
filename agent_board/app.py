@@ -371,6 +371,8 @@ def _post_view(
         "last_query": lq["text"] if lq else None,
         "last_query_at": lq.get("ts") if lq else None,
         "status": status,
+        # 방의 loopback 포트 — 떠 있으면 값, 아니면 None. 흐름 인스턴스가 방에 직접 말한다(게이트웨이와 무관하게)
+        "port": state.get("port"),
         "awaiting_input": state["awaiting_input"],
         "viewers": viewers,
         # 상주 에이전트 요약 (없으면 None — 프런트가 칩/상태 숨김)

@@ -49,17 +49,19 @@ def last_query(workspace: Path, session_id: str | None) -> str | None:
     return rec["text"] if rec else None
 
 
-_IDLE = {"status": "idle", "awaiting_input": False, "viewers": 0}
+_IDLE = {"status": "idle", "awaiting_input": False, "viewers": 0, "port": None}
 
 
 def live_state(workspace: Path, session_id: str | None) -> dict:
-    """``{"status", "awaiting_input", "viewers"}`` — read from the instance's
+    """``{"status", "awaiting_input", "viewers", "port"}`` — read from the instance's
     ``status.json`` sidecar (a local file), falling back to ``GET /api/health``:
 
     - status: ``working`` (main's run is in flight — model, tools, or waiting in place; see ``waiting``)
       / ``running`` (up, idle) / ``idle`` (down),
     - awaiting_input: an ask/confirm prompt is waiting for a reply,
     - viewers: live browser subscribers on the instance (0 when down),
+    - port: the instance's loopback port from ``web.json`` (None when down) — flow
+      instances talk to the room on it directly (v1.58.1),
     - auditing (v1.35.0, additive): a session-audit run is in flight,
     - knobs (v1.36.0, additive): the session's current knob values.
     - open_items (v1.44.0, additive): the ledger summary
@@ -97,6 +99,8 @@ def live_state(workspace: Path, session_id: str | None) -> dict:
         "status": "working" if live.get("busy") else "running",
         "awaiting_input": bool(live.get("awaiting_input")),
         "viewers": int(live.get("viewers") or 0),
+        # 방의 loopback 포트(web.json) — 흐름 인스턴스가 방에 직접 말한다. 떠 있을 때만(내려가면 None)
+        "port": port,
     }
     if isinstance(endpoint, str) and endpoint:
         out["endpoint"] = endpoint

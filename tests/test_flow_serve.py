@@ -116,66 +116,73 @@ class FakeBoard:
 
 
 class RoomBoard:
-    """방을 만들어 주는 가짜 보드 — 만든 글은 목록에 `flow` 소속과 함께 나오고, 방은 곧바로 준비돼 있다."""
+    """방을 만들어 주는 가짜 보드 — 만든 글은 목록에 `flow` 소속과 함께 나온다. 띄우면(open) 그 글의 가짜 방이
+    loopback 포트에 뜨고, 글 목록에 `status` "running" 과 그 `port` 가 실린다(보드가 web.json 에서 읽는 것처럼).
+
+    보드와 방이 받은 요청은 `requests` 한 줄에 — 보드는 `"<메서드> <길>"`, 방은 `"<메서드> <글>:<길>"`. 본문은
+    `bodies` 에(메서드 없이). `refuse` 는 그 요청 줄 → (코드, 본문)으로 거절을 흉내 낸다.
+    보드는 `/s/…` 를 프록시하지 않는다(caddy 게이트웨이의 보드처럼) — 흐름 인스턴스는 방에 직접 말해야 한다."""
 
     def __init__(self, workspaces: Path) -> None:
         self.requests: list[str] = []
         self.created: list[dict] = []
-        self.bodies: dict[str, object] = {}  # 경로 → 마지막으로 받은 본문
-        self.refuse: dict[
-            str, tuple[int, dict]
-        ] = {}  # 길 → (코드, 본문) — 보드의 거절을 흉내
-        seen, created, bodies = self.requests, self.created, self.bodies
+        self.bodies: dict[str, object] = {}
+        self.refuse: dict[str, tuple[int, dict]] = {}
+        self.rooms: list[ThreadingHTTPServer] = []
         board_ = self
 
         class Handler(BaseHTTPRequestHandler):
-            def reply(self, body) -> None:
-                data = json.dumps(body).encode()
-                self.send_response(200)
+            def answer(self, key: str, body) -> None:
+                code, said = board_.refuse.get(key, (200, body))
+                data = json.dumps(said).encode()
+                self.send_response(code)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
 
             def do_GET(self) -> None:
-                seen.append(f"GET {self.path}")
+                board_.requests.append(f"GET {self.path}")
                 if self.path == "/api/posts":
-                    self.reply(created)
-                else:  # /s/<id>/api/health
-                    self.reply({"busy": False})
+                    self.answer(f"GET {self.path}", board_.created)
+                else:  # 보드의 /s/… 는 방으로 넘기지 않는다
+                    self.answer(f"GET {self.path}", None)
 
             def do_POST(self) -> None:
-                seen.append(f"POST {self.path}")
+                board_.requests.append(f"POST {self.path}")
                 size = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(size) or b"null")
-                bodies[self.path] = body
-                if self.path in board_.refuse:  # 거절하게 한 길 — (코드, 본문)
-                    code, said = board_.refuse[self.path]
-                    data = json.dumps(said).encode()
-                    self.send_response(code)
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
-                    return
-                if self.path == "/api/posts":
-                    post_id = f"p{len(created) + 1}"
+                board_.bodies[self.path] = body
+                key = f"POST {self.path}"
+                if key in board_.refuse:  # 거절하면 아무것도 하지 않는다
+                    self.answer(key, None)
+                elif self.path == "/api/posts":
+                    post_id = f"p{len(board_.created) + 1}"
                     ws = workspaces / post_id
                     ws.mkdir(parents=True)
                     post = {
                         **body,
                         "post_id": post_id,
                         "workspace": str(ws),
-                        "status": "running",
+                        "status": "idle",
+                        "port": None,
                     }
-                    created.append(post)
-                    self.reply(post)
+                    board_.created.append(post)
+                    self.answer(key, post)
+                elif self.path.endswith("/open"):
+                    post_id = self.path.split("/")[3]
+                    post = next(p for p in board_.created if p["post_id"] == post_id)
+                    board_.live(post)
+                    self.answer(key, {})
                 else:
-                    self.reply({})
+                    self.answer(key, {})
 
             def do_DELETE(self) -> None:  # 글 지우기 — 목록에서도 뺀다
-                seen.append(f"DELETE {self.path}")
+                board_.requests.append(f"DELETE {self.path}")
                 post_id = self.path.rsplit("/", 1)[1]
-                created[:] = [p for p in created if p["post_id"] != post_id]
-                self.reply({})
+                board_.created[:] = [
+                    p for p in board_.created if p["post_id"] != post_id
+                ]
+                self.answer(f"DELETE {self.path}", {})
 
             def log_message(self, fmt: str, *args) -> None:
                 return
@@ -184,8 +191,45 @@ class RoomBoard:
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def live(self, post: dict, status: str = "running") -> dict:
+        """그 글의 가짜 방을 띄운다 — health 는 busy false, input·stop 은 받기만. 글에 status 와 port 를 싣는다."""
+        board_, post_id = self, post["post_id"]
+
+        class Room(BaseHTTPRequestHandler):
+            def answer(self, body) -> None:
+                key = f"{self.command} {post_id}:{self.path}"
+                code, said = board_.refuse.get(key, (200, body))
+                data = json.dumps(said).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:
+                board_.requests.append(f"GET {post_id}:{self.path}")
+                self.answer({"busy": False})
+
+            def do_POST(self) -> None:
+                board_.requests.append(f"POST {post_id}:{self.path}")
+                size = int(self.headers.get("Content-Length") or 0)
+                board_.bodies[f"{post_id}:{self.path}"] = json.loads(
+                    self.rfile.read(size) or b"null"
+                )
+                self.answer({"accepted": True})
+
+            def log_message(self, fmt: str, *args) -> None:
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Room)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.rooms.append(server)
+        post.update(status=status, port=server.server_address[1])
+        return post
+
     def close(self) -> None:
-        self.server.shutdown()
+        for server in [self.server, *self.rooms]:
+            server.shutdown()
+            server.server_close()
 
 
 @pytest.fixture
@@ -461,7 +505,7 @@ def test_a_new_room_gets_the_steps_settings_and_step_md(bench: Bench) -> None:
     serve = Serve(bench)
     try:
         serve.call("POST", "/start")
-        serve.wait_until(lambda: "POST /s/p1/api/input" in rb.requests, "the wake")
+        serve.wait_until(lambda: "POST p1:/api/input" in rb.requests, "the wake")
     finally:
         serve.close()
         rb.close()
@@ -477,7 +521,7 @@ def test_a_new_room_gets_the_steps_settings_and_step_md(bench: Bench) -> None:
         bench.dir / "shared"
     ).is_dir()  # 흐름의 공용 폴더 — 없으면 방을 준비할 때 만든다
     assert f"POST /api/posts/{post['post_id']}/open" in rb.requests
-    assert rb.bodies[f"/s/{post['post_id']}/api/input"] == {
+    assert rb.bodies[f"{post['post_id']}:/api/input"] == {
         "kind": "chat",
         "content": "Read STEP.md and run one cycle.",
     }
@@ -491,7 +535,7 @@ def test_the_oldest_case_at_a_model_step_goes_first(bench: Bench) -> None:
     serve = Serve(bench)
     try:
         serve.call("POST", "/start")
-        serve.wait_until(lambda: "POST /s/p1/api/input" in rb.requests, "the wake")
+        serve.wait_until(lambda: "POST p1:/api/input" in rb.requests, "the wake")
     finally:
         serve.close()
         rb.close()
@@ -508,12 +552,14 @@ class WorkingBoard(RoomBoard):
     def __init__(self, workspaces: Path) -> None:
         super().__init__(workspaces)
         self.created.append(
-            {
-                "post_id": "p9",
-                "topic": "t #1 write",
-                "flow": {"name": "t", "step": "write", "case": 1},
-                "status": "working",
-            }
+            self.live(
+                {
+                    "post_id": "p9",
+                    "topic": "t #1 write",
+                    "flow": {"name": "t", "step": "write", "case": 1},
+                },
+                "working",
+            )
         )
 
 
@@ -526,16 +572,16 @@ def test_stop_stops_the_working_room_and_start_wakes_it_again(bench: Bench) -> N
         serve.call("POST", "/start")
         serve.wait_for("A room is working: #1 write")
         assert serve.call("POST", "/stop")[0] == 303  # 멈춤 요청은 응답 전에 끝난다
-        assert wb.bodies["/s/p9/api/stop"] == {
+        assert wb.bodies["p9:/api/stop"] == {
             "scope": "main"
         }  # 방 화면의 ■ 와 같은 요청
         serve.wait_for("Stopped")
         wb.created[-1]["status"] = "running"  # 턴이 멈춘 방
         serve.call("POST", "/start")
         serve.wait_until(  # 같은 방을 다시 깨워 잇는다
-            lambda: "POST /s/p9/api/input" in wb.requests, "the wake"
+            lambda: "POST p9:/api/input" in wb.requests, "the wake"
         )
-        assert "POST /s/p9/api/input" in wb.requests
+        assert "POST p9:/api/input" in wb.requests
     finally:
         serve.close()
         wb.close()
@@ -550,7 +596,7 @@ def test_drop_stops_the_cases_working_room_and_the_lap_deletes_it(bench: Bench) 
     try:
         code, _ = serve.call("POST", "/case/1/drop", {"note": "wrong idea"})
         assert code == 303 and bench.state(1) == "closed"
-        assert wb.bodies["/s/p9/api/stop"] == {"scope": "main"}
+        assert wb.bodies["p9:/api/stop"] == {"scope": "main"}
         serve.call("POST", "/start")
         end = time.time() + 15
         while "DELETE /api/posts/p9" not in wb.requests and time.time() < end:
@@ -674,10 +720,13 @@ class AskingBoard(RoomBoard):
         super().__init__(workspaces)
         self.created.append(
             {
-                "post_id": "p7",
-                "topic": "t #1 write",
-                "flow": {"name": "t", "step": "write", "case": 1},
-                "status": "running",
+                **self.live(
+                    {
+                        "post_id": "p7",
+                        "topic": "t #1 write",
+                        "flow": {"name": "t", "step": "write", "case": 1},
+                    }
+                ),
                 "awaiting_input": True,
             }
         )
@@ -754,7 +803,7 @@ def test_a_board_refusal_says_what_was_refused(
 
 def test_the_boards_detail_is_the_reason(bench: Bench) -> None:
     rb = RoomBoard(bench.tmp / "ws")
-    rb.refuse = {"/api/posts": (400, {"detail": "The model m has no dialect."})}
+    rb.refuse = {"POST /api/posts": (400, {"detail": "The model m has no dialect."})}
     bench.board_url = rb.url
     bench.new()
     serve = Serve(bench)
@@ -783,7 +832,7 @@ def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> N
         serve.wait_for(
             "A room is working: #1 write", 4
         )  # 유예 안 — 깨운 방은 일하는 중
-        assert rb.requests.count("POST /s/p1/api/input") == 1
+        assert rb.requests.count("POST p1:/api/input") == 1
         serve.wait_for("Ended without sending: #1 write", 15)
         s = serve.state()
         assert (s["need_you"], s["ended"], s["waiting"]) == (1, {"1": "p1"}, {})
@@ -794,8 +843,8 @@ def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> N
         bench.new("# Second")
         serve.call("POST", "/task", {"task": "# Third"})  # 바퀴를 곧바로 깨운다
         serve.wait_for("A room is working: #2 write", 6)
-        assert rb.requests.count("POST /s/p2/api/input") == 1
-        assert rb.requests.count("POST /s/p1/api/input") == 1
+        assert rb.requests.count("POST p2:/api/input") == 1
+        assert rb.requests.count("POST p1:/api/input") == 1
         # 사람이 그 방에 말을 걸었다 — working 이면 일하는 방이다(한 번에 방 하나)
         rb.created[0]["status"] = "working"
         serve.wait_for("A room is working: #1 write", 15)
@@ -809,9 +858,9 @@ def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> N
         serve.call("POST", "/stop")
         serve.call("POST", "/start")
         end = time.time() + 15
-        while rb.requests.count("POST /s/p1/api/input") < 2 and time.time() < end:
+        while rb.requests.count("POST p1:/api/input") < 2 and time.time() < end:
             time.sleep(0.2)
-        assert rb.requests.count("POST /s/p1/api/input") == 2
+        assert rb.requests.count("POST p1:/api/input") == 2
     finally:
         serve.close()
         rb.close()
@@ -827,7 +876,7 @@ def test_a_refusal_with_a_reason_says_the_boards_sentence(bench: Bench) -> None:
         "endpoint": "local",
         "message": said,
     }
-    rb.refuse = {"/api/posts": (400, {"detail": detail})}
+    rb.refuse = {"POST /api/posts": (400, {"detail": detail})}
     bench.board_url = rb.url
     bench.new()
     serve = Serve(bench)
@@ -839,20 +888,49 @@ def test_a_refusal_with_a_reason_says_the_boards_sentence(bench: Bench) -> None:
         rb.close()
 
 
-def test_under_caddy_the_board_does_not_carry_the_wake_today(bench: Bench) -> None:
-    """caddy 게이트웨이의 보드에는 방 프록시가 없다 — 보드의 `/s/…` 로 보낸 깨우기는 거절된다(리드가 Caddy 로 재현한 문장)."""
+def test_the_instance_talks_to_rooms_directly_never_through_the_boards_s(
+    bench: Bench,
+) -> None:
+    """게이트웨이와 무관하게 — 새 방 → 깨우기 → send → 다음 단계의 새 방 → Stop 이 일하는 방을 멈춘다. 보드에는
+    보드의 일(글 목록·만들기·띄우기)만 묻고, 방에는 그 포트로 직접 말한다. 보드의 `/s/…` 는 한 번도 부르지 않는다
+    (caddy 게이트웨이의 보드에는 그 프록시가 없다)."""
     rb = RoomBoard(bench.tmp / "ws")
-    rb.refuse = {
-        "/s/p1/api/input": (404, {"detail": "instance stopped — reopen from the board"})
-    }
+    bench.board_url = rb.url
+    n = bench.new()
+    serve = Serve(bench)
+    try:
+        serve.call("POST", "/start")
+        serve.wait_until(
+            lambda: "POST p1:/api/input" in rb.requests, "the wake of write"
+        )
+        assert "GET p1:/api/health" in rb.requests  # 준비 확인도 방에 직접
+        bench.send("write", n)  # 방이 보낸 것처럼
+        serve.wait_until(
+            lambda: "POST p2:/api/input" in rb.requests, "the wake of review"
+        )
+        rb.created[1]["status"] = "working"
+        serve.call("POST", "/stop")
+        assert rb.bodies["p2:/api/stop"] == {"scope": "main"}
+    finally:
+        serve.close()
+        rb.close()
+    assert not [r for r in rb.requests if " /s/" in r]
+
+
+def test_a_room_that_refuses_or_does_not_answer_says_so(bench: Bench) -> None:
+    """깨우기를 방이 거절하면 방이 말한 까닭, 방에 닿지 못하면 "the room did not answer" — "Board is not reachable" 이 아니다."""
+    rb = RoomBoard(bench.tmp / "ws")
+    rb.refuse = {"POST p1:/api/input": (400, {"detail": "unknown kind 'x'"})}
     bench.board_url = rb.url
     bench.new()
     serve = Serve(bench)
     try:
         serve.call("POST", "/start")
-        serve.wait_for(
-            "Could not wake #1 write: instance stopped — reopen from the board"
-        )
+        serve.wait_for("Could not wake #1 write: unknown kind 'x'")
+        rb.rooms[0].shutdown()  # 방이 그 사이 내려갔다(글 목록은 아직 running·port)
+        rb.rooms[0].server_close()
+        serve.call("POST", "/task", {"task": "# poke"})  # 바퀴를 곧바로 깨운다
+        serve.wait_for("Could not wake #1 write: the room did not answer")
     finally:
         serve.close()
         rb.close()

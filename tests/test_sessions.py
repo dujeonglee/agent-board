@@ -159,6 +159,7 @@ class TestStatus:
             "status": "idle",
             "awaiting_input": False,
             "viewers": 0,
+            "port": None,
         }
 
     def test_live_state_reports_viewers(self, tmp_path, monkeypatch):
@@ -372,6 +373,7 @@ class TestStatus:
             "status": "working",
             "awaiting_input": True,
             "viewers": 2,
+            "port": 50001,  # web.json 의 포트 — 흐름 인스턴스가 방에 직접 말한다
         }
 
     def test_live_state_falls_back_to_health_without_status_file(
