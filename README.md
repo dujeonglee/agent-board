@@ -90,6 +90,35 @@ AGENT_BOARD_PORT=8080 AGENT_BOARD_HOME=~/agent-board-data agent-board
 - 헤더의 `⚙` — admin 페이지. agent-cli 의 모델 서버들(`config.json`)과 서버별 모델 표(`models.json`)를 고친다.
   서버가 없으면 이 화면에서 첫 서버를 추가한다.
 
+### 5. 흐름: 버그 신고를 넣으면 리뷰된 수정이 돌아온다 (실험 기능)
+
+흐름은 일을 단계로 나눠 방에서 방으로 넘긴다. 단계는 프롬프트 하나와 보낼 곳이 전부다.
+아래는 `reproduce → fix → review → decide` 네 단계로 만든 `bugfix` 흐름이다.
+
+**만들기.** 보드의 `+ New flow` 에서 단계마다 할 일을 한두 줄로 적고 보낼 곳을 고른다.
+`review` 는 `fix` 와 `decide` 를 둘 다 골랐다. 어디로 보낼지는 그 단계의 모델이 정한다.
+
+![새 흐름](docs/images/flow-new.png)
+
+`Write the prompt from this` 를 누르면 `Prompt writer` 모델이 그 한두 줄을 프롬프트로 바꾼다. 보낼 곳마다
+기준이 들어간다. 고쳐 써도 된다.
+
+![자동으로 쓴 프롬프트](docs/images/flow-step-written.png)
+
+**돌리기.** `Create flow` 뒤, 프로젝트를 흐름의 공용 폴더(`flows/bugfix/shared/`)에 두고 `New task` 에
+버그를 적은 다음 `Start` 를 누른다. 단계마다 방이 하나씩 생겨 차례로 일한다.
+
+![도는 흐름](docs/images/flow-running.png)
+
+**결정하기.** 건이 마지막 단계에 오면 `need you` 에 뜬다. 각 단계가 남긴 글을 읽고 `Accept` 하거나
+까닭을 적어 돌려보낸다. 이 예에서는 로컬 35B 모델이 실패하는 테스트를 쓰고, 고치고, 전체 테스트를 돌려 본 뒤
+82초 만에 사람에게 넘겼다.
+
+![건 화면](docs/images/flow-case.png)
+
+단계는 자유롭게 정한다. 질문으로 요구사항을 받는 첫 단계, 조건에 따라 건너뛰는 단계도 된다.
+자세한 것은 [docs/FLOW.md](docs/FLOW.md) 에 있다.
+
 ## 더 보기
 
 - [docs/REFERENCE.md](docs/REFERENCE.md) — 상태·칩·복제·예약·admin·탭 가드·환경변수·로그
