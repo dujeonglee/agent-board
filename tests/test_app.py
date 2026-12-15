@@ -7,6 +7,7 @@ agent-cli instances.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -1873,3 +1874,36 @@ class TestWorkspaceField:
         ws = str(cfg.workspace_for(r.json()["post_id"]))
         assert r.json()["workspace"] == ws
         assert c.get("/api/posts").json()[0]["workspace"] == ws
+
+
+class TestPortField:
+    """글의 방이 떠 있으면 그 포트 — 흐름 인스턴스가 방의 loopback 포트로 직접 말한다(게이트웨이와 무관하게)."""
+
+    @staticmethod
+    def _live(cfg, store, post_id: str, port: int) -> None:
+        """떠 있는 방의 사이드카(web.json·status.json) — 살아 있는 pid 는 이 프로세스."""
+        sid = "s-" + post_id
+        store.set_session_id(post_id, sid)
+        sdir = cfg.workspace_for(post_id) / ".agent-cli" / "sessions" / sid
+        sdir.mkdir(parents=True)
+        web = {
+            "session_id": sid,
+            "host": "127.0.0.1",
+            "port": port,
+            "token": "t",
+            "pid": os.getpid(),
+        }
+        (sdir / "web.json").write_text(json.dumps(web))
+        (sdir / "status.json").write_text(
+            json.dumps({"busy": False, "awaiting_input": False})
+        )
+
+    def test_a_post_says_its_port_while_it_is_up(self, tmp_path):
+        cfg, store, c = _client(tmp_path)
+        post_id = c.post(
+            "/api/posts", json={"knobs": {"model": "m"}, "topic": "t"}
+        ).json()["post_id"]
+        assert c.get("/api/posts").json()[0]["port"] is None  # 내려가 있다
+        self._live(cfg, store, post_id, 50123)
+        (row,) = c.get("/api/posts").json()
+        assert (row["status"], row["port"]) == ("running", 50123)

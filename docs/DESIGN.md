@@ -102,7 +102,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | 메서드 | 경로 | 동작 |
 |---|---|---|
 | GET | `/` | 보드 UI(글 목록) |
-| GET | `/api/posts` | 글 목록 — 각 글에 `last_query`·`status`·`force_active`·`viewers`·`knobs`·`model`·`model_bound`·`open_items`·`stuck`·`jobs` 유도 포함 (§16 거울), 작업 폴더의 절대 경로 `workspace`, 흐름의 방이면 `flow` (v1.51.0, [FLOW.md](FLOW.md)) |
+| GET | `/api/posts` | 글 목록 — 각 글에 `last_query`·`status`·`force_active`·`viewers`·`knobs`·`model`·`model_bound`·`open_items`·`stuck`·`jobs` 유도 포함 (§16 거울), 작업 폴더의 절대 경로 `workspace`, 방이 떠 있으면 그 loopback 포트 `port`(아니면 null — 흐름 인스턴스가 방에 직접 말한다, v1.58.1), 흐름의 방이면 `flow` (v1.51.0, [FLOW.md](FLOW.md)) |
 | GET | `/api/flows` | 흐름 목록 (v1.53.0, [FLOW.md](FLOW.md)) — 흐름 폴더마다 `{name, url, problem, running, sentence, open, need_you, steps}`, 인스턴스의 `/api/state` 로 만든다(저장하지 않는다) |
 | 모든 메서드 | `/f/{name}/{path}` | 흐름 인스턴스로 넘긴다(게이트웨이와 무관하게 보드가) — 죽었으면 되살린다 |
 | POST | `/f/{name}/delete` | 흐름 지우기 (v1.56.0, 사람만 — `Origin` 필수) `name=<흐름 이름>` → Stop·인스턴스 종료·그 흐름의 방 지움·폴더를 `flows/.trash/` 로, 303 `/`. 이름이 다르면 303 흐름 화면(확인 칸과 그 문장) |

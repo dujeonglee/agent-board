@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.58.1] - 2026-12-16
+
+> **흐름(실험 기능)이 caddy 게이트웨이에서도 돈다.** agent-cli 는 바뀌지 않는다(요구 버전 그대로).
+
+### Fixed
+
+- caddy 게이트웨이에서 흐름이 방을 열고 `the room … did not become ready in 30s`, 이어 `Could not wake #n <step>: …` 로
+  멈추던 것. 흐름 인스턴스가 보드의 `/s/<id>/…` 로 방에 말했는데, caddy 게이트웨이에서 보드는 그 길을 대신 전하지 않는다.
+- 규칙 하나: 흐름 인스턴스는 방에 그 방의 loopback 포트로 직접 말하고(준비 확인·깨우기·멈춤), 보드에는 보드의 일
+  (글 목록·만들기·열기·지우기)만 묻는다. 게이트웨이는 브라우저의 길이다 — 두 게이트웨이에서 같은 코드다.
+- `GET /api/posts` 의 글에 `port`(떠 있으면 그 방의 포트, 아니면 null).
+- 깨우기에 방이 답하지 않으면 `Could not wake #n <step>: the room did not answer` — 다음 바퀴가 보드의 status 로 보고 다시 띄운다.
+- docs/DEPLOY.md 의 "흐름은 caddy 게이트웨이에서 아직 돌지 않는다" 문단을 지웠다.
+- 확인한 범위: Caddy 2.11.4, TLS + basic auth, 127.0.0.1. 도메인 이름 배포(`AGENT_BOARD_ALLOWED_HOSTS`)는 확인하지 않았다.
+
 ## [1.58.0] - 2026-12-15
 
 > **v1.57.0 이하의 흐름은 읽지 않는다 — 목록에 나오지 않고, 그 흐름의 방은 올리기 전에 지운다.**

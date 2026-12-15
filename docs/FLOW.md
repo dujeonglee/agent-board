@@ -91,6 +91,12 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 흐름 하나 = 프로세스 하나(`python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>`).
 보드가 띄우고, 방처럼 별도 세션이라 보드가 내려가도 돈다. 흐름 폴더의 `serve.json` `{pid, port}` 으로 보드가 잇는다.
 
+**인스턴스는 방의 loopback 포트로 직접 말하고, 보드에는 보드의 일만 묻는다**(v1.58.1). 보드에는 글 목록·방 만들기·
+띄우기·지우기를, 방에는 그 포트(글 목록의 `port`)로 준비 확인(`GET /api/health`)·깨우기(`POST /api/input`)·
+멈춤(`POST /api/stop`)을. 방은 `--trust-local` 이라 loopback 요청에 토큰이 없다. 게이트웨이(board-proxy·caddy)는
+브라우저의 길이라 거치지 않는다 — 두 게이트웨이에서 같은 코드다. 방이 거절하면 방이 말한 까닭, 방에 닿지 못하면
+`Could not wake #<n> <step>: the room did not answer`(방이 내려갔다 — 다음 바퀴가 보드의 status 로 보고 다시 띄운다).
+
 **바퀴**(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고 →
 답을 기다리는 방(보드의 `awaiting_input`)이 있으면 그 방을 깨우지 않고 아무것도 진행하지 않는다(`Waiting for your answer: #<n> <step>`) →
 일하는 방이 있으면 기다린다 → 아니면 모델 단계의 차례인 가장 오래된 건의 방을 (없으면 만들어) 깨운다.
@@ -110,7 +116,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 답을 기다리는 방이 먼저다 — 한 건에 `waiting for your answer` 와 `ended without sending` 이 함께 보이지 않는다.
 
 - `state/started` 가 스위치다. Stopped 면 방을 깨우지 않는다 — 화면과 사람의 명령은 된다(새 일도 생긴다).
-- Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 `POST /s/<id>/api/stop`).
+- Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 `POST /api/stop`, 방의 포트로).
 - Drop 은 그 건의 방이 일하고 있으면 같은 길로 멈추고, 다음 바퀴가 방을 지운다.
 - 자기 `flow.json` 이 없어지면(Delete 가 옮겼다) 스스로 끝난다.
 - 보드가 거절하면(4xx·5xx) 문장은 보드가 말한 까닭이다 — `Could not create the room for #<n> <step>: <까닭>`,

@@ -12,7 +12,7 @@
   `flow.json` 을 보고, 없으면(지워졌거나 .trash 로 옮겨졌다) 스스로 끝난다.
 
 `state/started` 가 "배차를 도는가" 의 스위치다. 없으면(Stopped) 방을 깨우지 않는다 — 화면과 사람의 명령은 된다.
-Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 `POST /s/<id>/api/stop`).
+Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 `POST /api/stop`, 방의 포트로 직접).
 
 화면의 값은 모두 엔진의 `flow view`·`flow view-case`(JSON)에서 오고, 사람의 명령은 `flow` 를 그대로 부른다
 (`FLOW_STEP=human`) — 이 파일에는 판정 규칙이 없다. 그림은 `definition.picture` 하나(초안 화면과 같은 것).
@@ -37,12 +37,13 @@ from pathlib import Path
 from agent_board.flow.definition import FLOW_FILE, HUMAN, picture
 from agent_board.flow.dispatch import (
     WAKE,
-    BoardRefused,
+    Refused,
     RoomError,
     board,
     command,
     flow_dir,
     new_room,
+    room,
     rooms,
 )
 from agent_board.flow.look import page
@@ -184,9 +185,7 @@ class Instance:
             return ["the board was not reachable to stop the rooms"]
         for r in working:
             try:
-                board(
-                    self.board, "POST", f"/s/{r['post_id']}/api/stop", {"scope": "main"}
-                )
+                room(r["port"], "POST", "/api/stop", {"scope": "main"})
             except OSError as e:
                 failed.append(f"could not stop the room #{r['case']} {r['step']}: {e}")
         return failed
@@ -239,32 +238,30 @@ class Instance:
                 return f"Waiting for you: {view['need_you']} task(s)"
             return "Nothing to do — add a task"
         case, step = ready[0]
-        room = next(
+        found = next(
             (r for r in here if str(r["case"]) == case and r["step"] == step), None
         )
-        # 보드가 거절하면 그 까닭을 그대로 — "닿지 않는다" 는 정말 닿지 못했을 때만(loop)
-        if room is None:
+        # 거절하면 그 까닭을 그대로 — "닿지 않는다" 는 정말 닿지 못했을 때만(loop)
+        if found is None:
             try:
-                post_id = new_room(self.board, self.name, step, int(case))
-            except (RoomError, BoardRefused) as e:
+                port = new_room(self.board, self.name, step, int(case))
+            except (RoomError, Refused) as e:
                 return f"Could not create the room for #{case} {step}: {e}"
-        elif room["status"] != "running":  # 내려가 있다 — 띄우고 다음 바퀴에 깨운다
+        elif found["status"] != "running":  # 내려가 있다 — 띄우고 다음 바퀴에 깨운다
             try:
-                board(self.board, "POST", f"/api/posts/{room['post_id']}/open")
-            except BoardRefused as e:
+                board(self.board, "POST", f"/api/posts/{found['post_id']}/open")
+            except Refused as e:
                 return f"Could not open the room for #{case} {step}: {e}"
             return f"Opening the room for #{case} {step}"
         else:
-            post_id = room["post_id"]
+            port = found["port"]  # running 이면 보드가 그 포트를 싣는다(web.json)
         try:
-            board(
-                self.board,
-                "POST",
-                f"/s/{post_id}/api/input",
-                {"kind": "chat", "content": WAKE},
-            )
-        except BoardRefused as e:
+            room(port, "POST", "/api/input", {"kind": "chat", "content": WAKE})
+        except Refused as e:
             return f"Could not wake #{case} {step}: {e}"
+        except OSError:
+            # 방이 그 사이 내려갔다 — 다음 바퀴가 보드의 status 로 보고 다시 띄운다
+            return f"Could not wake #{case} {step}: the room did not answer"
         with self.woke_lock:
             self.woke[(int(case), step)] = (
                 time.monotonic()
@@ -284,7 +281,7 @@ class Instance:
                 return
             try:
                 said = self.lap()
-            except BoardRefused as e:  # 방 목록·지우기 등 그 밖의 요청이 거절됐다
+            except Refused as e:  # 방 목록·지우기 등 그 밖의 요청이 거절됐다
                 said = f"The board refused: {e}"
             except OSError:
                 said = "Board is not reachable"
