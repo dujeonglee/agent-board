@@ -456,3 +456,10 @@ def test_noted_until_the_case_moves(bench: Bench) -> None:
     bench.send("write", n)
     assert bench.view_case(n)["noted"] is False
     assert bench.view()["steps"][1]["cases"][0]["noted"] is False
+
+
+def test_a_done_case_carries_noted_today(bench: Bench) -> None:
+    n = bench.new()
+    bench.human(n, "drop", note="no")
+    (done,) = bench.view()["done"]
+    assert done["noted"] is False
