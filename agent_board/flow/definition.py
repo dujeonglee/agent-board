@@ -67,6 +67,12 @@ def problem(flow) -> str | None:
     return None
 
 
+def is_note(event: dict) -> bool:
+    """의견 사건인가 — 장부의 사건 이름이 `"<상태> note"` 다(단계 이름에는 빈칸이 없다). 엔진(`line_for`·`noted`)과
+    인스턴스(건 화면의 `Written so far`)가 이 하나로 가른다."""
+    return event["name"].rsplit(" ", 1)[-1] == "note"
+
+
 def destinations(steps: list[dict], i: int) -> list[str]:
     """단계 i 의 갈 곳 — `to`, 비면 바로 아래 단계 하나, 마지막 단계면 없음."""
     to = steps[i].get("to") or []

@@ -405,12 +405,15 @@ def test_the_last_step_offers_accept_and_drop(bench: Bench, serve: Serve) -> Non
     assert "Send to" not in form and "/drop'>Drop the task" in form
 
 
-def test_at_a_model_step_only_drop_is_offered(bench: Bench, serve: Serve) -> None:
+def test_at_a_model_step_only_note_and_drop_are_offered(
+    bench: Bench, serve: Serve
+) -> None:
     n = bench.new()
     screen = serve.get(f"/case/{n}")
     assert "Not your turn — this task is at <b>write</b>." in screen
-    assert "Reason (needed to drop the task)" in screen
+    assert "Reason (needed for every button)" in screen
     assert "Send to" not in screen and "/accept'" not in screen
+    assert f"formaction='/f/t/case/{n}/note'>Add a note" in screen
     assert f"formaction='/f/t/case/{n}/drop'>Drop the task" in screen
 
 
@@ -936,7 +939,114 @@ def test_a_room_that_refuses_or_does_not_answer_says_so(bench: Bench) -> None:
         rb.close()
 
 
-def test_there_is_no_case_api_today(bench: Bench, serve: Serve) -> None:
-    n = bench.new()
-    assert serve.call("GET", f"/api/case/{n}")[0] == 404
-    assert serve.call("POST", f"/case/{n}/note", {"note": "x"})[0] == 404
+# ── 바깥의 검토자: /api/case/… (JSON) ──
+
+
+def call_json(serve: Serve, method: str, path: str, body, kind="application/json"):
+    """JSON 요청 하나 → ``(코드, 답 JSON 또는 글)``."""
+    conn = http.client.HTTPConnection(serve.host, serve.port, timeout=30)
+    data = body if isinstance(body, str) else json.dumps(body)
+    conn.request(method, path, body=data, headers={"Content-Type": kind})
+    r = conn.getresponse()
+    text = r.read().decode()
+    conn.close()
+    try:
+        return r.status, json.loads(text)
+    except ValueError:
+        return r.status, text
+
+
+def test_the_case_api_reads_the_engines_view(bench: Bench, serve: Serve) -> None:
+    n = to_check(bench)
+    code, view = call_json(serve, "GET", f"/api/case/{n}", "")
+    assert code == 200 and view == bench.view_case(n)
+    assert call_json(serve, "GET", "/api/case/9", "") == (
+        404,
+        {"error": "there is no case #9"},
+    )
+
+
+def test_send_and_note_through_the_api(bench: Bench, serve: Serve) -> None:
+    n = to_check(bench)
+    path = f"/api/case/{n}"
+    assert call_json(serve, "POST", f"{path}/note", {"note": "Reviewed by AI. ok"}) == (
+        200,
+        {"state": "check"},
+    )
+    assert bench.view_case(n)["noted"] is True
+    assert serve.state()["steps"][2]["cases"][0]["noted"] is True
+    assert call_json(
+        serve, "POST", f"{path}/send", {"to": "write", "note": "redo"}
+    ) == (
+        200,
+        {"state": "write"},
+    )
+    assert bench.events(n)[-1]["note"] == "redo"
+
+
+def test_the_api_refuses_with_the_screens_sentences(bench: Bench, serve: Serve) -> None:
+    n = to_check(bench)
+    path = f"/api/case/{n}"
+    assert call_json(serve, "POST", f"{path}/note", {"note": " "}) == (
+        409,
+        {"error": "Write a reason first."},
+    )
+    code, said = call_json(serve, "POST", f"{path}/send", {"to": "nope", "note": "x"})
+    assert code == 409 and "'nope' is not one of them" in said["error"]
+    assert call_json(serve, "POST", f"{path}/send", "to=you", kind="text/plain") == (
+        415,
+        {"error": "Send JSON (Content-Type: application/json)."},
+    )
+    for bad in ("{", "[1]"):
+        assert call_json(serve, "POST", f"{path}/send", bad) == (
+            400,
+            {"error": "The body is not a JSON object."},
+        )
+    assert (
+        call_json(serve, "POST", f"{path}/accept", {})[0] == 404
+    )  # 승인·버림은 사람의 버튼으로만
+    assert call_json(serve, "POST", f"{path}/drop", {"note": "x"})[0] == 404
+    assert bench.state(n) == "check" and len(bench.events(n)) == 2
+
+
+def test_add_a_note_on_the_screen(bench: Bench, serve: Serve) -> None:
+    n = bench.new()  # 모델 단계 — 사람 차례가 아니어도 의견은 된다
+    screen = serve.get(f"/case/{n}")
+    assert "Reason (needed for every button)" in screen
+    assert screen.index("/note'>Add a note</button>") < screen.index("Drop the task")
+    code, text = serve.call("POST", f"/case/{n}/note", {"note": " "})
+    assert code == 409 and "<span class='err'>Write a reason first.</span>" in text
+    conn = http.client.HTTPConnection(serve.host, serve.port, timeout=30)
+    conn.request(
+        "POST",
+        f"/case/{n}/note",
+        body="note=Reviewed+by+AI.",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    r = conn.getresponse()
+    assert (r.status, r.getheader("Location")) == (
+        303,
+        f"/f/t/case/{n}",
+    )  # 그 건 화면으로
+    conn.close()
+    screen = serve.get(f"/case/{n}")
+    assert "<b>note</b> <span class='mute'>at write</span>" in screen
+    assert (
+        f"<h1>Task {n}</h1><span class='chip'>write</span> <span class='chip'>note</span>"
+        in screen
+    )
+    assert f"#{n} Fix the parser</a> <span class='chip'>note</span></li>" in serve.get(
+        "/"
+    )
+
+
+def test_add_a_note_at_a_human_step_sits_after_the_sends(
+    bench: Bench, serve: Serve
+) -> None:
+    n = to_check(bench)
+    screen = serve.get(f"/case/{n}")
+    assert (
+        screen.index("Send to write</button>")
+        < screen.index("Add a note</button>")
+        < screen.index("Drop the task</button>")
+    )

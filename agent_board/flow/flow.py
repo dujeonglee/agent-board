@@ -5,8 +5,10 @@
 
 - 건의 상태 = 단계 이름 또는 `closed`. 새 건은 첫 단계의 차례다.
 - 명령: `new FILE`(사람만, 새 건), `send [<step>] FILE`(그 단계의 차례인 쪽 — 모델 단계의 방 또는 사람 단계의 사람),
-  `accept`(사람만, 마지막 단계에서, 건을 닫는다), `drop FILE`(사람만, 어느 상태에서든, 건을 닫는다).
-- 사건 하나 = 명령 하나: `"<상태> send|accept|drop"`, 누가(단계 이름 또는 `human`), 어디서 어디로, 글.
+  `accept`(사람만, 마지막 단계에서, 건을 닫는다), `drop FILE`(사람만, 어느 상태에서든, 건을 닫는다),
+  `note FILE`(사람만, 닫히지 않은 건에 의견 하나 — 건은 그 자리에 있다).
+- 사건 하나 = 명령 하나: `"<상태> send|accept|drop|note"`, 누가(단계 이름 또는 `human`), 어디서 어디로, 글.
+  의견만 떠난 곳과 간 곳이 같다.
 - 건은 `send`·`accept`·`drop` 으로만 움직인다. 방의 답을 읽어 처리하는 길은 없다.
 
 흐름 이름·단계·건 번호는 환경 값(`FLOW_NAME`·`FLOW_STEP`·`FLOW_CASE`)에서만 읽는다 — 보드가 흐름의 방을 띄울 때
@@ -27,6 +29,7 @@ from agent_board.flow.definition import (
     HUMAN,
     MODEL,
     destinations,
+    is_note,
     problem,
 )
 from agent_board.flow.ledger import Ledger, Moved
@@ -185,13 +188,30 @@ def cmd_drop(args: list[str]) -> None:
     record(case, "drop", CLOSED, body_of(args[0]))
 
 
+def cmd_note(args: list[str]) -> None:
+    """Add a note to the task where it is (human only) — it does not move."""
+    case = case_now()
+    if ACTOR != HUMAN:
+        die("only a person adds a note (FLOW_STEP=human)")
+    if len(args) != 1:
+        die("usage: flow note FILE")
+    if case["state"] == CLOSED:
+        die(f"case #{case['n']} is closed")
+    record(case, "note", case["state"], body_of(args[0]))
+
+
 # ── 읽기 ───────────────────────────────────────────────────────────────
+
+
+def noted(events: list[dict]) -> bool:
+    """건이 지금 단계에 온 뒤(마지막으로 움직인 사건 뒤)에 의견이 하나라도 있는가 — 곧 마지막 사건이 의견인가."""
+    return bool(events) and is_note(events[-1])
 
 
 def line_for(case: dict, events: list[dict]) -> str:
     """`next` 의 한 줄 — 어느 단계, 건, 처음인지, 끝내는 명령."""
     state = case["state"]
-    k = sum(1 for e in events if e["from_state"] == state)
+    k = sum(1 for e in events if e["from_state"] == state and not is_note(e))
     when = "first time" if not k else f"back here after {k} earlier time(s)"
     return (
         f"STEP {state} — case #{case['n']} {case['title']}; {when}. "
@@ -270,7 +290,12 @@ def cmd_view(_args) -> None:
     open_ = [c for c in cases if c["state"] != CLOSED]
 
     def brief(c: dict) -> dict:
-        return {"n": c["n"], "title": c["title"], "state": c["state"]}
+        return {
+            "n": c["n"],
+            "title": c["title"],
+            "state": c["state"],
+            "noted": noted(LEDGER.events(c["n"])),
+        }
 
     view = {
         "name": NAME,
@@ -300,9 +325,11 @@ def cmd_view_case(_args) -> None:
     case = case_now()
     state = case["state"]
     human = whose(state) == HUMAN
+    events = LEDGER.events(case["n"])
     view = {
         **case,
-        "events": LEDGER.events(case["n"]),
+        "events": events,
+        "noted": noted(events),
         "human": human,  # 사람의 차례인가 — 갈 곳마다 Send 버튼, 마지막이면 Accept
         "sends": goes(state) if human else [],
         "accept": human and state == LAST,
@@ -321,7 +348,13 @@ READERS = {
     "step-text": (cmd_step_text, (0,), ""),
     "room-settings": (cmd_room_settings, (0,), ""),
 }
-VERBS = {"new": cmd_new, "send": cmd_send, "accept": cmd_accept, "drop": cmd_drop}
+VERBS = {
+    "new": cmd_new,
+    "send": cmd_send,
+    "accept": cmd_accept,
+    "drop": cmd_drop,
+    "note": cmd_note,
+}
 
 
 def main() -> None:
@@ -338,7 +371,10 @@ def main() -> None:
     print("usage:", file=sys.stderr)
     for name, (_f, _n, use) in READERS.items():
         print(f"  flow {name} {use}".rstrip(), file=sys.stderr)
-    print("  flow new FILE | send [<step>] FILE | accept | drop FILE", file=sys.stderr)
+    print(
+        "  flow new FILE | send [<step>] FILE | accept | drop FILE | note FILE",
+        file=sys.stderr,
+    )
     print(
         f"  (the case comes from {CASE_ENV}, who you are from {STEP_ENV})",
         file=sys.stderr,
