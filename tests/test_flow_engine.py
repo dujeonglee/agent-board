@@ -458,8 +458,14 @@ def test_noted_until_the_case_moves(bench: Bench) -> None:
     assert bench.view()["steps"][1]["cases"][0]["noted"] is False
 
 
-def test_a_done_case_carries_noted_today(bench: Bench) -> None:
-    n = bench.new()
-    bench.human(n, "drop", note="no")
-    (done,) = bench.view()["done"]
-    assert done["noted"] is False
+def test_only_open_cases_carry_noted(bench: Bench) -> None:
+    """의견 칩은 열린 건에만 — done 의 건에는 ``noted`` 가 없다(닫힌 건의 사건을 읽지 않는다)."""
+    a, b = bench.new(), bench.new()
+    bench.human(a, "note", note="first")
+    bench.human(a, "drop", note="no")
+    v = bench.view()
+    (done,) = v["done"]
+    assert done["n"] == a and "noted" not in done
+    assert v["steps"][0]["cases"] == [
+        {"n": b, "title": "Fix the parser", "state": "write", "noted": False}
+    ]

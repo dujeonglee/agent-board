@@ -71,7 +71,8 @@ FLOW_NAME=<이름> FLOW_STEP=human FLOW_CASE=<건> python -m agent_board.flow dr
 FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. 사건 하나 = 명령 하나(`"<상태> send|accept|drop|note"`, 누가
 (`by`: 단계 이름 또는 `human`), 어디서 어디로, 글). 건은 `send`·`accept`·`drop` 으로만 움직인다 — 방의 답을 읽어 처리하는
 길은 없다. 의견(`note`)은 떠난 곳과 간 곳이 같은 사건이고, `next` 의 "몇 번째 왔다" 에 세지 않는다. 마지막 사건이 의견이면
-(= 건이 지금 단계에 온 뒤 의견이 달렸으면) `view`·`view-case` 의 건에 `noted` 가 참이다.
+(= 건이 지금 단계에 온 뒤 의견이 달렸으면) `view` 의 열린 건(단계 열)과 `view-case` 에 `noted` 가 참이다. `view` 의
+`done` 건에는 `noted` 가 없다.
 
 ## 흐름의 방
 
@@ -105,7 +106,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 | 요청 | 하는 일 | 답 |
 |---|---|---|
-| `GET /api/state` | 엔진의 `view` + 바퀴의 한 문장 + 사람이 볼 방 | 200 JSON (건마다 `noted`) |
+| `GET /api/state` | 엔진의 `view` + 바퀴의 한 문장 + 사람이 볼 방 | 200 JSON (열린 건마다 `noted`) |
 | `GET /api/case/<n>` | 엔진의 `view-case` 그대로 | 200 JSON, 없는 건이면 404 `{"error": …}` |
 | `POST /api/case/<n>/send` | 본문 `{"to": "<step>", "note": "<글>"}` → `flow send [<to>] FILE` | 200 `{"state": …}`, 거절 409 `{"error": …}` |
 | `POST /api/case/<n>/note` | 본문 `{"note": "<글>"}` → `flow note FILE` | 위와 같다 |

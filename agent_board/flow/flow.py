@@ -290,12 +290,11 @@ def cmd_view(_args) -> None:
     open_ = [c for c in cases if c["state"] != CLOSED]
 
     def brief(c: dict) -> dict:
-        return {
-            "n": c["n"],
-            "title": c["title"],
-            "state": c["state"],
-            "noted": noted(LEDGER.events(c["n"])),
-        }
+        return {"n": c["n"], "title": c["title"], "state": c["state"]}
+
+    def open_brief(c: dict) -> dict:
+        # 의견 칩은 열린 건에만 — 닫힌 건(done)은 쌓이기만 하니 그 사건을 읽지 않는다
+        return {**brief(c), "noted": noted(LEDGER.events(c["n"]))}
 
     view = {
         "name": NAME,
@@ -309,7 +308,7 @@ def cmd_view(_args) -> None:
                 "model": s.get("model", ""),
                 "prompt": s.get("prompt", ""),
                 "to": goes(s["name"]),
-                "cases": [brief(c) for c in open_ if c["state"] == s["name"]],
+                "cases": [open_brief(c) for c in open_ if c["state"] == s["name"]],
             }
             for s in STEPS
         ],
