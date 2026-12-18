@@ -6,7 +6,9 @@
   아니면 모델 단계의 차례인 가장 오래된 건(`flow todo` 의 첫 줄)의 방을 (없으면 만들어) 깨운다. 한 번에 방
   하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`, 새 일 `POST /task`,
-  사람의 결정 `POST /case/<n>/send|accept|drop`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
+  사람의 결정 `POST /case/<n>/send|accept|drop|note`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
+  바깥의 검토자는 JSON 으로: `GET /api/case/<n>`, `POST /api/case/<n>/send|note` — 판정은 폼과 같은 `decide` 하나,
+  승인·버림은 `/api/` 에 없다(사람의 버튼으로만).
   보드가 `/f/<이름>/…` 를 이리로 넘긴다(앞을 떼고) — 화면의 링크·폼 주소는 `--base-path` 를 단다.
 - 뜨면 흐름 폴더에 `serve.json` `{pid, port}` 을 쓰고, 정상 종료(SIGTERM 포함) 때 지운다. 바퀴마다 자기
   `flow.json` 을 보고, 없으면(지워졌거나 .trash 로 옮겨졌다) 스스로 끝난다.
@@ -34,7 +36,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from agent_board.flow.definition import FLOW_FILE, HUMAN, picture
+from agent_board.flow.definition import FLOW_FILE, HUMAN, is_note, picture
 from agent_board.flow.dispatch import (
     WAKE,
     Refused,
@@ -159,6 +161,21 @@ class Instance:
         return (
             None if out.returncode == 0 else out.stderr.strip().removeprefix("flow: ")
         )
+
+    def decide(self, n: int, verb: str, note: str = "", to: str = "") -> str | None:
+        """사람의 결정 하나(send·accept·drop·note) — 화면의 폼과 `/api/` 가 함께 쓰는 판정. 거절이면 그 문장.
+
+        Accept 는 글을 받지 않고, 그 밖의 결정은 사유가 글이 된다(비면 거절). 닫힌 건의 방이 일하고 있으면 Drop 뒤에
+        멈춘다(Stop 과 같은 요청). 의견(note)은 건을 움직이지 않는다 — 뒤처리가 없다."""
+        args = [verb, *([to] if verb == "send" and to else [])]
+        if verb == "accept":
+            return self.human(*args, case=n)
+        if not note.strip():
+            return "Write a reason first."
+        refused = self.human(*args, note=note, case=n)
+        if refused is None and verb == "drop":
+            self.stop_rooms(n)
+        return refused
 
     def switch(self, on: bool) -> None:
         started = self.dir / "state" / "started"
@@ -325,6 +342,11 @@ WAITING, ENDED = (
 )  # 사람이 볼 방의 두 표시(7-2·7-4)
 
 
+def noted_chip(case: dict) -> str:
+    """의견이 달린 건(마지막 사건이 의견)의 작은 칩 — 흐름 화면의 건 옆과 건 화면 머리."""
+    return " <span class='chip'>note</span>" if case.get("noted") else ""
+
+
 def room_link(post_id: str | None, text: str) -> str:
     """사람이 볼 방으로 가는 링크 — 흐름 화면의 건 옆과 건 화면. 방은 보드의 `/s/<글 id>/`."""
     if not post_id:
@@ -369,6 +391,7 @@ def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
         return (
             "".join(
                 f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(first(c['title'], 34))}</a>"
+                + noted_chip(c)
                 + room_link(s["waiting"].get(str(c["n"])), WAITING)
                 + room_link(s["ended"].get(str(c["n"])), ENDED)
                 + "</li>"
@@ -434,12 +457,12 @@ def case_page(
 ) -> str:
     """건 화면(시안의 casescreen) — 일(본문), 사람의 결정(차례일 때), 지금까지 쓴 것(새것이 위).
 
-    `Drop the task` 는 닫히지 않은 건이면 언제나 있다 — `flow drop` 은 어느 상태에서든 된다."""
+    `Add a note`·`Drop the task` 는 닫히지 않은 건이면 언제나 있다 — `flow note`·`flow drop` 은 어느 상태에서든 된다."""
     n, state = c["n"], c["state"]
     chip = "done" if c["closed"] else state
     head = (
         f"<div class='bar'><h1>Task {n}</h1><span class='chip{' you' if c['human'] else ''}'>"
-        f"{escape(chip)}</span>{'' if c['closed'] else mark}</div>"
+        f"{escape(chip)}</span>{noted_chip(c)}{'' if c['closed'] else mark}</div>"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
@@ -452,11 +475,13 @@ def case_page(
             f"<button formaction='{base}/case/{n}/send' name='to' value='{escape(to)}'>Send to {escape(to)}</button>"
             for to in c["sends"]
         )
+        # 의견은 건을 움직이지 않는다 — 닫히지 않은 건이면 사람 차례가 아니어도 있다(Drop 과 같다)
+        buttons += f"<button formaction='{base}/case/{n}/note'>Add a note</button>"
         buttons += f"<button formaction='{base}/case/{n}/drop'>Drop the task</button>"
         why = (
             "Reason (needed for every button but Accept)"
             if c["human"]
-            else "Reason (needed to drop the task)"
+            else "Reason (needed for every button)"
         )
         turn = (
             ""
@@ -470,14 +495,20 @@ def case_page(
         )
     written = (
         "".join(
-            f"<div class='note'><b>{escape(e['from_state'])}</b> <span class='mute'>→ {escape(e['to_state'])}</span>"
-            f"<pre>{escape(e['note'])}</pre></div>"
+            f"<div class='note'>{written_head(e)}<pre>{escape(e['note'])}</pre></div>"
             for e in reversed(c["events"])
         )
         or "<p class='mute'>Nothing yet.</p>"
     )
     body = head + decision + f"<section><h2>Written so far</h2>{written}</section>"
     return page(f"Task {n}", crumbs(name, base, n), body, REFRESH)
+
+
+def written_head(e: dict) -> str:
+    """`Written so far` 의 사건 머리 — 의견은 그 자리(`note at <state>`), 그 밖에는 떠난 곳 → 간 곳."""
+    if is_note(e):
+        return f"<b>note</b> <span class='mute'>at {escape(e['to_state'])}</span>"
+    return f"<b>{escape(e['from_state'])}</b> <span class='mute'>→ {escape(e['to_state'])}</span>"
 
 
 def message_page(title: str, text: str, name: str, base: str) -> str:
@@ -528,6 +559,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             parts = urllib.parse.urlsplit(self.path)
             path, query = parts.path, urllib.parse.parse_qs(parts.query)
             m = re.fullmatch(r"/case/(\d+)", path)
+            api = re.fullmatch(r"/api/case/(\d+)", path)
             try:
                 if path == "/":
                     asking = "delete" in query
@@ -536,6 +568,9 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     self.send(200, flow_page(state, inst.base, asking, error))
                 elif path == "/api/state":
                     self.send(200, json.dumps(inst.state()), "application/json")
+                elif api:  # 건 하나 — 엔진의 view-case 그대로
+                    view = inst.engine("view-case", case=int(api.group(1)))
+                    self.send(200, json.dumps(view), "application/json")
                 elif m:
                     view = inst.engine("view-case", case=int(m.group(1)))
                     mark = inst.mark_of(view["n"], view["state"])
@@ -547,6 +582,8 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             except EngineError as e:
                 if path == "/api/state":  # 보드가 읽어 목록의 줄에 그 문장을 보인다
                     self.send(500, json.dumps({"error": str(e)}), "application/json")
+                elif api:  # 없는 건
+                    self.send(404, json.dumps({"error": str(e)}), "application/json")
                 else:
                     page_ = message_page("Engine", str(e), inst.name, inst.base)
                     self.send(404 if m else 500, page_)
@@ -556,8 +593,10 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 return
             path = urllib.parse.urlsplit(self.path).path
             size = int(self.headers.get("Content-Length") or 0)
-            form = urllib.parse.parse_qs(self.rfile.read(size).decode())
-            m = re.fullmatch(r"/case/(\d+)/(send|accept|drop)", path)
+            raw = self.rfile.read(size).decode()
+            form = urllib.parse.parse_qs(raw)
+            m = re.fullmatch(r"/case/(\d+)/(send|accept|drop|note)", path)
+            api = re.fullmatch(r"/api/case/(\d+)/(send|note)", path)
             if path == "/start":
                 inst.switch(True)
                 self.see_other(f"{inst.base}/")
@@ -572,24 +611,17 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     self.send(
                         409, message_page("Not added", refused, inst.name, inst.base)
                     )
+            elif api:
+                self.api_decide(int(api.group(1)), api.group(2), raw)
             elif m:
                 n, verb = int(m.group(1)), m.group(2)
                 note = form.get("note", [""])[0]
-                to = form.get("to", [""])[0]
-                args = [verb, *([to] if verb == "send" and to else [])]
-                # Accept 는 글을 받지 않고, 그 밖의 버튼은 사유가 글이 된다(화면의 칸 하나를 함께 쓴다)
-                if verb == "accept":
-                    refused = inst.human(*args, case=n)
-                elif not note.strip():
-                    refused = "Write a reason first."
-                else:
-                    refused = inst.human(*args, note=note, case=n)
+                # 화면의 칸 하나를 버튼들이 함께 쓴다 — 판정은 `/api/` 와 같은 `decide`
+                refused = inst.decide(n, verb, note, form.get("to", [""])[0])
                 if refused is None:
-                    if (
-                        verb == "drop"
-                    ):  # 닫힌 건의 방이 일하고 있으면 멈춘다(Stop 과 같은 요청)
-                        inst.stop_rooms(n)
-                    self.see_other(f"{inst.base}/")
+                    # 의견은 건을 움직이지 않는다 — 그 건 화면으로. 그 밖의 결정은 흐름 화면으로
+                    where = f"/case/{n}" if verb == "note" else "/"
+                    self.see_other(f"{inst.base}{where}")
                     return
                 # 거절 — 건 화면을 그 문장과 쓰던 사유를 그대로 둔 채 다시 그린다
                 try:
@@ -601,6 +633,30 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 self.send(409, body)
             else:
                 self.send(404, message_page("Not found", path, inst.name, inst.base))
+
+        def api_decide(self, n: int, verb: str, raw: str) -> None:
+            """`POST /api/case/<n>/send|note` — JSON 본문 ``{"to", "note"}`` 을 화면의 폼과 같은 `decide` 로.
+            답은 ``{"state"}``(건의 새 상태), 거절은 409 ``{"error"}`` — 화면과 같은 문장."""
+            kind = (self.headers.get("Content-Type") or "").split(";")[0].strip()
+            if kind != "application/json":
+                return self.send_json(
+                    415, {"error": "Send JSON (Content-Type: application/json)."}
+                )
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                return self.send_json(400, {"error": "The body is not a JSON object."})
+            refused = inst.decide(
+                n, verb, str(body.get("note") or ""), str(body.get("to") or "")
+            )
+            if refused is not None:
+                return self.send_json(409, {"error": refused})
+            self.send_json(200, {"state": inst.engine("view-case", case=n)["state"]})
+
+        def send_json(self, code: int, value: dict) -> None:
+            self.send(code, json.dumps(value), "application/json")
 
         def log_message(self, fmt: str, *args) -> None:  # 요청마다 찍지 않는다
             return

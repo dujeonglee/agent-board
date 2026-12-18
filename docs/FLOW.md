@@ -65,10 +65,14 @@ FLOW_NAME=<이름> FLOW_STEP=human FLOW_CASE=<건> python -m agent_board.flow dr
 | `flow send [<step>] FILE` | 그 단계의 차례인 쪽 | 갈 곳 가운데 한 곳으로. 곳이 하나면 `<step>` 을 안 적어도 된다. 여럿인데 안 적었거나 목록에 없으면 거절하고 갈 곳을 말한다 |
 | `flow accept` | 사람, 마지막 단계에서만 | 건이 닫힌다 |
 | `flow drop FILE` | 사람, 어느 상태에서든 | 건이 닫힌다(상한이 없으므로 도는 건을 사람이 끊는 길) |
+| `flow note FILE` | 사람, 닫히지 않은 건에 | 의견 하나를 남긴다. 건의 단계는 바뀌지 않는다 |
 | `flow next`·`show`·`status [all]`·`todo`·`view`·`view-case`·`step-text`·`room-settings` | 읽기 | |
 
-FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. 사건 하나 = 명령 하나(`"<상태> send|accept|drop"`, 누가
-(`by`: 단계 이름 또는 `human`), 어디서 어디로, 글). 건은 이 명령으로만 움직인다 — 방의 답을 읽어 처리하는 길은 없다.
+FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. 사건 하나 = 명령 하나(`"<상태> send|accept|drop|note"`, 누가
+(`by`: 단계 이름 또는 `human`), 어디서 어디로, 글). 건은 `send`·`accept`·`drop` 으로만 움직인다 — 방의 답을 읽어 처리하는
+길은 없다. 의견(`note`)은 떠난 곳과 간 곳이 같은 사건이고, `next` 의 "몇 번째 왔다" 에 세지 않는다. 마지막 사건이 의견이면
+(= 건이 지금 단계에 온 뒤 의견이 달렸으면) `view` 의 열린 건(단계 열)과 `view-case` 에 `noted` 가 참이다. `view` 의
+`done` 건에는 `noted` 가 없다.
 
 ## 흐름의 방
 
@@ -96,6 +100,21 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 멈춤(`POST /api/stop`)을. 방은 `--trust-local` 이라 loopback 요청에 토큰이 없다. 게이트웨이(board-proxy·caddy)는
 브라우저의 길이라 거치지 않는다 — 두 게이트웨이에서 같은 코드다. 방이 거절하면 방이 말한 까닭, 방에 닿지 못하면
 `Could not wake #<n> <step>: the room did not answer`(방이 내려갔다 — 다음 바퀴가 보드의 status 로 보고 다시 띄운다).
+
+**HTTP**(`--port`, 127.0.0.1 — 보드가 `/f/<이름>/…` 를 넘긴다): 화면과 폼 길(`/`, `/case/<n>`, `POST /task`,
+`POST /case/<n>/send|accept|drop|note`, `POST /start`·`/stop`)과, JSON 으로 묻고 답하는 `/api/`:
+
+| 요청 | 하는 일 | 답 |
+|---|---|---|
+| `GET /api/state` | 엔진의 `view` + 바퀴의 한 문장 + 사람이 볼 방 | 200 JSON (열린 건마다 `noted`) |
+| `GET /api/case/<n>` | 엔진의 `view-case` 그대로 | 200 JSON, 없는 건이면 404 `{"error": …}` |
+| `POST /api/case/<n>/send` | 본문 `{"to": "<step>", "note": "<글>"}` → `flow send [<to>] FILE` | 200 `{"state": …}`, 거절 409 `{"error": …}` |
+| `POST /api/case/<n>/note` | 본문 `{"note": "<글>"}` → `flow note FILE` | 위와 같다 |
+
+`/api/` 의 결정과 화면의 폼은 같은 판정 하나(`Instance.decide`)를 지난다 — 거절 문장도 같다(글이 비면
+`Write a reason first.`, 그 밖에는 엔진의 문장). `Content-Type` 이 `application/json` 이 아니면 415, 본문이 JSON 객체가
+아니면 400. 승인(`accept`)·버림(`drop`)·새 일·Start·Stop 은 `/api/` 에 없다 — 사람의 버튼으로만. 요청 출처 규칙은 화면과
+같다.
 
 **바퀴**(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고 →
 답을 기다리는 방(보드의 `awaiting_input`)이 있으면 그 방을 깨우지 않고 아무것도 진행하지 않는다(`Waiting for your answer: #<n> <step>`) →
@@ -133,10 +152,21 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - **흐름 화면** `/f/<이름>/`: 이름·Running/Stopped·Start/Stop·`N open · N need you`, 바퀴의 한 문장(Stopped 에서는 감춘다 —
   멈춤 메모가 붙으면 보인다), `New task`·`Add task`(= `flow new`), 단계마다 열과 `done` 열, `Steps and prompts`(접힘 —
   공용 폴더 경로, 그림, 단계마다 이름·모델·갈 곳·프롬프트, 읽기만), `Delete flow…`(이름을 다시 적는다).
-- **건 화면** `/f/<이름>/case/<n>`: `Task`(본문), 결정 칸, `Written so far`(새것이 위). 사람 단계의 차례면 갈 곳마다
-  `Send to <step>`, 마지막 단계면 `Accept`, 그리고 `Drop the task` — Accept 말고는 사유가 필요하다. 사람 차례가 아니어도
-  `Drop the task` 는 있다.
+- **건 화면** `/f/<이름>/case/<n>`: `Task`(본문), 결정 칸, `Written so far`(새것이 위 — 의견은 `note at <state>`, 그 밖의
+  사건은 `<from> → <to>`). 사람 단계의 차례면 갈 곳마다 `Send to <step>`, 마지막 단계면 `Accept`, 그리고 `Add a note`·
+  `Drop the task` — Accept 말고는 사유(칸 하나)가 필요하다. 사람 차례가 아니어도 `Add a note`·`Drop the task` 는 있다.
+  의견을 남기면 그 건 화면으로 돌아온다(건이 그 자리에 있다). 의견이 달린 건은 건 화면 머리와 흐름 화면의 건 옆에 칩 `note`.
 - **그림**은 `definition.picture` 하나(초안 화면·흐름 화면): 다음 단계는 직선, 앞으로 건너뛰기는 위쪽 곡선, 뒤로는 아래쪽 점선.
+
+## 바깥의 검토자
+
+흐름 밖의 검토자(다른 에이전트·스크립트)는 **읽기·되돌리기·의견 남기기 셋만** 한다. 승인과 버림은 사람의 버튼으로만 한다.
+순서: `GET /api/state` 로 사람 차례인 건을 찾고 → `GET /api/case/<n>` 으로 읽고 → 되돌릴 것이면 `POST /api/case/<n>/send`
+(갈 곳과 까닭), 아니면 `POST /api/case/<n>/note` 로 의견을 남긴다. 사람은 칩 `note` 를 보고 읽은 뒤 버튼으로 정한다.
+글의 첫 줄은 `Reviewed by AI.` 로 쓰는 것이 관례다(사람이 누가 쓴 글인지 안다).
+
+되돌리기만은 약속이지 벽이 아니다 — 인스턴스의 loopback 포트와 보드의 `/f/<이름>/…` 에는 인증이 없어, 같은 컴퓨터의
+프로세스는 폼 길로 승인·버림도 보낼 수 있다. `/api/` 에 그 둘이 없는 것은 검토자의 길을 좁히는 것이다.
 
 ## 흐름 만들기 — 초안
 

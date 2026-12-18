@@ -410,3 +410,62 @@ def test_view_case_says_what_the_person_may_do(bench: Bench) -> None:
     assert (v["human"], v["sends"], v["accept"]) == (True, [], True)
     bench.human(n, "accept")
     assert bench.view_case(n)["closed"] is True
+
+
+# ── 의견(note) — 건은 그 자리에 있다 ──
+
+
+def test_a_person_adds_a_note_and_the_case_stays(bench: Bench) -> None:
+    n = bench.new()
+    bench.human(n, "note", note="Reviewed by AI. Looks fine.")
+    assert bench.state(n) == "write"
+    (e,) = bench.events(n)
+    assert (e["by"], e["name"], e["from_state"], e["to_state"], e["note"]) == (
+        "human",
+        "write note",
+        "write",
+        "write",
+        "Reviewed by AI. Looks fine.",
+    )
+
+
+def test_note_is_for_a_person_on_an_open_case_with_text(bench: Bench) -> None:
+    n = bench.new()
+    note = bench.note(bench.tmp / "room", "x")
+    said = bench.refused("note", note, step="write", case=n)
+    assert "only a person adds a note (FLOW_STEP=human)" in said
+    assert "usage: flow note FILE" in bench.human(n, "note", ok=False)
+    assert "is empty" in bench.human(n, "note", note="  ", ok=False)
+    bench.human(n, "drop", note="no")
+    assert f"case #{n} is closed" in bench.human(n, "note", note="late", ok=False)
+
+
+def test_notes_do_not_count_as_coming_back(bench: Bench) -> None:
+    n = bench.new()
+    bench.human(n, "note", note="one")
+    bench.human(n, "note", note="two")
+    assert "first time" in bench.run("next", step="write", case=n).stdout
+
+
+def test_noted_until_the_case_moves(bench: Bench) -> None:
+    n = bench.new()
+    assert bench.view_case(n)["noted"] is False
+    bench.human(n, "note", note="careful with the parser")
+    assert bench.view_case(n)["noted"] is True
+    assert bench.view()["steps"][0]["cases"][0]["noted"] is True
+    bench.send("write", n)
+    assert bench.view_case(n)["noted"] is False
+    assert bench.view()["steps"][1]["cases"][0]["noted"] is False
+
+
+def test_only_open_cases_carry_noted(bench: Bench) -> None:
+    """의견 칩은 열린 건에만 — done 의 건에는 ``noted`` 가 없다(닫힌 건의 사건을 읽지 않는다)."""
+    a, b = bench.new(), bench.new()
+    bench.human(a, "note", note="first")
+    bench.human(a, "drop", note="no")
+    v = bench.view()
+    (done,) = v["done"]
+    assert done["n"] == a and "noted" not in done
+    assert v["steps"][0]["cases"] == [
+        {"n": b, "title": "Fix the parser", "state": "write", "noted": False}
+    ]
