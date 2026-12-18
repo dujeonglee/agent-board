@@ -1050,3 +1050,9 @@ def test_add_a_note_at_a_human_step_sits_after_the_sends(
         < screen.index("Add a note</button>")
         < screen.index("Drop the task</button>")
     )
+
+
+def test_the_flow_screen_has_no_save_as_preset_today(
+    bench: Bench, serve: Serve
+) -> None:
+    assert "preset" not in serve.get("/").lower()
