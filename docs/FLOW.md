@@ -20,9 +20,10 @@
 | 초안 | `agent_board/drafts.py`, 화면 `static/flow-new.js`, 프롬프트 작성의 질의 틀 `flow/write_prompt.md` |
 | 흐름 하나 | `<보드 데이터 폴더>/flows/<이름>/` — `flow.json`(정의), `shared/`(공용 폴더), `state/`(`ledger.db`·`started`), `serve.json`(인스턴스가 떠 있는 동안) |
 | 초안 하나 | `<보드 데이터 폴더>/flows/.draft/flow.json` |
+| 프리셋 | 딸려 오는 것 `agent_board/flow/presets/<이름>.json`, 사용자의 것 `<보드 데이터 폴더>/flows/.presets/<이름>.json` — 읽기·저장·지우기는 `agent_board/presets.py` |
 | 방의 환경 이름 | `agent_board/flow_env.py` |
 
-흐름의 목록 = 이름 규칙(소문자·숫자·`-`, 40자까지)에 맞고 `flow.json` 이 있는 폴더. 그래서 `.draft`·`.trash` 는 빠진다.
+흐름의 목록 = 이름 규칙(소문자·숫자·`-`, 40자까지)에 맞고 `flow.json` 이 있는 폴더. 그래서 `.draft`·`.trash`·`.presets` 는 빠진다.
 
 ## 정의 — `flow.json`
 
@@ -174,6 +175,10 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 고칠 때마다 0.4 초 묶어 통째로 저장한다(`PUT /api/draft`). 검사의 한 문장과 그림은 저장의 답으로만 바뀐다 —
 검사는 `definition.problem` → 없으면 "같은 이름의 흐름(폴더)이 있다".
 
+- **시작 화면**: 초안이 없을 때만 `Start from` 아래에 `Blank`(모델 단계 하나와 사람 단계 하나)와 프리셋들(아래 "프리셋")이
+  선다. 하나를 고르면 초안이 만들어져 저장되고(`PUT /api/draft`) 편집 화면으로 넘어간다. 초안이 이미 있으면 곧바로
+  편집 화면이다 — 초안을 프리셋으로 덮어쓰는 길은 없다(다시 고르려면 `Discard` 뒤 `+ New flow`).
+
 - 단계 카드: 번호, 이름, Model|You, ↑ ↓ ✕, `Server · model`(새 방 폼과 같은 출처 — 서버마다 방언이 정해진 모델),
   `Thinking`, 프롬프트, `Sends the task to` 체크. 마지막 카드는 언제나 `You · always last`. 새 단계는 위 단계의
   서버·모델·사고를 물려받는다(첫 단계는 기본 서버의 기본 모델).
@@ -198,6 +203,27 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
   방의 명령의 정확한 모양(`flow show` 는 인자 없음, FILE 은 방이 `tmp/` 아래에 쓴 글 파일), 공용 폴더. 갈 곳이 여럿이면
   곳마다 "언제 그곳으로" 의 기준을 요구하고, 사용자의 글은 예시가 아니라 지시로 옮기게 하며, 지어낸 자리표시자·명령을 금한다.
   답은 프롬프트 글만.
+
+## 프리셋
+
+**프리셋은 초안의 시작값이다. 고르면 초안에 복사되고, 그 뒤로 프리셋과 흐름은 아무 관계가 없다.**
+
+- 모양: `flow.json` 과 같되 `name` 이 없고 모델 단계에 `endpoint`·`model` 이 없다(컴퓨터마다 다르다). `description` 한 줄은
+  고르는 화면에만 쓰이고 초안으로 옮기지 않는다. **파일 이름(확장자 뺀 것)이 프리셋의 이름**이고 흐름 이름의 시작값이다.
+  변수·치환은 없다.
+- 폴더 둘: 딸려 오는 것 `agent_board/flow/presets/`(지금 `sw-improve` 하나), 사용자의 것 `flows/.presets/`. 같은 이름이면
+  사용자의 것만 보이고, 그것을 지우면 딸려 온 것이 다시 보인다.
+- 판정: 이름을 파일 이름으로, 모델 단계의 서버·모델을 자리 채움 값으로 넣은 뒤 `definition.problem` 그대로. 문제가 있으면
+  시작 화면의 그 줄이 흐리고 그 문장이 붙고 `Start` 가 꺼진다.
+- 고르면: `name` = 프리셋 이름, 모델 단계마다 보드의 기본 서버·기본 모델(빈 초안의 첫 단계와 같은 규칙), `thinking`·
+  `prompt`·`to`·`rules` 는 프리셋 그대로, `Prompt writer` 는 기본값. 같은 이름의 흐름이 이미 있으면 검사 줄이 말한다.
+- **Save as preset**: 흐름 화면의 `Steps and prompts` 안 버튼 — 보드가 받는다(`POST /f/<이름>/save-preset`). 흐름의
+  `flow.json` 에서 `name` 과 모델 단계의 `endpoint`·`model` 을 뺀 것을 `flows/.presets/<흐름 이름>.json` 으로 쓴다. 같은
+  이름의 내 프리셋이 있으면 버튼 글이 `Replace preset <이름>` 이고 덮어쓴다. 끝나면 그 흐름 화면으로 돌아온다.
+- 시작 화면의 내 프리셋 줄(`· yours`)에 `Delete` — 파일을 `flows/.trash/<이름>-<날짜시각>.json` 으로 옮긴다(흐름의 Delete 와
+  같은 규칙, `DELETE /api/presets/<이름>`). 딸려 온 프리셋은 지우지 못한다.
+- 목록 `GET /api/presets` `[{name, yours, description, steps, problem, flow}]`(이름 순). 저장·삭제는 브라우저의 요청만
+  받는다(`Origin` 필수 — Create·Discard 와 같은 규칙).
 
 ## 흐름 지우기
 

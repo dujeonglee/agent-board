@@ -37,6 +37,7 @@ from agent_board import (
     instances,
     knobs_spec,
     models_registry,
+    presets,
     session_schedules,
     sessions,
 )
@@ -691,6 +692,32 @@ def create_app(
         except drafts.DraftProblem as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
         return {"prompt": text}
+
+    # ── 흐름 프리셋 (v1.60.0) — 초안의 시작값. 목록은 두 폴더(딸려 온 것·내 것)에서, 쓰기는 브라우저의 요청만 ──
+    @app.get("/api/presets")
+    async def list_presets():
+        """고르는 화면의 목록 ``[{name, yours, description, steps, problem, flow}]`` — 이름 순."""
+        return await asyncio.to_thread(presets.listing, config)
+
+    @app.delete("/api/presets/{name}")
+    async def preset_discard(name: str, request: Request):
+        """내 프리셋 지우기 — 사람만(`Origin` 필수). 파일을 flows/.trash/ 로. 딸려 온 것·없는 것은 409 와 그 문장."""
+        _need_origin(request)
+        try:
+            await asyncio.to_thread(presets.discard, config, name)
+        except presets.PresetProblem as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+        return {"discarded": name}
+
+    @app.post("/f/{name}/save-preset")
+    async def flow_save_preset(name: str, request: Request):
+        """Save as preset — 흐름 화면의 폼(사람만, `Origin` 필수). 정의에서 이름·서버·모델을 뺀 것을
+        flows/.presets/<이름>.json 으로(있으면 덮어쓴다) → 303 그 흐름 화면."""
+        _need_origin(request)
+        if name not in flows.names():
+            raise HTTPException(status_code=404, detail="no such flow")
+        await asyncio.to_thread(presets.save_flow, config, name)
+        return RedirectResponse(f"/f/{name}/", status_code=303)
 
     @app.post("/f/{name}/delete")
     async def flow_delete(name: str, request: Request):

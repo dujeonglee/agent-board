@@ -49,6 +49,7 @@ from agent_board.flow.dispatch import (
     rooms,
 )
 from agent_board.flow.look import page
+from agent_board.flow_env import PRESETS_DIR
 from agent_board.request_origin import (
     ALLOWED_HOSTS_ENV,
     allowed_hosts,
@@ -354,10 +355,14 @@ def room_link(post_id: str | None, text: str) -> str:
     return f" <a class='chip you' href='/s/{escape(post_id)}/'>{text}</a>"
 
 
-def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
-    """흐름 화면(시안의 flowscreen) — 머리줄, 새 일, 단계마다 열과 done 열, 단계와 프롬프트(읽기만), Delete flow.
+def flow_page(
+    s: dict, base: str, asking: bool = False, error: str = "", preset: bool = False
+) -> str:
+    """흐름 화면(시안의 flowscreen) — 머리줄, 새 일, 단계마다 열과 done 열, 단계와 프롬프트(읽기만)와
+    Save as preset, Delete flow.
 
-    ``asking`` 이면 Delete 의 확인 칸(이름을 적는다) — 쓰는 동안 다시 그리지 않는다."""
+    ``asking`` 이면 Delete 의 확인 칸(이름을 적는다) — 쓰는 동안 다시 그리지 않는다. ``preset`` 이면 같은 이름의 내
+    프리셋이 있어 버튼 글이 ``Replace preset <이름>``."""
     run = "Running" if s["running"] else "Stopped"
     switch = "stop" if s["running"] else "start"
     counts = f"{s['open']} open" + (
@@ -422,6 +427,9 @@ def flow_page(s: dict, base: str, asking: bool = False, error: str = "") -> str:
         f"<p class='mute' style='font-size:13px;margin:4px 0'>Shared folder: {escape(s['shared'])}</p>"
         f"{picture(s['steps'])}{notes}"
         "<p class='mute' style='font-size:13px;margin:4px 0 0'>To change the steps, make a new flow.</p>"
+        # Save as preset — 보드가 받는다(`POST /f/<이름>/save-preset`, 사람만). 같은 이름의 내 프리셋이 있으면 덮어쓴다
+        f"<form method='post' action='{base}/save-preset' style='margin:8px 0 0'><button>"
+        f"{'Replace preset ' + escape(s['name']) if preset else 'Save as preset'}</button></form>"
         "</details></section>"
     )
     # Delete flow — 보드가 받는다(`POST /f/<이름>/delete`, 사람만): 멈추고·인스턴스를 끝내고·그 흐름의 방을 지우고·
@@ -565,7 +573,11 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     asking = "delete" in query
                     state = inst.state()
                     error = query.get("error", [""])[0]
-                    self.send(200, flow_page(state, inst.base, asking, error))
+                    # 같은 이름의 내 프리셋이 있으면 버튼 글이 "Replace preset <이름>"
+                    preset = (
+                        inst.dir.parent / PRESETS_DIR / f"{inst.name}.json"
+                    ).is_file()
+                    self.send(200, flow_page(state, inst.base, asking, error, preset))
                 elif path == "/api/state":
                     self.send(200, json.dumps(inst.state()), "application/json")
                 elif api:  # 건 하나 — 엔진의 view-case 그대로

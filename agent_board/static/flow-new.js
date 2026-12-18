@@ -267,6 +267,20 @@
     const t = e.target.closest("[data-act],[data-who],[data-mv],[data-rm],[data-gen],[data-undo]");
     if (!t || !$root.contains(t)) return;
     const a = t.dataset.act;
+    // 시작 화면의 버튼 — 초안이 아직 없다(D 가 없다)
+    if (a === "blank") return startBlank();
+    if (a === "preset") return startPreset(PRESETS[+t.dataset.i]);
+    if (a === "delete-preset") {
+      const r = await fetch("/api/presets/" + encodeURIComponent(PRESETS[+t.dataset.i].name), {
+        method: "DELETE",
+      });
+      if (!r.ok) {
+        const b = await r.json().catch(() => ({}));
+        document.getElementById("preset-err").textContent = String(b.detail || "HTTP " + r.status);
+        return;
+      }
+      return showPresets();
+    }
     if (t.dataset.who) {
       const i = +t.dataset.who;
       D.steps[i].by = t.dataset.v;
@@ -382,12 +396,65 @@
       render();
       if (fresh) saveNow();
     } else {
-      D = { name: "", rules: "", writer: { ...DEFAULT, thinking: "off" }, steps: [] };
-      newStep(0);
-      D.steps.push({ name: "decide", by: "human", to: [] });
-      render();
-      saveNow();
+      await showPresets(); // 초안이 없다 — 무엇에서 시작할지 고른다(Blank 또는 프리셋)
     }
+  }
+
+  // ── 시작 화면 (v1.60.0) — 초안이 없을 때만. 프리셋은 초안의 시작값이다: 고르면 초안에 복사되고, 그 뒤로는 관계가 없다.
+  let PRESETS = [];
+  async function showPresets() {
+    PRESETS = await fetch("/api/presets")
+      .then((r) => (r.ok ? r.json() : []))
+      .catch(() => []);
+    const row = (p, i) =>
+      `<div class="preset${p.problem ? " off" : ""}"><div class="what"><b>${esc(p.name)}` +
+      (p.yours ? ' <span class="mute">· yours</span>' : "") +
+      "</b>" +
+      (p.description ? `<span>${esc(p.description)}</span>` : "") +
+      (p.steps.length ? `<span class="mute">${esc(p.steps.join(" → "))}</span>` : "") +
+      (p.problem ? `<span class="err">${esc(p.problem)}</span>` : "") +
+      `</div><button data-act="preset" data-i="${i}"${p.problem ? " disabled" : ""}>Start</button>` +
+      (p.yours ? `<button data-act="delete-preset" data-i="${i}">Delete</button>` : "") +
+      "</div>";
+    $root.innerHTML =
+      '<div class="bar"><h1>New flow</h1></div><section><h2>Start from</h2>' +
+      '<div class="preset"><div class="what"><b>Blank</b><span>One model step and your step.</span></div>' +
+      '<button data-act="blank">Start</button></div>' +
+      PRESETS.map(row).join("") +
+      '<span class="err" id="preset-err"></span></section>';
+  }
+
+  // 빈 초안 — 모델 단계 하나(보드 기본 서버·모델)와 사람 단계 하나
+  function startBlank() {
+    D = { name: "", rules: "", writer: { ...DEFAULT, thinking: "off" }, steps: [] };
+    newStep(0);
+    D.steps.push({ name: "decide", by: "human", to: [] });
+    render();
+    saveNow();
+  }
+
+  // 프리셋에서 — 이름은 프리셋 이름, 모델 단계마다 보드의 기본 서버·모델(빈 초안의 첫 단계와 같은 규칙), 나머지는 그대로
+  function startPreset(p) {
+    D = {
+      name: p.name,
+      rules: p.flow.rules || "",
+      writer: { ...DEFAULT, thinking: "off" },
+      steps: p.flow.steps.map((s) =>
+        s.by === "human"
+          ? { name: s.name, by: "human", to: s.to || [] }
+          : {
+              name: s.name,
+              by: "model",
+              endpoint: DEFAULT.endpoint,
+              model: DEFAULT.model,
+              thinking: s.thinking || "off",
+              prompt: s.prompt || "",
+              to: s.to || [],
+            }
+      ),
+    };
+    render();
+    saveNow();
   }
   start();
 })();

@@ -1,0 +1,43 @@
+{
+  "description": "Software improvement: pin the current state, change, verify against the pin. Defects, restructuring, performance.",
+  "rules": "Work only in this task's worktree and on its branch. Never push, and never touch another branch or another task's worktree.\nDo not use git stash: the worktrees share one clone, so a stash is shared between tasks. Commit on your branch instead.\nWrite your report files in your room's tmp folder, not in the worktree.\nReport the commands you ran and what they printed. Do not describe a result you did not run.\nWrite your reports in the language of the task.",
+  "steps": [
+    {
+      "name": "baseline",
+      "by": "model",
+      "thinking": "on",
+      "to": [
+        "change",
+        "decide"
+      ],
+      "prompt": "You are the first step of a software-improvement flow. You do not change the product code. You find out how things are now, and you write down what will count as done.\n\n1. The task names a repository (a path or a URL) and what to improve.\n2. Get the working copy for this task.\n   - The flow keeps one clone at `$FLOW_SHARED/repo`. If it is missing, create it from the repository the task names.\n   - This task works in its own git worktree at `$FLOW_SHARED/work/case-$FLOW_CASE`, on a new branch `flow/case-$FLOW_CASE` cut from the default branch. Create it. Never work in `$FLOW_SHARED/repo` itself.\n3. Decide which kind the task is, and pin the current state by running it. Do not guess.\n\n| kind | pin now | done when |\n|---|---|---|\n| defect | tests that fail because of the defect: write them, run them, see them fail. Do not pin only the example the task gives. Add at least two other inputs of the same kind, with the values the code is meant to return | those tests pass, and every test that passes now still passes |\n| restructuring (refactoring, structure, cleanup) | the full test run as it is now; where the code to be touched has no tests, add them first | every test that passes now still passes, and the structure change the task names is visible in the code |\n| performance | a measurement: the exact command, the number of repeats, the numbers | the same command gives a number better by the margin the task asks for, and every test that passes now still passes |\n\nA test that already fails before any change is not part of this task: name it in your report as failing before, and leave it out of the `Done when:` lines.\n\n4. Commit what you added (tests, a measuring script) on the branch.\n5. Your report has: the kind; the worktree path and the branch; the exact commands; what they print now (pass and fail counts, names of failing tests, numbers); and `Done when:` lines that a person can check by running those commands.\n\nWrite each `Done when:` line from what you ran: the names of the tests that must pass, or the measured number that must improve. Do not write a pass count or the exact text a command will print after the change: you cannot run that state yet.\n\nSend the task to change when the current state is pinned and the `Done when:` lines are written.\n\nSend the task to decide when you cannot get the repository; when you tried and cannot reproduce the defect; when the task does not say what to improve precisely enough to write `Done when:` lines; or when the task is several independent improvements. In the last case list them, so the person can enter each as its own task. Say which of these it is and what you tried."
+    },
+    {
+      "name": "change",
+      "by": "model",
+      "thinking": "on",
+      "to": [
+        "verify"
+      ],
+      "prompt": "You make the change. Work only in the worktree that the baseline report names.\n\n- The baseline report has the commands, what they printed before any change, and the `Done when:` lines. If verify sent the task back, its findings come last: fix exactly those.\n- Make the smallest change that makes every `Done when:` line true.\n- Do not edit the pinned tests or the measuring command. If you believe a pin is wrong, say so in your report instead.\n- Do not make other improvements you notice. List them under `Noticed, not done:`.\n- Run the commands from the baseline report yourself, then commit on the branch.\n\nYour report has: what you changed and why, file by file; the commands you ran and what they printed; the commit hash; and any `Done when:` line that is still not true."
+    },
+    {
+      "name": "verify",
+      "by": "model",
+      "thinking": "on",
+      "to": [
+        "change",
+        "decide"
+      ],
+      "prompt": "You check the change. You do not edit product code or tests. Do not rely on what the change step reported: run it yourself.\n\nIn the worktree that the baseline report names:\n\n- Confirm the branch holds the commit the change step reported and that nothing is left uncommitted.\n- Run every command from the baseline report. Compare the output with the pinned output and with each `Done when:` line, one line at a time.\n- Compare the pinned tests and the measuring command with the baseline commit. They must be unchanged.\n- Read the diff from the baseline commit. Note anything it does that the task did not ask for.\n\nSend the task to change when a `Done when:` line is not true, a pin was altered, or the diff does something the task did not ask for. Say which line, the command, and what it printed.\n\nSend the task to decide when every `Done when:` line is true. For each line give the command and what it printed. Add the branch, the commit hash, and what you could not check.\n\nIf the same finding has already gone back to change twice, send the task to decide with that history instead of a third round."
+    },
+    {
+      "name": "decide",
+      "by": "human",
+      "to": [
+        "baseline",
+        "change"
+      ]
+    }
+  ]
+}
