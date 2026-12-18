@@ -410,3 +410,10 @@ def test_view_case_says_what_the_person_may_do(bench: Bench) -> None:
     assert (v["human"], v["sends"], v["accept"]) == (True, [], True)
     bench.human(n, "accept")
     assert bench.view_case(n)["closed"] is True
+
+
+def test_there_is_no_note_today(bench: Bench) -> None:
+    n = bench.new()
+    said = bench.human(n, "note", note="looks fine", ok=False)
+    assert said.startswith("usage:")  # 모르는 명령 — 명령 목록만 찍고 끝난다
+    assert bench.state(n) == "write" and bench.events(n) == []

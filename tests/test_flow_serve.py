@@ -934,3 +934,9 @@ def test_a_room_that_refuses_or_does_not_answer_says_so(bench: Bench) -> None:
     finally:
         serve.close()
         rb.close()
+
+
+def test_there_is_no_case_api_today(bench: Bench, serve: Serve) -> None:
+    n = bench.new()
+    assert serve.call("GET", f"/api/case/{n}")[0] == 404
+    assert serve.call("POST", f"/case/{n}/note", {"note": "x"})[0] == 404
