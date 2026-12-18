@@ -52,8 +52,8 @@ include = ["agent_board*"]
 # 최상위("static/*") + 재귀("static/**/*") 둘 다 — 재귀 글롭만으로는
 # 최상위 파일이 fnmatch 가드에서 빠지고, 비재귀만으로는 하위 디렉토리
 # (fonts/ 등)를 놓친다 (agent-cli woff2 누락 사고와 동일 클래스).
-# 흐름 엔진의 글(flow/*.md — 모든 방의 STEP.md 에 붙는 공통 글 등)도.
-agent_board = ["static/*", "static/**/*", "flow/*.md"]
+# 흐름 엔진의 글(flow/*.md — 모든 방의 STEP.md 에 붙는 공통 글 등)과 딸려 오는 흐름 프리셋(flow/presets/*.json)도.
+agent_board = ["static/*", "static/**/*", "flow/*.md", "flow/presets/*.json"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "strict"

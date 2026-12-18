@@ -27,9 +27,18 @@ def _wait(cond, timeout=8.0):
     return False
 
 
-def _open(board, browser):
+def _start_screen(board, browser):
+    """초안이 없으면 시작 화면부터(v1.60.0) — Blank 와 프리셋들."""
     page = browser.new_context().new_page()
     page.goto(board.url + "flows/new", wait_until="load")
+    page.wait_for_selector("button[data-act='blank']", timeout=8000)
+    return page
+
+
+def _open(board, browser):
+    """빈 초안의 편집 화면 — 시작 화면에서 Blank."""
+    page = _start_screen(board, browser)
+    page.click("button[data-act='blank']")
     page.wait_for_selector("#draft .step", timeout=8000)
     return page
 
@@ -58,7 +67,8 @@ def test_a_new_draft_starts_with_a_model_step_and_your_step(board, browser):
         page.locator(".step").nth(1).locator(".chip.you").inner_text()
         == "You · always last"
     )
-    assert page.locator("#check").inner_text() == "Name the flow."
+    # 검사의 한 문장은 저장의 답으로 온다 — 답이 닿을 때까지
+    assert _wait(lambda: page.locator("#check").inner_text() == "Name the flow.")
     # 프롬프트를 쓰는 모델 — Name 옆, 기본은 보드의 기본 서버·기본 모델
     assert page.locator("select[data-writer] option").all_inner_texts() == ["home · m"]
     page.check("input[data-writer-think]")
@@ -216,3 +226,84 @@ def test_create_makes_the_flow_and_opens_its_screen(board, browser):
         json.loads(made.read_text())["steps"][0]["prompt"] == "Write a one-page draft."
     )
     assert not (board.cfg.flows_root / ".draft").exists()
+
+
+# ── 시작 화면과 프리셋 (v1.60.0) ──
+
+
+def _yours(board, name: str, body: str) -> None:
+    folder = board.cfg.flows_root / ".presets"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.json").write_text(body)
+
+
+def test_the_start_screen_lists_blank_then_the_presets(board, browser):
+    _yours(board, "broken", "{")
+    page = _start_screen(board, browser)
+    rows = page.locator(".preset")
+    assert rows.nth(0).locator("b").inner_text() == "Blank"
+    assert rows.nth(1).locator("b").inner_text() == "broken · yours"
+    assert "The flow file is not a flow definition." in rows.nth(1).inner_text()
+    assert rows.nth(1).locator("button[data-act='preset']").is_disabled()
+    sw = rows.nth(2)
+    assert sw.locator("b").inner_text() == "sw-improve"
+    assert "baseline → change → verify → decide" in sw.inner_text()
+    assert sw.locator("button[data-act='delete-preset']").count() == 0  # 딸려 온 것
+    assert not (board.cfg.flows_root / ".draft").exists()  # 고르기 전에는 초안이 없다
+
+
+def test_a_preset_starts_the_draft_and_creates_the_flow(board, browser):
+    page = _start_screen(board, browser)
+    page.locator(".preset", has_text="sw-improve").locator(
+        "button[data-act='preset']"
+    ).click()
+    page.wait_for_selector("#draft .step", timeout=8000)
+    assert page.input_value("input[data-f='name']") == "sw-improve"
+    assert page.locator(".step").count() == 4
+    assert _wait(lambda: _saved(board)["name"] == "sw-improve")
+    saved = _saved(board)
+    assert [s["name"] for s in saved["steps"]] == [
+        "baseline",
+        "change",
+        "verify",
+        "decide",
+    ]
+    model_steps = [s for s in saved["steps"] if s["by"] == "model"]
+    assert all((s["endpoint"], s["model"]) == ("home", "m") for s in model_steps)
+    assert "description" not in saved
+    assert (
+        page.input_value("textarea[data-s='0'][data-k='prompt']")
+        == model_steps[0]["prompt"]
+    )
+    assert _wait(lambda: not page.locator("#create").is_disabled())
+    page.click("#create")
+    page.wait_for_url("**/f/sw-improve/", timeout=8000)
+    assert (board.cfg.flows_root / "sw-improve" / "flow.json").is_file()
+
+
+def test_my_preset_can_be_deleted_from_the_start_screen(board, browser):
+    _yours(
+        board,
+        "mine",
+        json.dumps(
+            {
+                "rules": "",
+                "steps": [
+                    {
+                        "name": "a",
+                        "by": "model",
+                        "thinking": "off",
+                        "prompt": "do it",
+                        "to": [],
+                    },
+                    {"name": "you", "by": "human", "to": []},
+                ],
+            }
+        ),
+    )
+    page = _start_screen(board, browser)
+    row = page.locator(".preset", has_text="mine")
+    assert "a → you" in row.inner_text()
+    row.locator("button[data-act='delete-preset']").click()
+    assert _wait(lambda: page.locator(".preset", has_text="mine").count() == 0)
+    assert not (board.cfg.flows_root / ".presets" / "mine.json").exists()

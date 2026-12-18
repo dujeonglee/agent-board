@@ -46,6 +46,13 @@ def _last_line(log: Path) -> str:
     return lines[-1] if lines else "see serve.log"
 
 
+def trash_place(flows_root: Path, name: str) -> Path:
+    """지운 것이 갈 자리 ``<flows_root>/.trash/<이름>-<날짜시각>`` — 흐름의 폴더와 내 프리셋 파일이 같은 규칙으로 간다."""
+    trash = flows_root / ".trash"
+    trash.mkdir(exist_ok=True)
+    return trash / f"{name}-{datetime.now().astimezone():%Y%m%d-%H%M%S}"
+
+
 class FlowProblem(Exception):
     """인스턴스를 띄우거나 잇지 못했다 — 글은 목록의 줄에 보이는 한 문장."""
 
@@ -191,9 +198,7 @@ class Flows:
 
     def to_trash(self, name: str) -> Path:
         """흐름의 폴더를 ``flows/.trash/<이름>-<날짜시각>/`` 로 옮긴다 — 장부·공용 폴더가 그 안에 남아 되옮기면 돌아온다."""
-        trash = self.config.flows_root / ".trash"
-        trash.mkdir(exist_ok=True)
-        dest = trash / f"{name}-{datetime.now().astimezone():%Y%m%d-%H%M%S}"
+        dest = trash_place(self.config.flows_root, name)
         self.folder(name).rename(dest)
         return dest
 

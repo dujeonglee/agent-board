@@ -112,6 +112,9 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | DELETE | `/api/draft` | Discard (사람만 — `Origin` 필수) |
 | POST | `/api/draft/create` | Create flow (사람만 — `Origin` 필수) → `{url}`(그 흐름 화면), 못 하면 409 와 그 문장 |
 | POST | `/api/draft/write-prompt` | `{step}` → 그 모델 단계의 글을 초안의 `writer`(프롬프트를 쓰는 모델)로 프롬프트로 `{prompt}`(`agent-cli run` 한 번), 못 하면 409 와 그 문장. 초안 파일은 고치지 않는다 |
+| GET | `/api/presets` | 흐름 프리셋 목록 (v1.60.0, [FLOW.md](FLOW.md)) `[{name, yours, description, steps, problem, flow}]` — 딸려 온 것과 `flows/.presets/`(같은 이름이면 내 것) |
+| DELETE | `/api/presets/{name}` | 내 프리셋 지우기 (사람만 — `Origin` 필수) → 파일을 `flows/.trash/` 로. 딸려 온 것·없는 것은 409 와 그 문장 |
+| POST | `/f/{name}/save-preset` | Save as preset (사람만 — `Origin` 필수) → 흐름의 정의에서 이름·서버·모델을 뺀 것을 `flows/.presets/<name>.json` 으로(덮어쓴다), 303 그 흐름 화면 |
 | GET | `/api/endpoints` | 새 글 폼의 서버 선택지 (v1.48.0) `{default, servers: [{name, host, default, default_model}]}` — 키·헤더·주소의 경로·쿼리 없음 |
 | GET | `/api/models?endpoint=<이름>` | 그 서버의 모델 표 `[{id, provider, context_window, dialect}]` (생략하면 기본 서버) |
 | GET | `/api/admin/endpoints` | admin 뷰 `{path, legacy, unreadable, default, default_missing, cli: {version, supports_endpoints, required}, servers: [{name, default, provider, base_url, api_key: "***"·"", default_model, extra_headers(값 ***), models, rooms}]}` |

@@ -51,7 +51,7 @@ class TestPackageData:
 
 class TestWheel:
     def test_wheel_carries_the_flow_texts(self, tmp_path):
-        """빌드한 wheel 에 흐름 엔진의 글(flow/*.md — STEP.md 에 붙는 공통 글)이 들어 있다."""
+        """빌드한 wheel 에 흐름 엔진의 글(flow/*.md — STEP.md 에 붙는 공통 글)과 딸려 오는 프리셋이 들어 있다."""
         src = _PKG.parent
         subprocess.run(
             [
@@ -70,6 +70,11 @@ class TestWheel:
         )
         (wheel,) = tmp_path.glob("agent_board-*.whl")
         names = set(zipfile.ZipFile(wheel).namelist())
-        want = {str(p.relative_to(src)) for p in (_PKG / "flow").glob("*.md")}
+        flow = _PKG / "flow"
+        want = {
+            str(p.relative_to(src))
+            for p in [*flow.glob("*.md"), *(flow / "presets").glob("*.json")]
+        }
         assert "agent_board/flow/common.md" in want
+        assert "agent_board/flow/presets/sw-improve.json" in want
         assert want <= names

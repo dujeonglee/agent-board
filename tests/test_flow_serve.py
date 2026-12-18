@@ -1052,7 +1052,13 @@ def test_add_a_note_at_a_human_step_sits_after_the_sends(
     )
 
 
-def test_the_flow_screen_has_no_save_as_preset_today(
-    bench: Bench, serve: Serve
-) -> None:
-    assert "preset" not in serve.get("/").lower()
+def test_the_flow_screen_offers_save_as_preset(bench: Bench, serve: Serve) -> None:
+    """흐름 화면의 Steps and prompts 안 — 보드로 가는 폼. 같은 이름의 내 프리셋이 있으면 Replace."""
+    form = (
+        "<form method='post' action='/f/t/save-preset' style='margin:8px 0 0'><button>"
+    )
+    assert form + "Save as preset</button></form>" in serve.get("/")
+    mine = bench.dir.parent / ".presets"
+    mine.mkdir()
+    (mine / "t.json").write_text("{}")
+    assert form + "Replace preset t</button></form>" in serve.get("/")

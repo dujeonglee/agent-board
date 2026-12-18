@@ -69,6 +69,13 @@ button.on { border-color:var(--accent); color:var(--accent); font-weight:600; }
 #draft textarea, #draft input[type=text], #draft select { width:100%; padding:6px; }
 #draft textarea { min-height:84px; resize:vertical; }
 #draft select { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:6px; }
+/* 시작 화면(초안이 없을 때) — 줄마다 프리셋 하나, 고를 수 없는 줄은 흐리게 */
+.preset { border:1px solid var(--line); border-radius:8px; padding:9px 11px; margin-top:8px; display:flex;
+  flex-wrap:wrap; gap:4px 10px; align-items:center; min-width:0; }
+.preset .what { flex:1 1 260px; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.preset .what b { overflow-wrap:anywhere; }
+.preset .what span { font-size:13px; overflow-wrap:anywhere; }
+.preset.off .what { opacity:.55; }
 .fields { display:flex; flex-wrap:wrap; gap:10px; }
 .fields label { flex:1 1 220px; min-width:0; font-size:12px; color:var(--mute); display:flex; flex-direction:column; gap:3px; }
 .steps { display:flex; flex-direction:column; gap:0; }
