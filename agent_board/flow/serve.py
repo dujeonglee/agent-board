@@ -356,28 +356,45 @@ def room_link(post_id: str | None, text: str) -> str:
 
 
 def flow_page(
-    s: dict, base: str, asking: bool = False, error: str = "", preset: bool = False
+    s: dict,
+    base: str,
+    asking: bool = False,
+    error: str = "",
+    preset: bool = False,
+    saved: int | None = None,
 ) -> str:
-    """흐름 화면(시안의 flowscreen) — 머리줄, 새 일, 단계마다 열과 done 열, 단계와 프롬프트(읽기만)와
+    """흐름 화면(시안의 flowscreen) — 머리줄(Start·Stop, Modify), 새 일, 단계마다 열과 done 열, 단계와 프롬프트(읽기만)와
     Save as preset, Delete flow.
 
     ``asking`` 이면 Delete 의 확인 칸(이름을 적는다) — 쓰는 동안 다시 그리지 않는다. ``preset`` 이면 같은 이름의 내
-    프리셋이 있어 버튼 글이 ``Replace preset <이름>``."""
+    프리셋이 있어 버튼 글이 ``Replace preset <이름>``. ``saved`` 는 고치기(`/modify`, 보드가 받는다)를 저장하고 돌아온
+    것 — 다시 뜰 방의 수, 멈춰 있는 동안 한 문장으로 보인다."""
     run = "Running" if s["running"] else "Stopped"
     switch = "stop" if s["running"] else "start"
     counts = f"{s['open']} open" + (
         f" · {s['need_you']} need you" if s["need_you"] else ""
     )
+    # Modify — 멈춰 있을 때만(화면은 보드가 그린다 `GET /f/<이름>/modify`). 지키는 것은 저장이다
+    modify = (
+        "<button disabled>Modify</button><span class='mute' style='font-size:13px'>Stop the flow to modify it.</span>"
+        if s["running"]
+        else f"<form method='get' action='{base}/modify'><button>Modify</button></form>"
+    )
     head = (
         f"<div class='bar'><h1>{escape(s['name'])}</h1>"
         f"<span class='chip {'run' if s['running'] else 'stop'}'>{run}</span>"
         f"<form method='post' action='{base}/{switch}'><button>{switch.title()}</button></form>"
-        f"<span class='spacer'></span><span class='mute'>{counts}</span></div>"
+        f"{modify}<span class='spacer'></span><span class='mute'>{counts}</span></div>"
         # 바퀴의 한 문장 — 멈춰 있으면 칩과 같은 말이라 감춘다(멈춤 메모가 붙은 문장은 보인다)
         + (
             ""
             if s["sentence"] == "Stopped"
             else f"<p class='sentence mute'>{escape(s['sentence'])}</p>"
+        )
+        + (
+            f"<p class='sentence'>{saved_sentence(saved)}</p>"
+            if saved is not None and not s["running"]
+            else ""
         )
     )
     stopped = (
@@ -426,7 +443,6 @@ def flow_page(
         "<section><details><summary>Steps and prompts</summary>"
         f"<p class='mute' style='font-size:13px;margin:4px 0'>Shared folder: {escape(s['shared'])}</p>"
         f"{picture(s['steps'])}{notes}"
-        "<p class='mute' style='font-size:13px;margin:4px 0 0'>To change the steps, make a new flow.</p>"
         # Save as preset — 보드가 받는다(`POST /f/<이름>/save-preset`, 사람만). 같은 이름의 내 프리셋이 있으면 덮어쓴다
         f"<form method='post' action='{base}/save-preset' style='margin:8px 0 0'><button>"
         f"{'Replace preset ' + escape(s['name']) if preset else 'Save as preset'}</button></form>"
@@ -453,6 +469,14 @@ def flow_page(
         + f"<section style='border-top:1px solid var(--line);padding-top:10px'>{delete}</section>"
     )
     return page(s["name"], crumbs(s["name"], base), body, "" if asking else REFRESH)
+
+
+def saved_sentence(n: int) -> str:
+    """고치기를 저장한 뒤의 한 문장 — 다시 뜰 방의 수와, Start 는 사람이 누른다는 것."""
+    if n <= 0:
+        return "Saved. Press Start to go on."
+    rooms_ = "1 room" if n == 1 else f"{n} rooms"
+    return f"Saved. {rooms_} will restart with the new settings. Press Start to go on."
 
 
 def case_page(
@@ -573,11 +597,15 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     asking = "delete" in query
                     state = inst.state()
                     error = query.get("error", [""])[0]
+                    raw = query.get("saved", [""])[0]
+                    saved = int(raw) if raw.isdigit() else None
                     # 같은 이름의 내 프리셋이 있으면 버튼 글이 "Replace preset <이름>"
                     preset = (
                         inst.dir.parent / PRESETS_DIR / f"{inst.name}.json"
                     ).is_file()
-                    self.send(200, flow_page(state, inst.base, asking, error, preset))
+                    self.send(
+                        200, flow_page(state, inst.base, asking, error, preset, saved)
+                    )
                 elif path == "/api/state":
                     self.send(200, json.dumps(inst.state()), "application/json")
                 elif api:  # 건 하나 — 엔진의 view-case 그대로

@@ -297,7 +297,10 @@ def test_the_flow_screen_follows_the_mockup(bench: Bench, serve: Serve) -> None:
     )
     assert "<b>4. you</b> <span class='mute'>you · sends to the end</span>" in screen
     assert "<pre>Review the change.</pre>" in screen
-    assert "To change the steps, make a new flow." in screen
+    assert (
+        "<form method='get' action='/f/t/modify'><button>Modify</button></form>"
+        in screen
+    )
     assert f"Shared folder: {bench.dir / 'shared'}</p>" in screen
 
 

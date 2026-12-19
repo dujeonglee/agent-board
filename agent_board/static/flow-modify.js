@@ -1,0 +1,169 @@
+// 흐름 고치기 화면 (v1.61.0) — 멈춘 흐름의 flow.json 을 그 자리에서. 고칠 수 있는 것은 모델 단계의 서버·모델·사고·
+// 프롬프트와 흐름의 rules 뿐이고, 단계의 이름·갈 곳은 읽기만 한다(구조 칸이 없다 — 저장도 구조가 다르면 거절한다).
+// Review changes → 저장 전 확인(바뀌는 것, 다시 뜰 방 — POST /api/flows/<이름>/preview, 쓰지 않는다) → Save
+// (POST /f/<이름>/modify) → 멈춘 흐름 화면. 거절은 한 문장으로, 적던 내용은 칸에 남는다.
+(function () {
+  "use strict";
+  const $root = document.getElementById("modify");
+  const NAME = $root.dataset.flow;
+  const { esc, pickList, picker } = window.FlowPick;
+  let ORIG = null; // 불러온 정의 — 바뀐 것을 보이는 데만 쓴다
+  let F = null; // 고치는 정의
+  let RUNNING = false;
+
+  // 단계 i 의 갈 곳 — `to`, 비면 바로 아래 단계 하나, 마지막 단계면 없음(definition.destinations 와 같은 규칙)
+  function dests(i) {
+    const s = F.steps[i];
+    if (s.to && s.to.length) return s.to;
+    return i + 1 < F.steps.length ? [F.steps[i + 1].name] : [];
+  }
+
+  function render() {
+    let h =
+      `<div class="bar"><h1>Modify ${esc(NAME)}</h1><span class="chip ${RUNNING ? "run" : "stop"}">${RUNNING ? "Running" : "Stopped"}</span></div>` +
+      '<p class="mute" style="margin:0 0 8px">You can change each step\'s server, model, thinking and prompt, and the rules. ' +
+      "To change the steps themselves, make a new flow.</p>" +
+      '<section><div class="steps">';
+    F.steps.forEach((s, i) => {
+      const you = s.by === "human";
+      const to = dests(i);
+      h +=
+        `<div class="step${you ? " you" : ""}"><div class="head"><span class="num">${i + 1}</span><b>${esc(s.name)}</b>` +
+        (you ? '<span class="chip you">you</span>' : "") +
+        `<span class="mute" style="font-size:13px">${to.length ? "sends to " + esc(to.join(", ")) : "the end"}</span></div>` +
+        (you
+          ? '<div class="mute" style="font-size:13px">Nothing to change.</div>'
+          : picker(s, i) + `<textarea data-s="${i}" data-k="prompt">${esc(s.prompt || "")}</textarea>`) +
+        "</div>";
+    });
+    h +=
+      "</div></section>" +
+      `<section><h2>Rules</h2><textarea data-f="rules" placeholder="Added to every step's prompt.">${esc(F.rules || "")}</textarea></section>` +
+      '<section><div id="confirm"></div><div class="btns" id="actions" style="margin-top:8px">' +
+      '<button class="primary" data-act="review">Review changes</button>' +
+      `<button data-act="cancel">Cancel</button><span class="err" id="err">${RUNNING ? esc("The flow is running. Stop it to save these changes.") : ""}</span>` +
+      "</div></section>";
+    $root.innerHTML = h;
+  }
+
+  // 단계마다 바뀐 것 — "server a → b", "model a → b", "thinking off → on", "prompt edited"; 그리고 "rules edited"
+  function changes() {
+    const out = [];
+    F.steps.forEach((s, i) => {
+      if (s.by === "human") return;
+      const o = ORIG.steps[i];
+      const what = [];
+      if (s.endpoint !== o.endpoint) what.push(`server ${o.endpoint} → ${s.endpoint}`);
+      if (s.model !== o.model) what.push(`model ${o.model} → ${s.model}`);
+      if ((s.thinking || "off") !== (o.thinking || "off")) what.push(`thinking ${o.thinking || "off"} → ${s.thinking || "off"}`);
+      if ((s.prompt || "") !== (o.prompt || "")) what.push("prompt edited");
+      if (what.length) out.push(`${s.name}: ${what.join(", ")}`);
+    });
+    if ((F.rules || "") !== (ORIG.rules || "")) out.push("rules edited");
+    return out;
+  }
+
+  function say(text) {
+    document.getElementById("err").textContent = text;
+  }
+  function hideConfirm() {
+    document.getElementById("confirm").innerHTML = "";
+    document.getElementById("actions").style.display = "";
+  }
+
+  async function review() {
+    say("");
+    const what = changes();
+    if (!what.length) return say("Nothing has changed.");
+    let got;
+    try {
+      const r = await fetch("/api/flows/" + encodeURIComponent(NAME) + "/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(F),
+      });
+      got = await r.json();
+      if (!r.ok) return say(String(got.detail || "HTTP " + r.status));
+    } catch (e) {
+      return say(String(e));
+    }
+    if (got.problem) return say(got.problem);
+    const n = got.restart.length;
+    const rooms = n
+      ? (n === 1
+          ? "1 room will restart with the new settings and keep its conversation:"
+          : `${n} rooms will restart with the new settings and keep their conversations:`) +
+        `<ul>${got.restart.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>The other rooms are not touched.`
+      : "No room needs to restart.";
+    document.getElementById("confirm").innerHTML =
+      '<div class="decide"><b>Save these changes?</b>' +
+      `<ul>${what.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` +
+      `<div>${rooms}</div>` +
+      '<div class="btns" style="margin-top:8px"><button class="primary" data-act="save">Save</button>' +
+      '<button data-act="back">Back</button></div></div>';
+    document.getElementById("actions").style.display = "none";
+  }
+
+  async function save() {
+    let r, b;
+    try {
+      r = await fetch("/f/" + encodeURIComponent(NAME) + "/modify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(F),
+      });
+      b = await r.json().catch(() => ({}));
+    } catch (e) {
+      hideConfirm();
+      return say(String(e));
+    }
+    if (r.ok) {
+      location.href = b.url;
+      return;
+    }
+    hideConfirm();
+    say(String(b.detail || "HTTP " + r.status));
+  }
+
+  // ── 고침 ── 적던 것이 바뀌면 열린 확인은 낡았다 — 닫는다
+  document.addEventListener("input", (e) => {
+    const t = e.target;
+    if (t.dataset.k) F.steps[+t.dataset.s][t.dataset.k] = t.value;
+    else if (t.dataset.f) F[t.dataset.f] = t.value;
+    else return;
+    hideConfirm();
+  });
+  document.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.dataset.pick) {
+      const s = F.steps[+t.dataset.pick];
+      const c = pickList(s)[+t.value];
+      if (c) {
+        s.endpoint = c.endpoint;
+        s.model = c.model;
+      }
+    } else if (t.dataset.think) {
+      F.steps[+t.dataset.think].thinking = t.checked ? "on" : "off";
+    } else return;
+    hideConfirm();
+  });
+  document.addEventListener("click", async (e) => {
+    const t = e.target.closest("[data-act]");
+    if (!t || !$root.contains(t)) return;
+    const a = t.dataset.act;
+    if (a === "review") await review();
+    else if (a === "save") await save();
+    else if (a === "back") hideConfirm();
+    else if (a === "cancel") location.href = "/f/" + encodeURIComponent(NAME) + "/";
+  });
+
+  async function start() {
+    await window.FlowPick.load();
+    const got = await fetch("/api/flows/" + encodeURIComponent(NAME)).then((r) => r.json());
+    ORIG = got.flow;
+    F = JSON.parse(JSON.stringify(got.flow));
+    RUNNING = got.running;
+    render();
+  }
+  start();
+})();

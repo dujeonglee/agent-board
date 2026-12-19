@@ -63,7 +63,8 @@ agent-cli 는 **외부 CLI 로만 호출**하며 수정하지 않는다.
   `AGENT_BOARD_MODELS_JSON` 로 변경)에서 채워지며, 고른 id 가 spawn 시 `--model` 로
   전달됨(키/정의는 agent-cli 가 자기 레지스트리에서 해석 — 보드에 안 흩어짐).
 - **방의 서버는 뜬 뒤 바뀌지 않는다** — 카드의 🖥 서버 칩은 읽기 전용이고, 다른 서버로 옮기려면 📋
-  복제(복제 폼의 서버가 원본의 것으로 미리 골라진다). v1.48.0 전에 만든 글은 서버 기록이 없어 지금의
+  복제(복제 폼의 서버가 원본의 것으로 미리 골라진다). 예외는 흐름의 방 하나다 — 멈춘 흐름을 고쳐 단계의 서버를
+  바꾸면 보드가 그 방을 내린 뒤 저장값을 바꾼다([FLOW.md](FLOW.md) "흐름 고치기"). v1.48.0 전에 만든 글은 서버 기록이 없어 지금의
   기본 서버로 보이고, 그 방이 한 번 뜨면 방이 `web.json` 에 보고한 서버 이름을 기록한다.
   지운 서버를 기억하는 방은 카드에 "Server 'x' is not in the settings — add a server named 'x' again
   in ⚙ admin, or 📋 clone the room to another server" 가 뜨고 Open 은 409 `endpoint_missing` —

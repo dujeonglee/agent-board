@@ -18,6 +18,7 @@
 | 엔진(방 안의 `flow`) | `agent_board/flow/flow.py`(명령), `ledger.py`(장부, SQLite), `common.md`(모든 방의 `STEP.md` 에 붙는 글) |
 | 흐름 인스턴스 | `agent_board/flow/serve.py`(바퀴·화면), `dispatch.py`(보드·엔진에 말하는 길), `look.py`(화면의 생김새) |
 | 초안 | `agent_board/drafts.py`, 화면 `static/flow-new.js`, 프롬프트 작성의 질의 틀 `flow/write_prompt.md` |
+| 흐름 고치기 | `agent_board/flow_modify.py`, 화면 `static/flow-modify.js` — 서버·모델 고르기 `static/flow-pick.js` 는 초안 화면과 함께 쓴다 |
 | 흐름 하나 | `<보드 데이터 폴더>/flows/<이름>/` — `flow.json`(정의), `shared/`(공용 폴더), `state/`(`ledger.db`·`started`), `serve.json`(인스턴스가 떠 있는 동안) |
 | 초안 하나 | `<보드 데이터 폴더>/flows/.draft/flow.json` |
 | 프리셋 | 딸려 오는 것 `agent_board/flow/presets/<이름>.json`, 사용자의 것 `<보드 데이터 폴더>/flows/.presets/<이름>.json` — 읽기·저장·지우기는 `agent_board/presets.py` |
@@ -78,6 +79,8 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 ## 흐름의 방
 
 - 방은 (건, 단계)마다 하나. 건이 그 단계에 처음 올 때 만들고, 다시 오면 같은 방을 깨운다. 건이 닫히면 지운다.
+- 흐름을 고쳐도(아래 "흐름 고치기") 방은 지우지 않는다 — `STEP.md` 를 다시 쓰고, 서버·모델·사고가 바뀐 단계의 방은
+  내려갔다가 새 값으로 다시 뜬다(보드는 늘 `--resume` 으로 띄우므로 대화·폴더는 그대로).
 - 서버·모델·사고는 그 단계의 값, `auto_approve` 는 켠다. 방 폴더에는 `STEP.md` 와 `tmp/` 만 있다.
 - `STEP.md` = ① 단계의 `prompt` ② 명령 표(갈 곳마다 한 줄) ③ `common.md`(한 바퀴의 순서, 파일이 어디 남는지) ④ 흐름의 `rules`.
 - 깨우는 말은 보통의 요청 하나: `Read STEP.md and run one cycle.`
@@ -150,7 +153,8 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - **보드 목록**: 흐름 줄(이름·Running/Stopped·`N need you`·Start/Stop, 아래에 단계 이름을 `→` 로 이은 줄, 바퀴의 한
   문장·`N open`, 접힌 흐름의 방). `+ New flow` 는 초안 화면으로 간다(방을 만들지 않는다). 초안이 있으면 점선 줄 하나
   (이름 또는 `(unnamed flow)`, `Draft`, 검사의 한 문장, `Open`, `Discard`).
-- **흐름 화면** `/f/<이름>/`: 이름·Running/Stopped·Start/Stop·`N open · N need you`, 바퀴의 한 문장(Stopped 에서는 감춘다 —
+- **흐름 화면** `/f/<이름>/`: 이름·Running/Stopped·Start/Stop·`Modify`(멈춰 있을 때만 — 돌고 있으면 눌리지 않고
+  `Stop the flow to modify it.`)·`N open · N need you`, 바퀴의 한 문장(Stopped 에서는 감춘다 —
   멈춤 메모가 붙으면 보인다), `New task`·`Add task`(= `flow new`), 단계마다 열과 `done` 열, `Steps and prompts`(접힘 —
   공용 폴더 경로, 그림, 단계마다 이름·모델·갈 곳·프롬프트, 읽기만), `Delete flow…`(이름을 다시 적는다).
 - **건 화면** `/f/<이름>/case/<n>`: `Task`(본문), 결정 칸, `Written so far`(새것이 위 — 의견은 `note at <state>`, 그 밖의
@@ -168,6 +172,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 되돌리기만은 약속이지 벽이 아니다 — 인스턴스의 loopback 포트와 보드의 `/f/<이름>/…` 에는 인증이 없어, 같은 컴퓨터의
 프로세스는 폼 길로 승인·버림도 보낼 수 있다. `/api/` 에 그 둘이 없는 것은 검토자의 길을 좁히는 것이다.
+흐름 고치기도 `/api/case/…` 에 없다 — 사람의 화면으로만(보드가 받고 `Origin` 이 꼭 있어야 한다).
 
 ## 흐름 만들기 — 초안
 
@@ -224,6 +229,30 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
   같은 규칙, `DELETE /api/presets/<이름>`). 딸려 온 프리셋은 지우지 못한다.
 - 목록 `GET /api/presets` `[{name, yours, description, steps, problem, flow}]`(이름 순). 저장·삭제는 브라우저의 요청만
   받는다(`Origin` 필수 — Create·Discard 와 같은 규칙).
+
+## 흐름 고치기
+
+**흐름은 멈춰 있을 때만 고칠 수 있고, 저장은 그 흐름의 모든 방을 새 정의에 맞춘다.**
+
+- 고칠 수 있는 것: 모델 단계의 서버·모델·사고·프롬프트와 흐름의 `rules`. 단계의 수·순서·이름·누가·갈 곳과 흐름의 이름은
+  바꿀 수 없다 — 구조를 바꾸려면 새 흐름을 만든다(`Save as preset` 으로 옮길 수 있다). 고치는 것은 흐름 자신의
+  `flow.json` 이고 초안은 읽지도 쓰지도 않는다.
+- 화면 `/f/<이름>/modify`(보드가 그린다 — 서버·모델 목록과 저장이 보드의 것이다): 단계마다 이름·갈 곳(읽기만), 모델 단계는
+  `Server · model`·`Thinking`(새 흐름 화면과 같은 조각)·프롬프트, 사람 단계는 `Nothing to change.`, 맨 아래 `Rules`.
+  `Review changes` 는 화면 안에 확인을 띄운다 — 단계마다 바뀌는 것(`server a → b`·`model a → b`·`thinking off → on`·
+  `prompt edited`, `rules edited`)과 다시 뜰 방(`#<건> <단계>`). 확인은 아무것도 쓰지 않는다(`POST /api/flows/<이름>/preview`
+  → `{problem, restart}`). `Save` 뒤에는 멈춘 흐름 화면으로 돌아와 `Saved. N room(s) will restart with the new settings.
+  Press Start to go on.` 을 보인다 — 저장이 흐름을 다시 돌리지 않는다. 거절은 한 문장이고 적던 것은 칸에 남는다.
+- 저장(`POST /f/<이름>/modify`, 사람만 — `Origin` 필수): 받을 때 다시 판정한다 — 돌고 있으면(`state/started`)
+  `The flow is running. Stop it to save these changes.`, 구조가 다르면 그 한 문장, 그다음 `definition.problem`, 모델 단계마다
+  서버·모델이 있나(방을 만들 때의 판정). 하나라도 걸리면 409 이고 아무것도 쓰지 않는다. 쓰는 것은 지금의 정의에 고칠 칸만
+  옮긴 것이고(그 밖의 열쇠는 그대로), 옆에 쓰고 바꿔 넣는다.
+- 맞추기: 그 흐름의 방(글의 `flow.name`)마다 같은 두 가지를 한다 — 옛 정의와 새 정의를 견주지 않는다.
+  ① 방 폴더의 `STEP.md` 를 그 단계의 지금 글(`flow step-text`)로 다시 쓴다(엔진은 깨울 때마다 `Read STEP.md` 라고 보낸다).
+  ② 글에 저장된 서버·모델·사고가 그 단계의 값과 다르면 방을 내린 **뒤** 저장값을 바꾼다(노브는 `model`·`thinking` 만,
+  나머지는 그대로). 떠 있는 방이 보고한 노브는 보드가 거울처럼 저장값에 덮어쓰므로 순서가 중요하다. 다시 띄우는 것은
+  엔진이다 — Start 뒤 내려가 있는 방을 평소대로 띄우고, 방은 앞선 대화를 가진 채 새 `STEP.md` 를 읽는다.
+- `GET /api/flows/<이름>` → `{flow, running}`(고치기 화면이 읽는다).
 
 ## 흐름 지우기
 
