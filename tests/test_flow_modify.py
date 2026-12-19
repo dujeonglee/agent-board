@@ -431,3 +431,54 @@ def test_after_saving_the_stopped_screen_says_how_many_rooms_restart():
         "Saved. 3 rooms will restart with the new settings. Press Start to go on."
     )
     assert "Saved." not in flow_page(_state(True), "/f/t", saved=1)  # 이미 다시 돈다
+
+
+def test_a_room_taken_down_loses_its_route_and_the_others_keep_theirs(
+    tmp_path, bench, monkeypatch
+):
+    """내린 방의 길(`/s/<id>`)을 지운다 — 방 지우기·다시 띄우기와 같은 짝. 값이 같은 방의 길은 그대로."""
+
+    class SpyRouter:
+        def __init__(self):
+            self.removed: list[str] = []
+
+        def mount(self, app):
+            pass
+
+        def ensure_route(self, post_id, port):
+            pass
+
+        def remove_route(self, post_id):
+            self.removed.append(post_id)
+
+    monkeypatch.setattr(instances, "stop_instance", lambda *a, **kw: True)
+    cfg = Config(
+        data_dir=tmp_path,
+        workspaces_root=tmp_path / "ws",
+        models_json=tmp_path / "models.json",
+        agent_cli_config_json=tmp_path / "config.json",
+    )
+    store = Store(cfg.db_path)
+    spy = SpyRouter()
+    c = TestClient(
+        create_app(
+            cfg,
+            store=store,
+            router=spy,
+            orchestrator=FakeOrch(),
+            keepalive=FakeKeepalive(),
+        ),
+        base_url=BOARD_URL,
+    )
+    w = _room(store, cfg, flow="t", step="write", case=1, knobs={"model": "m"})
+    rv = _room(
+        store,
+        cfg,
+        flow="t",
+        step="review",
+        case=1,
+        knobs={"model": "m2", "thinking": "on"},
+    )
+    r = c.post("/f/t/modify", json=_edited(write={"model": "big"}), headers=ORIGIN)
+    assert r.json() == {"url": "/f/t/?saved=1"}
+    assert spy.removed == [w] and rv not in spy.removed
