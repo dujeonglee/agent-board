@@ -34,6 +34,7 @@ from agent_board import (
     __version__,
     admin,
     drafts,
+    flow_modify,
     instances,
     knobs_spec,
     models_registry,
@@ -44,7 +45,7 @@ from agent_board import (
 from agent_board import clone as clone_mod
 from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
-from agent_board.flow.definition import picture
+from agent_board.flow.definition import MODEL, picture
 from agent_board.flow.look import page
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
@@ -649,6 +650,7 @@ def create_app(
                 "New flow",
                 "<a href='/'>Board</a> › New flow",
                 "<div id='draft'></div>",
+                "<script src='/static/flow-pick.js'></script>"
                 "<script src='/static/flow-new.js'></script>",
             ),
             headers={"Cache-Control": _NO_CACHE},
@@ -736,6 +738,118 @@ def create_app(
                 await delete_post(post.post_id)
         await asyncio.to_thread(flows.to_trash, name)
         return RedirectResponse("/", status_code=303)
+
+    # ── 흐름 고치기 (v1.61.0) — 멈춘 흐름의 flow.json 을 그 자리에서. 화면은 보드가 그린다(서버·모델 목록과 저장이
+    # 보드의 것이다). `/f/<이름>/…` 를 인스턴스로 넘기는 길보다 먼저 둔다.
+    def _model_message(endpoint: str, model: str) -> str | None:
+        why = model_problem(config, endpoint, model)
+        return None if why is None else why["message"]
+
+    def _flow_rooms(name: str, flow: dict) -> list[tuple]:
+        """그 흐름의 방과 그 단계 — 글의 `flow.name` 이 이 흐름이고 단계가 모델 단계인 것만, 건 번호·단계 순서대로."""
+        steps = {s["name"]: (i, s) for i, s in enumerate(flow["steps"])}
+        found = []
+        for post in store.list_posts():
+            at = steps.get((post.flow or {}).get("step"))
+            if (
+                post.flow
+                and post.flow.get("name") == name
+                and at
+                and at[1]["by"] == MODEL
+            ):
+                found.append((post.flow["case"], at[0], post, at[1]))
+        return [
+            (post, step) for _c, _i, post, step in sorted(found, key=lambda x: x[:2])
+        ]
+
+    def _restart(name: str, flow: dict) -> list[tuple]:
+        """새 정의에서 다시 뜰 방 — 저장된 서버·모델·사고가 그 단계의 값과 다른 것."""
+        return [
+            (post, step)
+            for post, step in _flow_rooms(name, flow)
+            if flow_modify.differs(post_endpoint(config, post), post.knobs, step)
+        ]
+
+    def _need_flow(name: str) -> None:
+        if name not in flows.names():
+            raise HTTPException(status_code=404, detail="no such flow")
+
+    @app.get("/f/{name}/modify")
+    async def flow_modify_screen(name: str):
+        """고치기 화면 — 판(look.page) 안을 `flow-modify.js` 가 그린다(서버·모델 고르기는 초안 화면과 같은 `flow-pick.js`)."""
+        _need_flow(name)
+        return HTMLResponse(
+            page(
+                f"Modify {name}",
+                f"<a href='/'>Board</a> › <a href='/f/{name}/'>{name}</a> › Modify",
+                f"<div id='modify' data-flow='{name}'></div>",
+                "<script src='/static/flow-pick.js'></script>"
+                "<script src='/static/flow-modify.js'></script>",
+            ),
+            headers={"Cache-Control": _NO_CACHE},
+        )
+
+    @app.get("/api/flows/{name}")
+    async def flow_definition(name: str):
+        """``{flow, running}`` — 그 흐름의 정의(flow.json 그대로)와 배차가 켜져 있나."""
+        _need_flow(name)
+        flow = await asyncio.to_thread(flow_modify.load, config, name)
+        return {"flow": flow, "running": flow_modify.started(config, name)}
+
+    @app.post("/api/flows/{name}/preview")
+    async def flow_modify_preview(name: str, flow: dict):
+        """저장 전 확인 — 쓰지 않는다. ``{problem, restart}``: 저장의 판정과 같은 한 문장(되면 null), 다시 뜰 방
+        ``["#<건> <단계>"]``(저장과 같은 판정)."""
+        _need_flow(name)
+        try:
+            fixed = await asyncio.to_thread(
+                flow_modify.check, config, name, flow, _model_message
+            )
+        except flow_modify.ModifyProblem as e:
+            return {"problem": str(e), "restart": []}
+        rooms = _restart(name, fixed)
+        return {
+            "problem": None,
+            "restart": [f"#{p.flow['case']} {s['name']}" for p, s in rooms],
+        }
+
+    @app.post("/f/{name}/modify")
+    async def flow_modify_save(name: str, flow: dict, request: Request):
+        """Save — 사람만(브라우저의 요청, `Origin` 필수). 흐름이 멈춰 있을 때만 정의를 쓰고 그 흐름의 모든 방을 새 정의에
+        맞춘다: 방마다 STEP.md 를 다시 쓰고, 저장된 서버·모델·사고가 다르면 방을 내린 **뒤에** 저장값을 바꾼다(떠 있는
+        방이 보고한 노브는 거울이 저장값에 덮어쓰므로 — 다시 띄우는 것은 엔진이 한다). 방은 지우지 않는다.
+        → ``{url}``(멈춘 흐름 화면). 못 하면 409 와 그 문장 — 아무것도 쓰지 않는다."""
+        _need_origin(request)
+        _need_flow(name)
+        try:
+            fixed = await asyncio.to_thread(
+                flow_modify.check, config, name, flow, _model_message
+            )
+        except flow_modify.ModifyProblem as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+        await asyncio.to_thread(flow_modify.save, config, name, fixed)
+        texts: dict[str, str] = {}
+        restarted = 0
+        for post, step in _flow_rooms(name, fixed):
+            ws = config.workspace_for(post.post_id)
+            if ws.is_dir():
+                if step["name"] not in texts:
+                    texts[step["name"]] = await asyncio.to_thread(
+                        flow_modify.step_text, config, name, step["name"]
+                    )
+                (ws / "STEP.md").write_text(texts[step["name"]])
+            if flow_modify.differs(post_endpoint(config, post), post.knobs, step):
+                await asyncio.to_thread(
+                    instances.stop_instance, ws, post.session_id, wait_s=8.0
+                )
+                router.remove_route(post.post_id)
+                endpoint, model, thinking = flow_modify.settings(step)
+                store.set_knobs(
+                    post.post_id, {**post.knobs, "model": model, "thinking": thinking}
+                )
+                store.set_endpoint(post.post_id, endpoint)
+                restarted += 1
+        return {"url": f"/f/{name}/?saved={restarted}"}
 
     @app.get("/f/{name}")
     async def flow_root(name: str):

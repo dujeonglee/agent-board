@@ -7,16 +7,12 @@
   // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, endpoint, model, thinking, prompt, to}]} 에
   // 초안에만 있는 writer(프롬프트를 쓰는 모델 {endpoint, model, thinking}) 하나 — Create 가 흐름에 옮기지 않는다
   let D = null;
-  let CHOICES = []; // [{endpoint, model}] — 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처)
-  let DEFAULT = { endpoint: "", model: "" };
+  // 서버·모델 고르기는 흐름 고치기 화면과 함께 쓴다(flow-pick.js) — 기본 서버·모델은 FlowPick.def()
+  const { esc, pickList, options, picker } = window.FlowPick;
   let saved = { check: null, picture: "" };
   const prev = new Map(); // 단계 객체 → Write 전의 글(Undo 한 번), 저장하지 않는다
   const writing = new Set(); // 프롬프트를 쓰는 중인 단계 객체
   const said = new Map(); // 단계 객체 → 작성 실패의 한 문장
-
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  }
 
   // ── 저장 ──
   let timer = null;
@@ -71,26 +67,6 @@
   }
 
   // ── 그리기 ──
-  // 고를 수 있는 서버·모델 — 저장된 값이 목록에 없으면(서버가 지워졌다) 그것을 맨 앞에 둔다(몰래 바꾸지 않는다)
-  function pickList(s) {
-    const here = CHOICES.some((c) => c.endpoint === s.endpoint && c.model === s.model);
-    return here || !s.model ? CHOICES : [{ endpoint: s.endpoint, model: s.model }].concat(CHOICES);
-  }
-  function options(s) {
-    const opts = pickList(s).map(
-      (c, k) =>
-        `<option value="${k}"${c.endpoint === s.endpoint && c.model === s.model ? " selected" : ""}>${esc(c.endpoint + " · " + c.model)}</option>`
-    );
-    if (!opts.length) opts.push('<option value="">No model — set one in ⚙ admin</option>');
-    return opts.join("");
-  }
-  function picker(s, i) {
-    return (
-      '<label class="mute" style="font-size:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">Server · model' +
-      `<select data-pick="${i}" style="width:auto;flex:1 1 200px;min-width:0">${options(s)}</select>` +
-      `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-think="${i}"${s.thinking === "on" ? " checked" : ""}>Thinking</span></label>`
-    );
-  }
   function dests(i) {
     const s = D.steps[i];
     const last = i === D.steps.length - 1;
@@ -194,7 +170,7 @@
     const s = D.steps[i];
     if (s.endpoint && s.model) return;
     const above = D.steps.slice(0, i).reverse().find((p) => p.by === "model" && p.model);
-    const from = above || { ...DEFAULT, thinking: "off" };
+    const from = above || { ...window.FlowPick.def(), thinking: "off" };
     s.endpoint = from.endpoint;
     s.model = from.model;
     s.thinking = from.thinking || "off";
@@ -367,18 +343,7 @@
 
   // ── 시작 ── 서버·모델 목록(새 방 폼과 같은 출처) → 초안(없으면 빈 것을 만들어 저장)
   async function start() {
-    const servers = await fetch("/api/endpoints")
-      .then((r) => (r.ok ? r.json() : { default: null, servers: [] }))
-      .catch(() => ({ default: null, servers: [] }));
-    for (const sv of servers.servers) {
-      const models = await fetch("/api/models?endpoint=" + encodeURIComponent(sv.name))
-        .then((r) => (r.ok ? r.json() : []))
-        .catch(() => []);
-      models.filter((m) => m.dialect).forEach((m) => CHOICES.push({ endpoint: sv.name, model: m.id }));
-    }
-    const home = servers.servers.find((sv) => sv.name === servers.default);
-    const mine = CHOICES.filter((c) => c.endpoint === servers.default);
-    DEFAULT = mine.find((c) => home && c.model === home.default_model) || mine[0] || CHOICES[0] || DEFAULT;
+    await window.FlowPick.load();
     const got = await fetch("/api/draft").then((r) => r.json());
     if (got.flow) {
       D = got.flow;
@@ -392,7 +357,7 @@
       });
       saved = { check: got.check, picture: got.picture };
       const fresh = !D.writer;
-      D.writer = D.writer || { ...DEFAULT, thinking: "off" }; // 기본은 보드의 기본 서버·기본 모델
+      D.writer = D.writer || { ...window.FlowPick.def(), thinking: "off" }; // 기본은 보드의 기본 서버·기본 모델
       render();
       if (fresh) saveNow();
     } else {
@@ -426,7 +391,7 @@
 
   // 빈 초안 — 모델 단계 하나(보드 기본 서버·모델)와 사람 단계 하나
   function startBlank() {
-    D = { name: "", rules: "", writer: { ...DEFAULT, thinking: "off" }, steps: [] };
+    D = { name: "", rules: "", writer: { ...window.FlowPick.def(), thinking: "off" }, steps: [] };
     newStep(0);
     D.steps.push({ name: "decide", by: "human", to: [] });
     render();
@@ -435,6 +400,7 @@
 
   // 프리셋에서 — 이름은 프리셋 이름, 모델 단계마다 보드의 기본 서버·모델(빈 초안의 첫 단계와 같은 규칙), 나머지는 그대로
   function startPreset(p) {
+    const DEFAULT = window.FlowPick.def();
     D = {
       name: p.name,
       rules: p.flow.rules || "",
