@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.61.7] - 2026-12-21
+
+> **Windows 4단계 — 복제의 링크(결정 ④: 링크는 링크로, 못 만들면 그 항목 실패).** Linux·macOS 의 동작은 바뀌지 않는다
+> (POSIX 구현은 옮겨 오기 전 문장 그대로). 보드는 아직 Windows 를 공식 지원하지 않는다. agent-cli 는 바뀌지 않는다.
+
+### Added
+
+- `osdep.is_link`·`read_link`·`copy_link`·`copy_tree`. 테스트 `test_osdep_link`(두 OS 4개, Windows 만 2개 — 정션, 권한 없음).
+
+### Changed
+
+- 복제가 링크를 보고·읽고·만드는 자리(`clone.py` — 고른 항목, 폴더 안, 트리 목록의 🔗 와 대상, 크기·개수 세기, 경로
+  다시 쓰기의 건너뛰기)는 `osdep` 을 부른다. Windows 에서:
+  - 정션도 링크로 본다(따라 들어가 내용을 복사하지 않는다).
+  - 링크의 대상 글자는 만들 때 적은 그대로다 — `os.readlink` 가 절대 대상에 붙이는 `\\?\` 를 뗀다(트리의 대상 표시도).
+  - 폴더를 가리키는 링크는 폴더 링크로, 정션은 폴더 심볼릭 링크로 만든다(전에는 폴더 링크가 파일 링크로 만들어졌다).
+  - 링크를 만들 권한이 없으면 복제가 `Could not copy the link <경로>: creating links on Windows needs Developer Mode or
+    administrator rights.` 로 실패한다(작업 실패의 길은 그대로 — 방은 되돌리고 모달·토스트에 사유).
+
 ## [1.61.6] - 2026-12-21
 
 > **Windows 4단계 — 폴더 지우기·바꿔 넣기·빈 포트 고르기를 `agent_board/osdep` 으로.** Linux·macOS 의 동작은 바뀌지

@@ -77,6 +77,8 @@ agent_board/
 > 폴더 지우기는 `osdep.remove_tree`(지울 수 있는 만큼 지우고 오류는 삼킨다 — Windows 는 읽기 전용 표시를 지우고 쥔
 > 프로세스가 놓기를 잠시 기다린다), 원자 쓰기와 폴더 옮기기는 `osdep.replace`(Windows 는 `PermissionError` 면 다시),
 > 빈 포트를 고르는 시험 바인드는 `osdep.prepare_listener`(POSIX `SO_REUSEADDR`, Windows `SO_EXCLUSIVEADDRUSE`)(v1.61.6).
+> 복제의 링크는 `osdep.is_link`·`read_link`·`copy_link`·`copy_tree` — 링크는 링크로, Windows 는 정션도 링크로 보고 폴더
+> 링크·정션은 폴더 심볼릭 링크로 만든다, 권한이 없으면 그 링크의 이름을 담은 문장으로 복제가 실패한다(v1.61.7).
 > 글자 입출력(v1.61.3, agent-cli 와 같은 규칙): 보드가 쓰고 읽는 파일·agent-cli 가 쓴 파일·딸려 온 글은 언제나
 > `encoding="utf-8"`, 다른 프로그램(agent-cli·흐름 엔진)의 출력과 남이 쓴 글은 `osdep.TEXT_ENCODING`(POSIX None = 로캘,
 > Windows `"utf-8"`). 글자 모드로 쓰는 곳은 모두 `newline="\n"`(Windows 에서도 LF). 두 진입점(`agent-board`,
