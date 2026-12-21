@@ -67,10 +67,13 @@ agent_board/
 > 골라 재수출한다. 두 구현은 같은 이름·같은 인자 모양이다(`tests/test_osdep_parity.py`, AST 로 읽음), Linux·macOS 에서
 > 재수출은 `posix` 의 객체 그대로다(`tests/test_osdep_selects.py`). 이름은 실제로 부르는 것만 더한다. 정책(문구·유예)은
 > 부르는 쪽에 남는다. Windows 에서 돌릴 테스트 파일은 `tests/windows.txt` 에 적고, CI 의 windows 작업이 그 목록만 돈다.
-> 이름(v1.61.2): `try_lock`(보드 한 개 잠금), `console_note`(시작 배너 뒤 한 줄 — POSIX 는 없음), `pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`(방·흐름
+> 이름(v1.61.2): `try_lock`(보드 한 개 잠금), `console_note`(시작 배너 뒤 한 줄 — POSIX 는 없음), `pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`·`spawned`(방·흐름
 > 인스턴스). 끝내라는 요청은 POSIX SIGTERM, Windows Ctrl+Break(받는 쪽 `SIGBREAK`) — Windows 에서 방·흐름 인스턴스는
 > 새 콘솔 프로세스 그룹으로 보드의 콘솔에 붙어 있다(`DETACHED_PROCESS`·`CREATE_NO_WINDOW` 면 Ctrl+Break 가 닿지 않는다).
 > `terminate`·`kill` 은 없거나 끝난 pid 에 두 OS 모두 `ProcessLookupError` 다.
+> 방·흐름 인스턴스가 적은 pid(web.json·serve.json)는 Windows venv 에서 런처가 띄운 진짜 프로세스의 것이라 `Popen.pid`
+> (런처, 그룹 우두머리)와 다르다 — `terminate` 는 그 pid 의 우두머리를 찾아 Ctrl+Break 를 보내고, "내가 띄운 것인가"
+> 는 `osdep.spawned(popen_pid, pid)`(POSIX `==`, Windows 우두머리 `==`)로 본다(v1.61.4).
 > 글자 입출력(v1.61.3, agent-cli 와 같은 규칙): 보드가 쓰고 읽는 파일·agent-cli 가 쓴 파일·딸려 온 글은 언제나
 > `encoding="utf-8"`, 다른 프로그램(agent-cli·흐름 엔진)의 출력과 남이 쓴 글은 `osdep.TEXT_ENCODING`(POSIX None = 로캘,
 > Windows `"utf-8"`). 글자 모드로 쓰는 곳은 모두 `newline="\n"`(Windows 에서도 LF). 두 진입점(`agent-board`,
