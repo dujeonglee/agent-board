@@ -11,8 +11,8 @@
   venv 의 `python.exe`·`agent-cli.exe` 는 런처라 진짜 프로세스를 자식으로 띄우고, 방·흐름 인스턴스가 적는 pid
   (web.json·serve.json)는 그 진짜 프로세스의 것이다. Ctrl+Break 는 그룹 우두머리(런처)의 pid 로만 닿는다 — 이제
   `osdep.terminate` 는 적힌 pid 에서 부모를 거슬러 올라 우두머리를 찾아 보낸다. 띄운 보드가 끝난 뒤(보드 재시작)에도 같다.
-- Windows 의 venv 에서 흐름 인스턴스가 `The flow instance did not start` 로 뜨지 않던 것, 방의 세션을 pid 로 찾지 못하던
-  것 — 같은 까닭(`Popen.pid` ≠ 적힌 pid). "내가 띄운 것인가" 는 `osdep.spawned(popen_pid, pid)` 가 본다(POSIX 는 `==` 그대로).
+- Windows 의 venv 에서 흐름 인스턴스가 `The flow instance did not start` 로 뜨지 않던 것, 방의 세션을 pid 로 찾는 자리
+  (`agent-cli.exe` 런처 — 같은 결함으로 보이나 VM 확인 전)도 — 같은 까닭(`Popen.pid` ≠ 적힌 pid). "내가 띄운 것인가" 는 `osdep.spawned(popen_pid, pid)` 가 본다(POSIX 는 `==` 그대로).
 
 ### Added
 
