@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.61.2] - 2026-12-21
+
+> **Windows 4단계 묶음 1 — 방·흐름 인스턴스를 띄우고 멈추는 일을 `agent_board/osdep` 으로.** Linux·macOS 의 동작은
+> 바뀌지 않는다(POSIX 구현은 옮겨 오기 전 문장 그대로). Windows 에서는 방·흐름 인스턴스가 보드의 콘솔에 붙은 새
+> 프로세스 그룹으로 뜨고 Ctrl+Break 로 멈춘다. 보드는 아직 Windows 를 지원하지 않는다. agent-cli 는 바뀌지 않는다.
+
+### Added
+
+- `osdep` 의 이름 다섯: `pid_alive`(Windows 는 `OpenProcess`+종료 코드 — `os.kill(pid, 0)` 은 끝난 pid 에도 돌아와 쓸 수
+  없다), `group_popen_kwargs`(POSIX `start_new_session`, Windows `CREATE_NEW_PROCESS_GROUP`), `terminate`(SIGTERM /
+  Ctrl+Break), `kill`(SIGKILL / `TerminateProcess`), `on_terminate`(SIGTERM / `SIGBREAK` 처리기). `terminate`·`kill` 은 없거나
+  끝난 pid 에 두 OS 모두 `ProcessLookupError`.
+- Windows 에서 보드가 시작할 때 시작 배너 뒤에 한 줄 — `Rooms and flows run attached to this console window. Closing the
+  window ends them at once, skipping their shutdown; stop them from the board first.` (`osdep.console_note`, POSIX 는 None
+  이라 배너가 지금과 같다).
+- 테스트: `test_console_note`(POSIX 는 None, Windows 문장은 영어), `test_osdep_process`(실제 자식으로 처리기·강제 종료·끝난
+  pid·없는 pid — 두 OS 같은 시험; 둘은 `tests/windows.txt` 에), `test_flow_serve_end`(흐름 인스턴스가 `flow.json` 이
+  사라지면 종료 코드 0·한 줄·`serve.json` 지움 — Windows 목록에는 인코딩 묶음에서 더한다).
+
+### Windows 에서 확인한 것 (VM, Windows 11 ARM64, Python 3.12.10)
+
+- 새 프로세스 그룹으로 띄운 자식에 Ctrl+Break 를 보내면 자식의 `SIGBREAK` 처리기가 돌고 종료 코드 0, 보드는 영향 없다.
+  `DETACHED_PROCESS`·`CREATE_NO_WINDOW` 로 띄우면 Ctrl+Break 가 닿지 않는다 — 그래서 방·흐름 인스턴스는 보드의 콘솔에 붙는다.
+- 끝난 pid 에도 `os.kill(pid, 0)`·`os.kill(pid, CTRL_BREAK_EVENT)` 는 예외 없이 돌아온다(살아 있나는 `OpenProcess`+종료
+  코드로 본다). 없는 pid 는 `OSError`(winerror 87) — `terminate`·`kill` 은 이것을 `ProcessLookupError` 로 바꿔 올린다.
+- 새 그룹으로 띄우지 않은 pid 에 Ctrl+Break 를 보내면 대상이 아니라 보낸 쪽이 받는다. 보드가 띄운 방·흐름 인스턴스는
+  언제나 새 그룹이다 — `web.json` 의 pid 가 다른 프로세스에 재사용된 경우는 아직 다루지 않는다.
+- 콘솔 창을 닫으면 보드와 방이 몇 초 안에 함께 끝나고, 방의 정리(`SIGBREAK` 처리기)는 돌지 않는다.
+
+### Changed
+
+- `instances.stop_instance`·`spawn`, `flows.spawn`·`end`, 흐름 인스턴스의 처리기가 `osdep` 을 부른다(동작 같음).
+  `instances.pid_alive` 는 `osdep.pid_alive` 를 가리키는 이름으로 남는다.
+- 흐름 인스턴스가 `flow.json` 이 사라져 스스로 끝날 때 자기에게 SIGTERM 을 보내지 않고 서버를 멈춘다
+  (`server.shutdown`) — 결과는 같다(종료 코드 0·한 줄·`serve.json` 지움). Windows 의 `os.kill(pid, SIGTERM)` 은 `TerminateProcess`
+  라(Python 문서) 처리기도 `finally` 도 돌지 않는다.
+
 ## [1.61.1] - 2026-12-21
 
 > **Windows 4단계 묶음 0 — 보드의 OS 의존 자리 `agent_board/osdep`.** Linux·macOS 의 동작은 바뀌지 않는다(POSIX 구현은

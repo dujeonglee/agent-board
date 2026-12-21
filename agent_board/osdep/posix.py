@@ -3,8 +3,73 @@
 from __future__ import annotations
 
 import fcntl
+import os
+import signal
+import subprocess
 
 
 def try_lock(fd: int) -> None:
     """비차단 배타 잠금. 다른 핸들이 쥐고 있으면 ``OSError`` 를 올린다. 핸들을 닫으면 풀린다."""
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether a process with ``pid`` is actually running.
+
+    signal-0 프로브 + **좀비 판정** (v1.18.0): 인스턴스가 크래시/외부
+    kill 로 죽으면 부모(board)가 wait 하지 않아 좀비로 잔존하는데,
+    ``os.kill(pid, 0)`` 은 좀비도 성공한다 — 그러면 death edge 가 영영
+    안 떠 caddy 모드의 죽은 라우트가 502 로 고착된다(board-proxy 는
+    lazy revive 라 무증상). 좀비면 죽은 것으로 판정하고, 우리 자식이면
+    reap 까지 해 프로세스 테이블에서 치운다. (옛 자리: ``instances.pid_alive``)"""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # exists, owned by someone else
+    try:
+        out = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "stat="],
+            capture_output=True,
+            text=True,
+            timeout=1.0,
+            check=False,
+        ).stdout.strip()
+    except Exception:
+        return True  # ps 실패 — 보수적으로 살아있다고 본다
+    if out.startswith("Z"):
+        try:
+            os.waitpid(pid, os.WNOHANG)  # 우리 자식이면 reap (아니면 ECHILD)
+        except (ChildProcessError, OSError):
+            pass
+        return False
+    return bool(out)  # 빈 출력 = ps 가 못 찾음 (경계: kill 직후)
+
+
+def group_popen_kwargs() -> dict:
+    """방·흐름 인스턴스를 자기 프로세스 묶음으로 띄우는 ``Popen`` 인자 — 보드의 Ctrl+C 가 닿지 않는다.
+    (옛 자리: ``instances.spawn``·``flows.spawn`` 의 ``start_new_session=True``)"""
+    return {"start_new_session": True}
+
+
+def terminate(pid: int) -> None:
+    """끝내라는 요청 — 받는 쪽의 `on_terminate` 처리기가 돈다. 없는 pid 면 ``ProcessLookupError``.
+    (옛 자리: ``instances.stop_instance``·``flows.end`` 의 ``os.kill(pid, signal.SIGTERM)``)"""
+    os.kill(pid, signal.SIGTERM)
+
+
+def kill(pid: int) -> None:
+    """강제로 끝낸다 — 처리기는 돌지 않는다. 없는 pid 면 ``ProcessLookupError``.
+    (옛 자리: ``instances.stop_instance`` 의 ``os.kill(pid, signal.SIGKILL)``)"""
+    os.kill(pid, signal.SIGKILL)
+
+
+def on_terminate(handler) -> None:
+    """`terminate` 를 받았을 때 돌 처리기를 건다. (옛 자리: ``flow/serve.py`` 의 ``signal.signal(signal.SIGTERM, …)``)"""
+    signal.signal(signal.SIGTERM, handler)
+
+
+def console_note() -> str | None:
+    """보드가 시작할 때 콘솔에 덧붙일 안내 — POSIX 는 없다(방·흐름 인스턴스는 자기 세션이라 콘솔과 무관하다)."""
+    return None

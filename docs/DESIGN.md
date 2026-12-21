@@ -67,6 +67,10 @@ agent_board/
 > 골라 재수출한다. 두 구현은 같은 이름·같은 인자 모양이다(`tests/test_osdep_parity.py`, AST 로 읽음), Linux·macOS 에서
 > 재수출은 `posix` 의 객체 그대로다(`tests/test_osdep_selects.py`). 이름은 실제로 부르는 것만 더한다. 정책(문구·유예)은
 > 부르는 쪽에 남는다. Windows 에서 돌릴 테스트 파일은 `tests/windows.txt` 에 적고, CI 의 windows 작업이 그 목록만 돈다.
+> 이름(v1.61.2): `try_lock`(보드 한 개 잠금), `console_note`(시작 배너 뒤 한 줄 — POSIX 는 없음), `pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`(방·흐름
+> 인스턴스). 끝내라는 요청은 POSIX SIGTERM, Windows Ctrl+Break(받는 쪽 `SIGBREAK`) — Windows 에서 방·흐름 인스턴스는
+> 새 콘솔 프로세스 그룹으로 보드의 콘솔에 붙어 있다(`DETACHED_PROCESS`·`CREATE_NO_WINDOW` 면 Ctrl+Break 가 닿지 않는다).
+> `terminate`·`kill` 은 없거나 끝난 pid 에 두 OS 모두 `ProcessLookupError` 다.
 
 > ⏰ **게시글별 예약 실행**(v1.26.0)의 상세 설계는 **`docs/schedule-design.md`** —
 > DB(`schedules` 테이블)·API 6종·놓친 발화 질문 플로우·launchd/systemd 상시화 전제.
@@ -240,9 +244,10 @@ cascade). 그 open 만 기다리고 루프는 계속 돈다(`_await_dead` 와 �
   `<workspace>/.agent-cli/sessions/<sid>/web.json` 을 쓰면, **그 중 `pid == 방금 띄운 child pid`**
   인 파일을 찾아 `session_id` 획득. (stdout 파싱보다 견고 — pid 매칭)
 - `await_ready`: web.json 생성 + `/api/health` 200 까지 짧게 폴링(타임아웃).
-- **`start_new_session=True`**: 인스턴스를 보드와 독립된 세션/프로세스 그룹으로 spawn —
-  idle 자가종료·보드 재시작 후 재attach·보드 Ctrl+C 시 비신호(좀비 없음). 명시적 종료는
-  `stop_instance`(web.json 의 pid 로 SIGTERM)로, 삭제 시 rmtree 전에 호출(고아 방지).
+- **`osdep.group_popen_kwargs()`**(POSIX `start_new_session=True`, Windows `CREATE_NEW_PROCESS_GROUP`): 인스턴스를
+  보드와 독립된 세션/프로세스 그룹으로 spawn — idle 자가종료·보드 재시작 후 재attach·보드 Ctrl+C 시 비신호(좀비 없음).
+  명시적 종료는 `stop_instance`(web.json 의 pid 로 `osdep.terminate` — POSIX SIGTERM, Windows Ctrl+Break; 대기 뒤에도
+  남으면 `osdep.kill` — SIGKILL / TerminateProcess)로, 삭제 시 rmtree 전에 호출(고아 방지).
 
 ## 7. status · last_query 유도 (`sessions.py`) — on-disk 통합 계약
 agent-cli 를 수정 안 하므로 **세션 파일을 직접 읽음**(통합 지점):

@@ -10,7 +10,7 @@
   바깥의 검토자는 JSON 으로: `GET /api/case/<n>`, `POST /api/case/<n>/send|note` — 판정은 폼과 같은 `decide` 하나,
   승인·버림은 `/api/` 에 없다(사람의 버튼으로만).
   보드가 `/f/<이름>/…` 를 이리로 넘긴다(앞을 떼고) — 화면의 링크·폼 주소는 `--base-path` 를 단다.
-- 뜨면 흐름 폴더에 `serve.json` `{pid, port}` 을 쓰고, 정상 종료(SIGTERM 포함) 때 지운다. 바퀴마다 자기
+- 뜨면 흐름 폴더에 `serve.json` `{pid, port}` 을 쓰고, 정상 종료(끝내라는 요청 — POSIX SIGTERM, Windows Ctrl+Break — 포함) 때 지운다. 바퀴마다 자기
   `flow.json` 을 보고, 없으면(지워졌거나 .trash 로 옮겨졌다) 스스로 끝난다.
 
 `state/started` 가 "배차를 도는가" 의 스위치다. 없으면(Stopped) 방을 깨우지 않는다 — 화면과 사람의 명령은 된다.
@@ -26,16 +26,17 @@ import argparse
 import json
 import os
 import re
-import signal
 import sys
 import tempfile
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from agent_board import osdep
 from agent_board.flow.definition import FLOW_FILE, HUMAN, is_note, picture
 from agent_board.flow.dispatch import (
     WAKE,
@@ -286,16 +287,17 @@ class Instance:
             )  # 깨운 때 = 깨우기 요청이 돌아온 때
         return f"Woke #{case} {step}"
 
-    def loop(self) -> None:
+    def loop(self, end: Callable[[], None]) -> None:
+        """배차 바퀴 — 데몬 스레드에서 돈다. ``end`` 는 메인 스레드의 서버를 멈추는 함수(``server.shutdown``)."""
         while True:
             if not (self.dir / FLOW_FILE).is_file():
                 # 흐름이 지워졌다(Delete flow 가 .trash 로 옮겼거나 손으로 지웠다) — 인스턴스도 끝난다.
-                # SIGTERM 과 같은 길(main 의 finally 가 serve.json 을 치운다)
+                # 서버를 멈추면 main 의 serve_forever 가 돌아오고 finally 가 serve.json 을 치운다(종료 코드 0)
                 print(
                     f"{time.strftime('%m-%d %H:%M:%S')} {FLOW_FILE} is gone; ending",
                     flush=True,
                 )
-                os.kill(os.getpid(), signal.SIGTERM)
+                end()
                 return
             try:
                 said = self.lap()
@@ -715,12 +717,13 @@ def main(args: list[str]) -> None:
     server = ThreadingHTTPServer(("127.0.0.1", opts.port), handler_for(inst))
     port = server.server_address[1]
     marker = inst.dir / "serve.json"
-    # SIGTERM 도 정상 종료로 — serve.json 을 지우고 끝난다. 쓰기 전에 잡아 두고, 쓴 뒤의 모든 것을 try 안에
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # 끝내라는 요청(POSIX SIGTERM, Windows Ctrl+Break)도 정상 종료로 — serve.json 을 지우고 끝난다. 쓰기 전에 잡아
+    # 두고, 쓴 뒤의 모든 것을 try 안에
+    osdep.on_terminate(lambda *_: sys.exit(0))
     try:
         marker.write_text(json.dumps({"pid": os.getpid(), "port": port}))
         print(f"{inst.name}: listening on http://127.0.0.1:{port}", flush=True)
-        threading.Thread(target=inst.loop, daemon=True).start()
+        threading.Thread(target=inst.loop, args=(server.shutdown,), daemon=True).start()
         server.serve_forever()
     finally:
         marker.unlink(missing_ok=True)

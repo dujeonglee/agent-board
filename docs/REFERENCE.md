@@ -101,6 +101,9 @@ agent-cli 는 **외부 CLI 로만 호출**하며 수정하지 않는다.
   이미 새로 spawn 하므로).
 - **Keep**(force-active): 접속자 0 이어도 인스턴스를 살려둠(idle 종료 방지).
 - **🗑 삭제**: 글 + 인스턴스 종료 + 워크스페이스 삭제.
+- 인스턴스 종료는 끝내라는 요청 — Linux·macOS 는 SIGTERM, Windows 는 Ctrl+Break(방·흐름 인스턴스는 보드의 콘솔에
+  붙어 있다). 기다려도 남으면 강제로 끝낸다(SIGKILL / TerminateProcess). Windows 에서는 보드가 시작할 때 시작 배너 뒤에
+  그 사실을 알리는 영어 한 줄을 찍는다(문장은 `agent_board/osdep/windows.py` 의 `console_note` 한 곳).
 - 방 제목: agent-cli ≥ 10.71.0 이면 글의 **제목(topic)을 `--title` 로 넘겨** 방의 헤더 첫
   자리·브라우저 탭(`<제목> · agent-cli`)·배너에 보인다. 제목의 주인은 글이고 spawn 마다
   넘기므로, 제목을 바꾸면 다음 🔄 재시작에 들어온다 — 떠 있는 방엔 쓰지 않는다(거울 규칙).
