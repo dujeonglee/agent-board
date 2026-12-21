@@ -241,7 +241,7 @@ def discover_session_id_by_pid(workspace: Path, pid: int) -> str | None:
             info = json.loads(wj.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             continue
-        if info.get("pid") == pid:
+        if info.get("pid") and osdep.spawned(pid, info["pid"]):
             return info.get("session_id")
     return None
 

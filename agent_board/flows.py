@@ -123,7 +123,7 @@ class Flows:
         deadline = time.monotonic() + READY_S
         while time.monotonic() < deadline:
             got = self.running(name)
-            if got and got["pid"] == proc.pid:
+            if got and osdep.spawned(proc.pid, got["pid"]):
                 return got
             if proc.poll() is not None:
                 break
