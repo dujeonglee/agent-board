@@ -9,9 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import shutil
-import signal
 import time
 
 import pytest
@@ -57,7 +54,7 @@ def _pid(bench: Bench) -> int | None:
 
 def _kill(pid: int) -> None:
     try:
-        os.kill(pid, signal.SIGTERM)
+        osdep.terminate(pid)
     except ProcessLookupError:
         return
     deadline = time.monotonic() + 10
@@ -95,7 +92,7 @@ def test_the_folders_are_the_list(tmp_path, bench):
     assert row["steps"] == ["write", "review", "check", "you"]
     assert row["sentence"] == "Stopped"
     _kill(_pid(bench))
-    shutil.rmtree(bench.dir)
+    osdep.remove_tree(bench.dir)
     assert c.get("/api/flows").json() == []
 
 

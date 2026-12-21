@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from agent_board import osdep
 from agent_board.config import Config
 from agent_board.ids import ID_LENGTH, new_post_id
 
@@ -50,6 +51,7 @@ def _free_id(conn: sqlite3.Connection, root: Path) -> str:
 
 
 def main() -> int:
+    osdep.utf8_stdio()  # argparse 의 도움말보다 먼저(Windows — POSIX 는 아무것도 하지 않는다)
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true", help="actually migrate")
     args = ap.parse_args()
