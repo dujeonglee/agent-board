@@ -156,7 +156,7 @@ class Instance:
         with tempfile.TemporaryDirectory() as tmp:
             extra = []
             if note.strip():
-                (Path(tmp) / "note.md").write_text(note)
+                (Path(tmp) / "note.md").write_text(note, encoding=osdep.TEXT_ENCODING)
                 extra.append(str(Path(tmp) / "note.md"))
             out = command(self.name, *args, *extra, step=HUMAN, case=case)
         self.wake.set()  # 건이 움직였다 — 바퀴가 곧바로 본다

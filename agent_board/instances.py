@@ -43,6 +43,7 @@ def cli_version(agent_cli_bin: str) -> str | None:
             [agent_cli_bin, "--version"],
             capture_output=True,
             text=True,
+            encoding=osdep.TEXT_ENCODING,
             timeout=5,
             check=False,
         )

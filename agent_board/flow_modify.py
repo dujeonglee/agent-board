@@ -24,6 +24,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from agent_board import osdep
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE, MODEL, problem
 from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
@@ -138,6 +139,7 @@ def step_text(config: Config, name: str, step: str) -> str:
         cwd=config.flows_root / name,
         capture_output=True,
         text=True,
+        encoding=osdep.TEXT_ENCODING,
         check=False,
     )
     if out.returncode != 0:

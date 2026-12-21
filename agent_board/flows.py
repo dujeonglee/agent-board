@@ -38,7 +38,11 @@ READY_S = 20.0  # 띄운 인스턴스가 serve.json 을 쓰고 답하기까지 �
 def _last_line(log: Path) -> str:
     try:
         lines = [
-            x.strip() for x in log.read_text(errors="replace").splitlines() if x.strip()
+            x.strip()
+            for x in log.read_text(
+                encoding=osdep.TEXT_ENCODING, errors="replace"
+            ).splitlines()
+            if x.strip()
         ]
     except OSError:
         lines = []

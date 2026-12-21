@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 from string import Template
 
+from agent_board import osdep
 from agent_board.flow.definition import (
     CLOSED,
     FLOW_FILE,
@@ -98,7 +99,7 @@ def usage(state: str) -> str:
 
 def body_of(path: str) -> str:
     try:
-        text = Path(path).read_text().strip()
+        text = Path(path).read_text(encoding=osdep.TEXT_ENCODING).strip()
     except OSError as e:
         die(f"cannot read {path}: {e}")
     if not text:

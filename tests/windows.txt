@@ -32,3 +32,4 @@ tests/test_console_note.py
 # 목록 밖: test_flow_serve_end·test_flows(흐름 명령의 출력 인코딩 cp949 — 인코딩 묶음에서 더한다).
 # test_instance_stop 은 절대 넣지 않는다 — 새 그룹으로 띄우지 않은 자식에 Ctrl+Break 를 보내 보낸 쪽(pytest)이 받고
 # 전체 실행이 ^C 로 끊긴다(VM 실측 2026-12-21).
+tests/test_stdio_utf8.py

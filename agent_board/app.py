@@ -1341,6 +1341,7 @@ def create_app(
 
 
 def main() -> None:  # pragma: no cover
+    osdep.utf8_stdio()  # 무엇을 찍기 전에(Windows — POSIX 는 아무것도 하지 않는다)
     import os
 
     import uvicorn

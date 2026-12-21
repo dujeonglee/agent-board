@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from agent_board import osdep
 from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, SHARED_DIR, STEP_ENV
 
 WAKE = "Read STEP.md and run one cycle."
@@ -104,6 +105,7 @@ def command(
         cwd=flow_dir(name),
         capture_output=True,
         text=True,
+        encoding=osdep.TEXT_ENCODING,
         check=False,
     )
 

@@ -1,4 +1,4 @@
-"""Windows 구현 — 파일 잠금(`try_lock`), 시작 안내(`console_note`), 프로세스(`pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`).
+"""Windows 구현 — 글자 입출력의 인코딩(`TEXT_ENCODING`)·표준 입출력(`utf8_stdio`), 파일 잠금(`try_lock`), 시작 안내(`console_note`), 프로세스(`pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`).
 
 끝내라는 요청은 Ctrl+Break 다(``CTRL_BREAK_EVENT`` → 받는 쪽의 ``SIGBREAK`` 처리기). 방·흐름 인스턴스는 새 콘솔
 프로세스 그룹으로 띄우고 보드의 콘솔에 붙여 둔다 — ``DETACHED_PROCESS``·``CREATE_NO_WINDOW`` 로 띄우면 Ctrl+Break 가
@@ -15,7 +15,12 @@ import msvcrt
 import os
 import signal
 import subprocess
+import sys
 from ctypes import wintypes
+
+#: 글자 입출력의 인코딩 — 다른 프로그램(agent-cli·흐름 엔진)의 출력과 남이 쓴 글. 두 프로그램 모두 진입점에서
+#: `utf8_stdio` 를 불러 UTF-8 로 내므로 UTF-8 로 읽는다(로캘 cp949 로 읽으면 깨진다). agent-cli 의 값과 같다.
+TEXT_ENCODING = "utf-8"
 
 
 class _OVERLAPPED(ctypes.Structure):
@@ -150,3 +155,13 @@ def console_note() -> str | None:
         "Rooms and flows run attached to this console window. Closing the window "
         "ends them at once, skipping their shutdown; stop them from the board first."
     )
+
+
+def utf8_stdio() -> None:
+    """표준 입출력을 UTF-8 로 — 파일·파이프로 이어진 stdin·stdout·stderr 는 로캘(cp949 등)이라 "—"·한글이
+    ``UnicodeEncodeError`` 를 낸다(흐름 엔진의 ``print`` 가 rc 1 로 끝났다 — VM 실측). ``reconfigure`` 가 있는 것만
+    (테스트의 캡처 객체에는 없다), ``errors`` 는 그대로. agent-cli 의 ``utf8_stdio`` 와 같다."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")

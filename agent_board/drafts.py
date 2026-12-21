@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 from string import Template
 
+from agent_board import osdep
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE, HUMAN, destinations, problem
 from agent_board.flow_env import SHARED_DIR
@@ -187,6 +188,7 @@ def write_prompt(config: Config, i: int) -> str:
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
+                encoding=osdep.TEXT_ENCODING,
                 timeout=WRITE_S,
                 check=False,
             )
