@@ -300,7 +300,7 @@ def spawn(config: Config, post: Post, *, port: int, token: str) -> subprocess.Po
     env = None
     if post.flow:
         env = room_env(config.flows_root, config.flow_bin, post.flow)
-    logf = log_path.open("a", encoding="utf-8")
+    logf = log_path.open("a", encoding="utf-8", newline="\n")
     try:
         return subprocess.Popen(
             cmd,

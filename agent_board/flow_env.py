@@ -31,8 +31,8 @@ def write_command(bin_dir: Path) -> Path:
     bin_dir.mkdir(parents=True, exist_ok=True)
     exe = bin_dir / "flow"
     text = f'#!/bin/sh\nexec "{sys.executable}" -m agent_board.flow "$@"\n'
-    if not exe.is_file() or exe.read_text() != text:
-        exe.write_text(text)
+    if not exe.is_file() or exe.read_text(encoding="utf-8") != text:
+        exe.write_text(text, encoding="utf-8", newline="\n")
     exe.chmod(0o755)
     return bin_dir
 

@@ -138,7 +138,7 @@ def new_room(url: str, name: str, step: str, case: int) -> int:
     text = command(name, "step-text", step=step)
     if text.returncode != 0:
         raise RoomError(text.stderr.strip().removeprefix("flow: "))
-    (ws / "STEP.md").write_text(text.stdout)
+    (ws / "STEP.md").write_text(text.stdout, encoding="utf-8", newline="\n")
     board(url, "POST", f"/api/posts/{post_id}/open")
     deadline = time.monotonic() + READY_S
     while time.monotonic() < deadline:

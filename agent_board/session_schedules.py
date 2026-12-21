@@ -107,7 +107,7 @@ def _write(path: Path, rows: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".schedules-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"v": 1, "schedules": rows}, f, ensure_ascii=False, indent=1)
         os.replace(tmp, path)
     except BaseException:

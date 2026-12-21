@@ -49,7 +49,7 @@ def _files(config: Config) -> dict[str, tuple[Path, bool]]:
 def _row(name: str, path: Path, mine: bool) -> dict:
     """목록의 한 줄 — 이름, 내 것인가, 설명, 단계 이름들, 문제 문장(없으면 None), 고를 수 있으면 정의."""
     try:
-        raw = json.loads(path.read_text())
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raw = None
     steps = raw.get("steps") if isinstance(raw, dict) else None
@@ -94,7 +94,9 @@ def listing(config: Config) -> list[dict]:
 
 def save_flow(config: Config, name: str) -> Path:
     """흐름 ``name`` 을 내 프리셋 ``<name>.json`` 으로 — ``flow.json`` 에서 이름과 모델 단계의 서버·모델을 뺀다. 있으면 덮어쓴다."""
-    flow = json.loads((config.flows_root / name / FLOW_FILE).read_text())
+    flow = json.loads(
+        (config.flows_root / name / FLOW_FILE).read_text(encoding="utf-8")
+    )
     flow.pop("name", None)
     flow["steps"] = [
         {k: v for k, v in s.items() if k not in _FILLED} if s.get("by") == MODEL else s
@@ -103,7 +105,11 @@ def save_flow(config: Config, name: str) -> Path:
     folder = yours(config)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{name}{SUFFIX}"
-    target.write_text(json.dumps(flow, indent=2, ensure_ascii=False) + "\n")
+    target.write_text(
+        json.dumps(flow, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     return target
 
 
