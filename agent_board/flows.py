@@ -204,7 +204,7 @@ class Flows:
     def to_trash(self, name: str) -> Path:
         """흐름의 폴더를 ``flows/.trash/<이름>-<날짜시각>/`` 로 옮긴다 — 장부·공용 폴더가 그 안에 남아 되옮기면 돌아온다."""
         dest = trash_place(self.config.flows_root, name)
-        self.folder(name).rename(dest)
+        osdep.replace(self.folder(name), dest)
         return dest
 
     async def aclose(self) -> None:

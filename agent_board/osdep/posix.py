@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import fcntl
 import os
+import shutil
 import signal
+import socket
 import subprocess
 
 #: 글자 입출력의 인코딩 — 다른 프로그램(agent-cli·흐름 엔진)의 출력과 남이 쓴 글을 읽고, 그것과 짝인 글을 쓸 때 넘긴다.
@@ -88,3 +90,22 @@ def console_note() -> str | None:
 
 def utf8_stdio() -> None:
     """표준 입출력을 UTF-8 로 — POSIX 는 아무것도 하지 않는다(로캘을 그대로 쓴다)."""
+
+
+def remove_tree(path: str | os.PathLike) -> None:
+    """폴더를 통째로 — 지울 수 있는 만큼 지우고 오류는 삼킨다(못 지운 것은 남는다). (옛 자리: ``app.py`` 의 글 지우기·복제
+    되돌리기, ``drafts.py`` 의 초안 버리기·임시 폴더의 ``shutil.rmtree(…, ignore_errors=True)``)"""
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def replace(src: str | os.PathLike, dst: str | os.PathLike) -> None:
+    """``src`` 를 ``dst`` 로 바꿔 넣는다(옮긴다) — 한 번, 실패하면 그 예외를 그대로. POSIX 의 ``os.replace`` 와
+    ``os.rename``(``Path.replace``·``Path.rename``)은 같은 ``rename(2)`` 다. (옛 자리: ``admin``·``session_schedules`` 의
+    ``os.replace``, ``drafts``·``flow_modify`` 의 ``Path.replace``, ``flows``·``presets``·``clone`` 의 ``Path.rename``)"""
+    os.replace(src, dst)
+
+
+def prepare_listener(sock: socket.socket) -> None:
+    """바인드해 볼 소켓의 옵션 — ``SO_REUSEADDR``: TIME_WAIT 에 남은 포트를 다시 잡는다(누가 듣고 있는 포트는 OS 가
+    거절한다). (옛 자리: ``app.pick_board_port``·``instances.pick_free_port`` 의 ``setsockopt``)"""
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

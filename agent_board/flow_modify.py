@@ -115,7 +115,7 @@ def save(config: Config, name: str, flow: dict) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    part.replace(target)
+    osdep.replace(part, target)
 
 
 def settings(step: dict) -> tuple[str, str, str]:

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from agent_board import osdep
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE, MODEL, problem
 from agent_board.flow_env import PRESETS_DIR
@@ -122,5 +123,5 @@ def discard(config: Config, name: str) -> Path:
     if not mine:
         raise PresetProblem(f"{name} comes with the board and cannot be deleted.")
     dest = Path(f"{trash_place(config.flows_root, name)}{SUFFIX}")
-    path.rename(dest)
+    osdep.replace(path, dest)
     return dest

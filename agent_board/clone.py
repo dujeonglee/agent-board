@@ -25,6 +25,8 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 
+from agent_board import osdep
+
 #: 진행 콜백 ``progress(files_done, bytes_done, current_rel)`` (v1.42.0) — 복제 작업이
 #: 메모리 상태를 갱신하고 모달·카드가 250 ms 폴링으로 읽는다.
 Progress = Callable[[int, int, "str | None"], None]
@@ -359,7 +361,7 @@ def _remap_session(dst_ws: Path, new_sid: str, src_sid: str | None) -> str | Non
         return None
     new = sessions_dir / new_sid
     if old.name != new_sid:
-        old.rename(new)
+        osdep.replace(old, new)
     # 사이드카가 dir-복사 ignore 를 우회해 들어왔을 경우 대비 재삭제.
     for name in _SIDECAR_EXCLUDE:
         p = new / name

@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
 import sys
 import threading
 import time
@@ -101,7 +100,7 @@ def pick_board_port(host: str, preferred: int) -> int:
                 if c.connect_ex((probe_host, candidate)) == 0:
                     continue
         with socket.socket() as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            osdep.prepare_listener(s)
             try:
                 s.bind((host, candidate))
             except OSError:
@@ -1218,7 +1217,7 @@ def create_app(
         def rollback() -> None:
             wsr = ws.resolve()
             if config.workspaces_root in wsr.parents and wsr.is_dir():
-                shutil.rmtree(wsr, ignore_errors=True)
+                osdep.remove_tree(wsr)
             if store.get(post_id) is not None:
                 store.delete(post_id)
 
@@ -1286,7 +1285,7 @@ def create_app(
         ws = config.workspace_for(post_id).resolve()
         # safety: only ever remove a board-owned dir under the workspaces root
         if config.workspaces_root in ws.parents and ws.is_dir():
-            shutil.rmtree(ws, ignore_errors=True)
+            osdep.remove_tree(ws)
         store.delete(post_id)
         return JSONResponse({"deleted": post_id})
 

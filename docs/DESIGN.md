@@ -74,6 +74,9 @@ agent_board/
 > 방·흐름 인스턴스가 적은 pid(web.json·serve.json)는 Windows venv 에서 런처가 띄운 진짜 프로세스의 것이라 `Popen.pid`
 > (런처, 그룹 우두머리)와 다르다 — `terminate` 는 그 pid 의 우두머리를 찾아 Ctrl+Break 를 보내고, "내가 띄운 것인가"
 > 는 `osdep.spawned(popen_pid, pid)`(POSIX `==`, Windows 우두머리 `==`)로 본다(v1.61.4).
+> 폴더 지우기는 `osdep.remove_tree`(지울 수 있는 만큼 지우고 오류는 삼킨다 — Windows 는 읽기 전용 표시를 지우고 쥔
+> 프로세스가 놓기를 잠시 기다린다), 원자 쓰기와 폴더 옮기기는 `osdep.replace`(Windows 는 `PermissionError` 면 다시),
+> 빈 포트를 고르는 시험 바인드는 `osdep.prepare_listener`(POSIX `SO_REUSEADDR`, Windows `SO_EXCLUSIVEADDRUSE`)(v1.61.6).
 > 글자 입출력(v1.61.3, agent-cli 와 같은 규칙): 보드가 쓰고 읽는 파일·agent-cli 가 쓴 파일·딸려 온 글은 언제나
 > `encoding="utf-8"`, 다른 프로그램(agent-cli·흐름 엔진)의 출력과 남이 쓴 글은 `osdep.TEXT_ENCODING`(POSIX None = 로캘,
 > Windows `"utf-8"`). 글자 모드로 쓰는 곳은 모두 `newline="\n"`(Windows 에서도 LF). 두 진입점(`agent-board`,
