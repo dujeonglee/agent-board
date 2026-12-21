@@ -19,6 +19,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from agent_board import osdep
+
 log = logging.getLogger("agent_board.session_schedules")
 
 _NAME = "schedules.json"
@@ -109,7 +111,7 @@ def _write(path: Path, rows: list[dict]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"v": 1, "schedules": rows}, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, path)
+        osdep.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

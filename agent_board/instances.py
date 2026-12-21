@@ -136,7 +136,7 @@ def pick_free_port(
     for _ in range(50):
         s = socket.socket()
         try:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            osdep.prepare_listener(s)
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         finally:
@@ -149,7 +149,7 @@ def pick_free_port(
             continue
         s = socket.socket()
         try:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            osdep.prepare_listener(s)
             s.bind(("127.0.0.1", port))
             return port
         except OSError:

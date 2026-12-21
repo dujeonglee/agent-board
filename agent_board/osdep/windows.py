@@ -1,4 +1,5 @@
-"""Windows 구현 — 글자 입출력의 인코딩(`TEXT_ENCODING`)·표준 입출력(`utf8_stdio`), 파일 잠금(`try_lock`), 시작 안내(`console_note`), 프로세스(`pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`·`spawned`).
+"""Windows 구현 — 글자 입출력의 인코딩(`TEXT_ENCODING`)·표준 입출력(`utf8_stdio`), 파일 잠금(`try_lock`), 시작 안내(`console_note`), 프로세스(`pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`·`spawned`), 폴더 지우기·바꿔 넣기·듣는
+소켓(`remove_tree`·`replace`·`prepare_listener`).
 
 끝내라는 요청은 Ctrl+Break 다(``CTRL_BREAK_EVENT`` → 받는 쪽의 ``SIGBREAK`` 처리기). 방·흐름 인스턴스는 새 콘솔
 프로세스 그룹으로 띄우고 보드의 콘솔에 붙여 둔다 — ``DETACHED_PROCESS``·``CREATE_NO_WINDOW`` 로 띄우면 Ctrl+Break 가
@@ -13,9 +14,13 @@ from __future__ import annotations
 import ctypes
 import msvcrt
 import os
+import shutil
 import signal
+import socket
+import stat
 import subprocess
 import sys
+import time
 from ctypes import wintypes
 
 #: 글자 입출력의 인코딩 — 다른 프로그램(agent-cli·흐름 엔진)의 출력과 남이 쓴 글. 두 프로그램 모두 진입점에서
@@ -255,3 +260,72 @@ def _leader(pid: int) -> int:
         if born_parent is None or born_child is None or born_parent > born_child:
             return pid
         pid = parent
+
+
+#: 지우기·바꿔 넣기를 다시 해 보는 횟수와 간격(초). Windows 는 다른 프로세스가 연 파일·작업 폴더(cwd)를 지우거나
+#: 덮지 못한다(``PermissionError`` — WinError 5·32). 방·흐름 인스턴스를 멈춘 직후에는 venv 런처(``agent-cli.exe``·
+#: ``python.exe``)가 진짜 프로세스보다 조금 늦게 끝나며 작업 폴더를 cwd 로 쥐고 있다 — 그 찰나가 지나가기를 기다린다.
+_REPLACE_TRIES = 20
+_REPLACE_WAIT = 0.02
+_REMOVE_TRIES = 20
+_REMOVE_WAIT = 0.1
+
+
+def _long_path(path: str | os.PathLike) -> str:
+    """``\\\\?\\`` 접두가 붙은 절대 경로 — 이름을 장치·끝의 점으로 풀지 않고 그대로, 260자를 넘어도 연다. UNC 는
+    ``\\\\?\\UNC\\``. ``os.path.abspath`` 는 쓰지 않는다(Win32 의 풀이가 ``…\\NUL`` 을 장치로 바꾼다 — agent-cli VM 실측).
+    agent-cli ``osdep/windows.py`` 의 ``_long_path`` 와 같다."""
+    full = os.fspath(path)
+    if full.startswith("\\\\?\\"):
+        return full
+    if not os.path.isabs(full):
+        full = os.path.join(os.getcwd(), full)
+    full = os.path.normpath(full)
+    if full.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + full[2:]
+    return "\\\\?\\" + full
+
+
+def remove_tree(path: str | os.PathLike) -> None:
+    """폴더를 통째로 — 지울 수 있는 만큼 지우고 오류는 삼킨다(못 지운 것은 남는다 — POSIX 와 같은 약속). 그 전에 두
+    가지를 더 한다: 읽기 전용 파일(Git for Windows 의 ``.git/objects``)은 Windows 에서 지울 수 없어 ``PermissionError``
+    면 남은 트리의 읽기 전용 표시를 지우고, 다른 프로세스가 쥔 파일·폴더면 짧게 기다렸다 다시 한다(`_REMOVE_TRIES`).
+    경로는 ``\\\\?\\`` 접두로 연다(agent-cli 의 ``remove_tree`` 와 같은 방식 — 그쪽은 오류를 올린다)."""
+    target = _long_path(path)
+    for _ in range(_REMOVE_TRIES):
+        try:
+            shutil.rmtree(target)
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            for root, dirs, files in os.walk(target):
+                for name in dirs + files:
+                    try:  # 그 사이에 사라졌거나 못 바꾸면 그 하나는 넘어간다 — 오류를 삼키는 약속 안
+                        os.chmod(os.path.join(root, name), stat.S_IREAD | stat.S_IWRITE)
+                    except OSError:
+                        pass
+            time.sleep(_REMOVE_WAIT)
+        except OSError:
+            break
+    shutil.rmtree(target, ignore_errors=True)
+
+
+def replace(src: str | os.PathLike, dst: str | os.PathLike) -> None:
+    """``src`` 를 ``dst`` 로 바꿔 넣는다(옮긴다) — ``PermissionError`` 면 짧게 기다렸다 다시, 끝까지 안 되면 그 예외를
+    그대로. 다른 예외는 다시 하지 않는다(agent-cli 의 ``replace`` 와 같다). ``os.replace`` 는 ``dst`` 가 있는 파일이면
+    덮는다 — Windows 의 ``os.rename`` 은 거절한다. 부르는 자리의 ``dst`` 는 덮을 파일이거나 아직 없는 이름이다."""
+    for _ in range(_REPLACE_TRIES - 1):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            time.sleep(_REPLACE_WAIT)
+    os.replace(src, dst)
+
+
+def prepare_listener(sock: socket.socket) -> None:
+    """바인드해 볼 소켓의 옵션 — ``SO_EXCLUSIVEADDRUSE``. Windows 의 ``SO_REUSEADDR`` 는 다른 프로세스가 듣는 포트에도
+    바인드를 허락해, 빈 포트를 고르는 시험 바인드가 쓰는 중인 포트를 "비었다" 고 했다(agent-cli 실측). agent-cli 의
+    ``prepare_listener`` 와 같다."""
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)

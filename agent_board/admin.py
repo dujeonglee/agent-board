@@ -37,7 +37,7 @@ from pathlib import Path
 
 import requests
 
-from agent_board import models_registry
+from agent_board import models_registry, osdep
 
 DEFAULT_CONFIG_JSON = Path.home() / ".agent-cli" / "config.json"
 
@@ -200,7 +200,7 @@ def _atomic_write_json(path: Path, data: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
             f.write("\n")
-        os.replace(tmp, path)
+        osdep.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -61,7 +60,7 @@ def save(config: Config, flow: dict) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    part.replace(target)
+    osdep.replace(part, target)
 
 
 def check(config: Config, flow: dict) -> str | None:
@@ -73,7 +72,7 @@ def check(config: Config, flow: dict) -> str | None:
 
 
 def discard(config: Config) -> None:
-    shutil.rmtree(config.flows_root / DRAFT, ignore_errors=True)
+    osdep.remove_tree(config.flows_root / DRAFT)
 
 
 def create(config: Config) -> str:
@@ -217,4 +216,4 @@ def write_prompt(config: Config, i: int) -> str:
             )
         return text
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        osdep.remove_tree(work)
