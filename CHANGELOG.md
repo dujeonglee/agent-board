@@ -4,8 +4,8 @@
 
 > **Windows 4단계 인코딩 묶음 — 글자 입출력의 인코딩과 줄바꿈을 정한다(agent-cli 와 같은 규칙).** 보드가 쓰고 읽는
 > 파일·agent-cli 가 쓴 파일·딸려 온 글은 언제나 UTF-8, 다른 프로그램의 출력은 OS 의 값(`osdep.TEXT_ENCODING`), 보드가
-> 쓰는 글자 파일은 언제나 LF. Windows 에서 보드가 뜨고(시작 배너가 cp949 에서 죽지 않는다) 흐름 엔진의 출력이 깨지지
-> 않는다. 보드는 아직 Windows 를 공식 지원하지 않는다. agent-cli 는 바뀌지 않는다.
+> 쓰는 글자 파일은 언제나 LF. Windows 에서 보드가 뜬다(시작 배너가 cp949 에서 죽지 않는다 — VM 확인). 흐름 엔진의
+> 출력(cp949 `UnicodeEncodeError` 로 rc 1 이던 것)도 같은 진입점 처리로 UTF-8 이 된다(VM 확인 전). 보드는 아직 Windows 를 공식 지원하지 않는다. agent-cli 는 바뀌지 않는다.
 
 ### Added
 
