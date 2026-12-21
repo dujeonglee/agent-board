@@ -48,7 +48,7 @@ tests/test_clone_rewrite.py
 tests/test_flow_serve.py
 # v1.61.7 후보(VM 확인 전): TestCloneSymlinks 의 링크 대상 비교를 고친 파일
 tests/test_app.py
-# v1.61.8 후보(VM 확인 전): 스크립트의 표준 입출력, 시험의 경로 구분자·순서 의존·멈추고 지우기를 고친 파일
+# v1.61.8: 스크립트의 표준 입출력, 시험의 경로 구분자·순서 의존·멈추고 지우기를 고친 파일
 tests/test_packaging.py
 tests/test_session_schedules.py
 tests/test_flows.py
