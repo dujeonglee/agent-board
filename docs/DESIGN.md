@@ -67,7 +67,7 @@ agent_board/
 > 골라 재수출한다. 두 구현은 같은 이름·같은 인자 모양이다(`tests/test_osdep_parity.py`, AST 로 읽음), Linux·macOS 에서
 > 재수출은 `posix` 의 객체 그대로다(`tests/test_osdep_selects.py`). 이름은 실제로 부르는 것만 더한다. 정책(문구·유예)은
 > 부르는 쪽에 남는다. Windows 에서 돌릴 테스트 파일은 `tests/windows.txt` 에 적고, CI 의 windows 작업이 그 목록만 돈다.
-> 이름(v1.61.2): `try_lock`(보드 한 개 잠금), `pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`(방·흐름
+> 이름(v1.61.2): `try_lock`(보드 한 개 잠금), `console_note`(시작 배너 뒤 한 줄 — POSIX 는 없음), `pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`(방·흐름
 > 인스턴스). 끝내라는 요청은 POSIX SIGTERM, Windows Ctrl+Break(받는 쪽 `SIGBREAK`) — Windows 에서 방·흐름 인스턴스는
 > 새 콘솔 프로세스 그룹으로 보드의 콘솔에 붙어 있다(`DETACHED_PROCESS`·`CREATE_NO_WINDOW` 면 Ctrl+Break 가 닿지 않는다).
 > `terminate`·`kill` 은 없거나 끝난 pid 에 두 OS 모두 `ProcessLookupError` 다.

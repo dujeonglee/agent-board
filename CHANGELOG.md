@@ -12,7 +12,9 @@
   없다), `group_popen_kwargs`(POSIX `start_new_session`, Windows `CREATE_NEW_PROCESS_GROUP`), `terminate`(SIGTERM /
   Ctrl+Break), `kill`(SIGKILL / `TerminateProcess`), `on_terminate`(SIGTERM / `SIGBREAK` 처리기). `terminate`·`kill` 은 없거나
   끝난 pid 에 두 OS 모두 `ProcessLookupError`.
-- 테스트: `test_osdep_process`(실제 자식으로 처리기·강제 종료·끝난 pid·없는 pid — 두 OS 같은 시험), `test_flow_serve_end`
+- Windows 에서 보드가 시작할 때 시작 배너 뒤에 한 줄 — `Rooms and flows run attached to this console window: closing the
+  window stops them (Ctrl+C stops only the board).` (`osdep.console_note`, POSIX 는 None 이라 배너가 지금과 같다).
+- 테스트: `test_console_note`(POSIX 는 None, Windows 문장은 영어), `test_osdep_process`(실제 자식으로 처리기·강제 종료·끝난 pid·없는 pid — 두 OS 같은 시험), `test_flow_serve_end`
   (흐름 인스턴스가 `flow.json` 이 사라지면 종료 코드 0·한 줄·`serve.json` 지움). 둘 다 `tests/windows.txt` 에.
 
 ### Changed
