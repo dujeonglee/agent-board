@@ -69,9 +69,16 @@ def kill(pid: int) -> None:
     os.kill(pid, signal.SIGKILL)
 
 
-def on_terminate(handler) -> None:
-    """`terminate` 를 받았을 때 돌 처리기를 건다. (옛 자리: ``flow/serve.py`` 의 ``signal.signal(signal.SIGTERM, …)``)"""
-    signal.signal(signal.SIGTERM, handler)
+def on_terminate(handler):
+    """`terminate` 를 받았을 때 돌 처리기를 건다 — 이전 처리기를 돌려준다. (옛 자리: ``flow/serve.py`` 의
+    ``signal.signal(signal.SIGTERM, …)``)"""
+    return signal.signal(signal.SIGTERM, handler)
+
+
+def spawned(popen_pid: int, pid: int) -> bool:
+    """``pid``(자식이 스스로 적은 자기 pid — web.json·serve.json)가 우리가 띄운 ``popen_pid`` 의 것인가.
+    (옛 자리: ``flows.spawn``·``instances.discover_session_id_by_pid`` 의 ``==``)"""
+    return popen_pid == pid
 
 
 def console_note() -> str | None:

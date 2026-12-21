@@ -30,10 +30,9 @@ tests/test_ui_english.py
 tests/test_osdep_process.py
 tests/test_console_note.py
 tests/test_flow_serve_end.py
+tests/test_osdep_launcher.py
 # test_instance_stop 은 절대 넣지 않는다 — 새 그룹으로 띄우지 않은 자식에 Ctrl+Break 를 보내 보낸 쪽(pytest)이 받고
 # 전체 실행이 ^C 로 끊긴다(VM 실측 2026-12-21).
 # 인코딩 묶음: 표준 입출력·글자 입출력의 인코딩
 tests/test_stdio_utf8.py
 tests/test_osdep_guard.py
-# 아직 목록 밖(VM 실측 2026-12-21, 파일마다 일부 실패): test_flows·test_flow_engine·test_flow_serve·test_flow_draft·
-# test_flow_modify·test_knobs_spec·test_endpoints — 런처 pid(다음 판), 시험이 UTF-8 출력을 로캘로 읽음, `#!/bin/sh` 가짜 실행 파일.
