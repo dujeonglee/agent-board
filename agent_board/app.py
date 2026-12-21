@@ -837,7 +837,9 @@ def create_app(
                     texts[step["name"]] = await asyncio.to_thread(
                         flow_modify.step_text, config, name, step["name"]
                     )
-                (ws / "STEP.md").write_text(texts[step["name"]])
+                (ws / "STEP.md").write_text(
+                    texts[step["name"]], encoding="utf-8", newline="\n"
+                )
             if flow_modify.differs(post_endpoint(config, post), post.knobs, step):
                 await asyncio.to_thread(
                     instances.stop_instance, ws, post.session_id, wait_s=8.0
@@ -1341,6 +1343,7 @@ def create_app(
 
 
 def main() -> None:  # pragma: no cover
+    osdep.utf8_stdio()  # 무엇을 찍기 전에(Windows — POSIX 는 아무것도 하지 않는다)
     import os
 
     import uvicorn
@@ -1352,7 +1355,9 @@ def main() -> None:  # pragma: no cover
     lock_fd = acquire_singleton_lock(config.data_dir)
     if lock_fd is None:
         try:
-            holder = (config.data_dir / "board.lock").read_text().strip()
+            holder = (
+                (config.data_dir / "board.lock").read_text(encoding="utf-8").strip()
+            )
         except OSError:
             holder = ""
         print(

@@ -38,7 +38,11 @@ READY_S = 20.0  # 띄운 인스턴스가 serve.json 을 쓰고 답하기까지 �
 def _last_line(log: Path) -> str:
     try:
         lines = [
-            x.strip() for x in log.read_text(errors="replace").splitlines() if x.strip()
+            x.strip()
+            for x in log.read_text(
+                encoding=osdep.TEXT_ENCODING, errors="replace"
+            ).splitlines()
+            if x.strip()
         ]
     except OSError:
         lines = []
@@ -84,7 +88,9 @@ class Flows:
     def running(self, name: str) -> dict | None:
         """살아 있는 인스턴스의 ``{pid, port}`` — serve.json 의 pid 가 살아 있으면. 아니면 None."""
         try:
-            info = json.loads((self.folder(name) / "serve.json").read_text())
+            info = json.loads(
+                (self.folder(name) / "serve.json").read_text(encoding="utf-8")
+            )
         except (OSError, ValueError):
             return None
         pid, port = info.get("pid"), info.get("port")
@@ -103,7 +109,7 @@ class Flows:
         cmd = [sys.executable, "-m", "agent_board.flow", "serve", name]
         cmd += ["--port", str(port), "--board", self.config.self_url]
         cmd += ["--base-path", f"/f/{name}"]
-        with (folder / "serve.log").open("a", encoding="utf-8") as log:
+        with (folder / "serve.log").open("a", encoding="utf-8", newline="\n") as log:
             proc = subprocess.Popen(
                 cmd,
                 cwd=folder,

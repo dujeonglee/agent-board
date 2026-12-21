@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from agent_board import osdep
 from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, SHARED_DIR, STEP_ENV
 
 WAKE = "Read STEP.md and run one cycle."
@@ -104,6 +105,7 @@ def command(
         cwd=flow_dir(name),
         capture_output=True,
         text=True,
+        encoding=osdep.TEXT_ENCODING,
         check=False,
     )
 
@@ -136,7 +138,7 @@ def new_room(url: str, name: str, step: str, case: int) -> int:
     text = command(name, "step-text", step=step)
     if text.returncode != 0:
         raise RoomError(text.stderr.strip().removeprefix("flow: "))
-    (ws / "STEP.md").write_text(text.stdout)
+    (ws / "STEP.md").write_text(text.stdout, encoding="utf-8", newline="\n")
     board(url, "POST", f"/api/posts/{post_id}/open")
     deadline = time.monotonic() + READY_S
     while time.monotonic() < deadline:

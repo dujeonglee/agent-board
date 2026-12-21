@@ -16,6 +16,8 @@ import json
 import re
 import subprocess
 
+from agent_board import osdep
+
 _KINDS = ("text", "choice", "bool", "number", "duration")
 _TRUE = {"1", "true", "on", "yes"}
 _FALSE = {"0", "false", "off", "no"}
@@ -53,6 +55,7 @@ def load(agent_cli_bin: str) -> tuple[dict, ...]:
             [agent_cli_bin, "knobs", "--json"],
             capture_output=True,
             text=True,
+            encoding=osdep.TEXT_ENCODING,
             timeout=10,
             check=False,
         )

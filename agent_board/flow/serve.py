@@ -156,7 +156,9 @@ class Instance:
         with tempfile.TemporaryDirectory() as tmp:
             extra = []
             if note.strip():
-                (Path(tmp) / "note.md").write_text(note)
+                (Path(tmp) / "note.md").write_text(
+                    note, encoding=osdep.TEXT_ENCODING, newline="\n"
+                )
                 extra.append(str(Path(tmp) / "note.md"))
             out = command(self.name, *args, *extra, step=HUMAN, case=case)
         self.wake.set()  # 건이 움직였다 — 바퀴가 곧바로 본다
@@ -721,7 +723,11 @@ def main(args: list[str]) -> None:
     # 두고, 쓴 뒤의 모든 것을 try 안에
     osdep.on_terminate(lambda *_: sys.exit(0))
     try:
-        marker.write_text(json.dumps({"pid": os.getpid(), "port": port}))
+        marker.write_text(
+            json.dumps({"pid": os.getpid(), "port": port}),
+            encoding="utf-8",
+            newline="\n",
+        )
         print(f"{inst.name}: listening on http://127.0.0.1:{port}", flush=True)
         threading.Thread(target=inst.loop, args=(server.shutdown,), daemon=True).start()
         server.serve_forever()

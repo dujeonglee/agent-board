@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 from string import Template
 
+from agent_board import osdep
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE, HUMAN, destinations, problem
 from agent_board.flow_env import SHARED_DIR
@@ -44,7 +45,7 @@ def path(config: Config) -> Path:
 def load(config: Config) -> dict | None:
     """초안 — 없거나 JSON 이 아니면 None(화면이 빈 것을 만들어 저장한다)."""
     try:
-        got = json.loads(path(config).read_text())
+        got = json.loads(path(config).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return got if isinstance(got, dict) else None
@@ -55,7 +56,11 @@ def save(config: Config, flow: dict) -> None:
     target = path(config)
     target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_suffix(".part")
-    part.write_text(json.dumps(flow, indent=2, ensure_ascii=False) + "\n")
+    part.write_text(
+        json.dumps(flow, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     part.replace(target)
 
 
@@ -86,7 +91,9 @@ def create(config: Config) -> str:
         k: v for k, v in flow.items() if k != WRITER
     }  # 프롬프트를 쓰는 모델은 정의가 아니다
     (folder / FLOW_FILE).write_text(
-        json.dumps(defined, indent=2, ensure_ascii=False) + "\n"
+        json.dumps(defined, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
     discard(config)
     return flow["name"]
@@ -113,7 +120,7 @@ def query(flow: dict, i: int) -> str:
     else:
         send = "`flow send FILE` sends the task on."
         criteria = ""
-    return Template(QUERY.read_text()).substitute(
+    return Template(QUERY.read_text(encoding="utf-8")).substitute(
         flow=flow.get("name") or "(unnamed)",
         steps="\n".join(line(n, s) for n, s in enumerate(steps)),
         rules=str(flow.get("rules") or "").strip() or "(none)",
@@ -187,6 +194,7 @@ def write_prompt(config: Config, i: int) -> str:
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
+                encoding=osdep.TEXT_ENCODING,
                 timeout=WRITE_S,
                 check=False,
             )
@@ -196,7 +204,11 @@ def write_prompt(config: Config, i: int) -> str:
             ) from None
         except OSError as e:
             raise DraftProblem(f"agent-cli could not start: {e}") from None
-        text = without_checked_lines(answer.read_text()) if answer.is_file() else ""
+        text = (
+            without_checked_lines(answer.read_text(encoding="utf-8"))
+            if answer.is_file()
+            else ""
+        )
         if not text:
             said = (out.stderr or out.stdout).strip().splitlines()
             tail = f": {said[-1]}" if said else ""

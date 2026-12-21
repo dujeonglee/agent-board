@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 from string import Template
 
+from agent_board import osdep
 from agent_board.flow.definition import (
     CLOSED,
     FLOW_FILE,
@@ -53,7 +54,7 @@ DIR = FLOWS_ROOT / NAME
 if not NAME or not (DIR / FLOW_FILE).is_file():
     die(f"no flow named {NAME!r} ({NAME_ENV}); flows are in {FLOWS_ROOT}")
 try:
-    FLOW = json.loads((DIR / FLOW_FILE).read_text())
+    FLOW = json.loads((DIR / FLOW_FILE).read_text(encoding="utf-8"))
 except ValueError as e:
     die(f"{DIR / FLOW_FILE} is not JSON: {e}")
 _why = problem(FLOW)
@@ -98,7 +99,7 @@ def usage(state: str) -> str:
 
 def body_of(path: str) -> str:
     try:
-        text = Path(path).read_text().strip()
+        text = Path(path).read_text(encoding=osdep.TEXT_ENCODING).strip()
     except OSError as e:
         die(f"cannot read {path}: {e}")
     if not text:
@@ -269,7 +270,9 @@ def cmd_step_text(_args) -> None:
     parts = [
         STEP[ACTOR]["prompt"].strip(),
         "## Your commands\n\n| command | the task then goes to |\n|---|---|\n" + rows,
-        Template(COMMON.read_text()).substitute(shared=str(SHARED)).strip(),
+        Template(COMMON.read_text(encoding="utf-8"))
+        .substitute(shared=str(SHARED))
+        .strip(),
     ]
     if str(FLOW.get("rules", "")).strip():
         parts.append("## Rules for every step\n\n" + FLOW["rules"].strip())

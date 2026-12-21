@@ -339,7 +339,7 @@ def _rewrite_workspace_paths(dst_ws: Path, old_ws: str, new_ws: str) -> None:
             continue  # 바이너리/읽기 실패 — 건드리지 않음
         if old_ws not in text:
             continue
-        f.write_text(text.replace(old_ws, new_ws), encoding="utf-8")
+        f.write_text(text.replace(old_ws, new_ws), encoding="utf-8", newline="\n")
 
 
 def _remap_session(dst_ws: Path, new_sid: str, src_sid: str | None) -> str | None:
@@ -387,4 +387,4 @@ def _rewrite_meta(meta_path: Path, new_sid: str, workspace: str) -> None:
         meta["session_id"] = new_sid
         meta["workspace"] = workspace
         lines[0] = json.dumps(header, ensure_ascii=False)
-        meta_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        meta_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

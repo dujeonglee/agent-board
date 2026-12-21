@@ -7,6 +7,10 @@ import os
 import signal
 import subprocess
 
+#: 글자 입출력의 인코딩 — 다른 프로그램(agent-cli·흐름 엔진)의 출력과 남이 쓴 글을 읽고, 그것과 짝인 글을 쓸 때 넘긴다.
+#: POSIX 는 None(정하지 않는다 = 로캘의 인코딩 — 옮겨 오기 전과 같다). agent-cli 의 ``osdep.TEXT_ENCODING`` 과 같은 값.
+TEXT_ENCODING = None
+
 
 def try_lock(fd: int) -> None:
     """비차단 배타 잠금. 다른 핸들이 쥐고 있으면 ``OSError`` 를 올린다. 핸들을 닫으면 풀린다."""
@@ -73,3 +77,7 @@ def on_terminate(handler) -> None:
 def console_note() -> str | None:
     """보드가 시작할 때 콘솔에 덧붙일 안내 — POSIX 는 없다(방·흐름 인스턴스는 자기 세션이라 콘솔과 무관하다)."""
     return None
+
+
+def utf8_stdio() -> None:
+    """표준 입출력을 UTF-8 로 — POSIX 는 아무것도 하지 않는다(로캘을 그대로 쓴다)."""

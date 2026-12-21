@@ -11,6 +11,7 @@ import sys
 
 if sys.platform == "win32":
     from agent_board.osdep.windows import (
+        TEXT_ENCODING,
         console_note,
         group_popen_kwargs,
         kill,
@@ -18,9 +19,11 @@ if sys.platform == "win32":
         pid_alive,
         terminate,
         try_lock,
+        utf8_stdio,
     )
 else:
     from agent_board.osdep.posix import (
+        TEXT_ENCODING,
         console_note,
         group_popen_kwargs,
         kill,
@@ -28,9 +31,11 @@ else:
         pid_alive,
         terminate,
         try_lock,
+        utf8_stdio,
     )
 
 __all__ = [
+    "TEXT_ENCODING",
     "console_note",
     "group_popen_kwargs",
     "kill",
@@ -38,4 +43,5 @@ __all__ = [
     "pid_alive",
     "terminate",
     "try_lock",
+    "utf8_stdio",
 ]

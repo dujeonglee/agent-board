@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.61.3] - 2026-12-21
+
+> **Windows 4단계 인코딩 묶음 — 글자 입출력의 인코딩과 줄바꿈을 정한다(agent-cli 와 같은 규칙).** 보드가 쓰고 읽는
+> 파일·agent-cli 가 쓴 파일·딸려 온 글은 언제나 UTF-8, 다른 프로그램의 출력은 OS 의 값(`osdep.TEXT_ENCODING`), 보드가
+> 쓰는 글자 파일은 언제나 LF. Windows 에서 보드가 뜬다(시작 배너가 cp949 에서 죽지 않는다 — VM 확인). 흐름 엔진의
+> 출력(cp949 `UnicodeEncodeError` 로 rc 1 이던 것)도 같은 진입점 처리로 UTF-8 이 된다(VM 확인 전). 보드는 아직 Windows 를 공식 지원하지 않는다. agent-cli 는 바뀌지 않는다.
+
+### Added
+
+- `osdep.TEXT_ENCODING`(POSIX None, Windows `"utf-8"`)·`osdep.utf8_stdio()`(POSIX 아무것도 안 함, Windows 표준 입출력을
+  UTF-8 로) — agent-cli 와 같은 이름·같은 값. 두 진입점(`agent-board`, `python -m agent_board.flow`)이 맨 앞에서 부른다.
+- 가드 `tests/test_osdep_guard.py` — `agent_board` 의 글자 입출력은 `encoding` 을, 글자 쓰기는 `newline="\n"` 을 적는다
+  (agent-cli 의 같은 검사를 그대로 옮김). 그 밖에 `test_stdio_utf8`, `test_text_encoding_now`(자식 출력을 읽는 자리의
+  POSIX 값 고정).
+
+### Changed
+
+- 다른 프로그램의 출력(agent-cli `--version`·`knobs --json`·`run`, 흐름 엔진 명령)과 남이 쓴 글(`serve.log`, `flow send`
+  의 파일)은 `osdep.TEXT_ENCODING` 으로 읽는다 — Linux·macOS 는 None 이라 전과 같다.
+- 보드가 쓰고 읽는 파일(초안, `flow.json`, 프리셋, `STEP.md`, `serve.json`, `board.lock`, `flow` 실행 스크립트), agent-cli
+  가 쓴 `--result-file`, 딸려 온 `write_prompt.md`·`common.md` 는 언제나 UTF-8 로 읽고 쓴다(전에는 로캘의 인코딩).
+  macOS 와 C/POSIX·UTF-8 로캘의 Linux 는 전과 같다. **UTF-8 이 아닌 로캘의 Linux 에서 옛 판이 로캘로 쓴 비ASCII 파일은
+  새 판이 읽지 못하거나 다르게 읽을 수 있다.** 딸려 온 글과 `--result-file`(둘 다 UTF-8)은 그런 로캘에서 지금까지 잘못
+  읽히던 것이 바로잡힌다.
+- 보드가 글자 모드로 쓰는 모든 파일은 줄바꿈 LF(`newline="\n"`) — Linux·macOS 는 결과가 같고, Windows 에서 CRLF 가
+  되지 않는다. 읽을 때 CRLF 를 LF 로 바꾸는 것은 그대로다.
+
 ## [1.61.2] - 2026-12-21
 
 > **Windows 4단계 묶음 1 — 방·흐름 인스턴스를 띄우고 멈추는 일을 `agent_board/osdep` 으로.** Linux·macOS 의 동작은

@@ -24,6 +24,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from agent_board import osdep
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE, MODEL, problem
 from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
@@ -45,7 +46,7 @@ def path(config: Config, name: str) -> Path:
 
 
 def load(config: Config, name: str) -> dict:
-    return json.loads(path(config, name).read_text())
+    return json.loads(path(config, name).read_text(encoding="utf-8"))
 
 
 def started(config: Config, name: str) -> bool:
@@ -109,7 +110,11 @@ def save(config: Config, name: str, flow: dict) -> None:
     """통째로 쓴다 — 반쯤 쓴 파일이 읽히지 않게 옆에 쓰고 바꿔 넣는다(초안의 저장과 같은 방식)."""
     target = path(config, name)
     part = target.with_suffix(".part")
-    part.write_text(json.dumps(flow, indent=2, ensure_ascii=False) + "\n")
+    part.write_text(
+        json.dumps(flow, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     part.replace(target)
 
 
@@ -138,6 +143,7 @@ def step_text(config: Config, name: str, step: str) -> str:
         cwd=config.flows_root / name,
         capture_output=True,
         text=True,
+        encoding=osdep.TEXT_ENCODING,
         check=False,
     )
     if out.returncode != 0:
