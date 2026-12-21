@@ -35,11 +35,5 @@ tests/test_flow_serve_end.py
 # 인코딩 묶음: 표준 입출력·글자 입출력의 인코딩
 tests/test_stdio_utf8.py
 tests/test_osdep_guard.py
-# 인코딩 묶음 후보(VM 확인 전) — 시험 파일 안에도 encoding 없는 읽기·쓰기가 있다(Windows 는 cp949)
-tests/test_flows.py
-tests/test_flow_engine.py
-tests/test_flow_serve.py
-tests/test_flow_draft.py
-tests/test_flow_modify.py
-tests/test_knobs_spec.py
-tests/test_endpoints.py
+# 아직 목록 밖(VM 실측 2026-12-21, 파일마다 일부 실패): test_flows·test_flow_engine·test_flow_serve·test_flow_draft·
+# test_flow_modify·test_knobs_spec·test_endpoints — 런처 pid(다음 판), 시험이 UTF-8 출력을 로캘로 읽음, `#!/bin/sh` 가짜 실행 파일.
