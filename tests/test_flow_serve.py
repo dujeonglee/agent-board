@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 from test_flow_engine import Bench
 
+from agent_board import osdep
+
 BASE = "/f/t"  # 보드가 흐름 t 를 넘기는 길 — 화면의 링크·폼 주소가 단다
 
 
@@ -29,7 +31,9 @@ class Serve:
             cwd=bench.tmp,
             env=bench.env,
             stdout=subprocess.PIPE,
+            **osdep.group_popen_kwargs(),
             text=True,
+            encoding=osdep.TEXT_ENCODING,
         )
         line = self.proc.stdout.readline()
         assert "listening on" in line, line
@@ -78,7 +82,8 @@ class Serve:
         )
 
     def close(self) -> None:
-        self.proc.terminate()
+        if self.proc.poll() is None:
+            osdep.terminate(self.proc.pid)
         self.proc.wait(timeout=10)
 
 
@@ -521,7 +526,9 @@ def test_a_new_room_gets_the_steps_settings_and_step_md(bench: Bench) -> None:
     assert post["knobs"] == {"model": "m2", "auto_approve": True, "thinking": "on"}
     assert post["endpoint"] == "local"
     ws = Path(post["workspace"])
-    assert (ws / "STEP.md").read_text() == bench.ok("step-text", step="review")
+    assert (ws / "STEP.md").read_text(encoding="utf-8") == bench.ok(
+        "step-text", step="review"
+    )
     assert sorted(p.name for p in ws.iterdir()) == ["STEP.md", "tmp"]  # repo/ 없음
     assert (
         bench.dir / "shared"
@@ -624,7 +631,8 @@ def test_a_room_stop_that_fails_is_said(bench: Bench, serve: Serve) -> None:
 def test_the_instance_writes_serve_json_and_removes_it_on_sigterm(bench: Bench) -> None:
     serve = Serve(bench)
     marker = bench.dir / "serve.json"
-    assert json.loads(marker.read_text()) == {"pid": serve.proc.pid, "port": serve.port}
+    info = json.loads(marker.read_text(encoding="utf-8"))
+    assert osdep.spawned(serve.proc.pid, info["pid"]) and info["port"] == serve.port
     serve.close()  # SIGTERM
     assert not marker.exists()
 
@@ -1063,5 +1071,5 @@ def test_the_flow_screen_offers_save_as_preset(bench: Bench, serve: Serve) -> No
     assert form + "Save as preset</button></form>" in serve.get("/")
     mine = bench.dir.parent / ".presets"
     mine.mkdir()
-    (mine / "t.json").write_text("{}")
+    (mine / "t.json").write_text("{}", encoding="utf-8")
     assert form + "Replace preset t</button></form>" in serve.get("/")

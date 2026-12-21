@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.61.5] - 2026-12-21
+
+> **Windows 4단계 — 기존 시험의 Windows 전제를 고친다.** 보드 코드는 바뀌지 않는다(시험만). Linux·macOS 의 시험 결과는
+> 같다. 보드는 아직 Windows 를 공식 지원하지 않는다. agent-cli 는 바뀌지 않는다.
+
+### Changed
+
+- 시험의 글자 입출력 107곳(test_clone·test_endpoints·test_flow_*·test_flows·test_instances·test_knobs_spec)에 인코딩을
+  적었다 — 파일은 `"utf-8"`, 자식 프로세스의 출력과 `serve.log` 는 `osdep.TEXT_ENCODING`(보드 코드와 같은 규칙). Windows
+  에서 UTF-8 출력·파일을 로캘(cp949)로 읽어 실패하던 것.
+- `test_flow_serve` 의 흐름 인스턴스는 새 프로세스 그룹으로 띄우고 `osdep.terminate` 로 멈춘다. `serve.json` 의 pid 는
+  `osdep.spawned` 로 본다(Windows venv 의 런처).
+- 실행 비트로 도는 가짜 agent-cli(셸 스크립트·셔뱅) 8개가 든 시험 파일은 Windows 목록 밖에 둔다.
+
 ## [1.61.4] - 2026-12-21
 
 > **Windows 4단계 — v1.61.2 의 Windows 멈추기 결함 수정.** Linux·macOS 의 동작은 바뀌지 않는다. 보드는 아직 Windows 를
@@ -11,8 +25,8 @@
   venv 의 `python.exe`·`agent-cli.exe` 는 런처라 진짜 프로세스를 자식으로 띄우고, 방·흐름 인스턴스가 적는 pid
   (web.json·serve.json)는 그 진짜 프로세스의 것이다. Ctrl+Break 는 그룹 우두머리(런처)의 pid 로만 닿는다 — 이제
   `osdep.terminate` 는 적힌 pid 에서 부모를 거슬러 올라 우두머리를 찾아 보낸다. 띄운 보드가 끝난 뒤(보드 재시작)에도 같다.
-- Windows 의 venv 에서 흐름 인스턴스가 `The flow instance did not start` 로 뜨지 않던 것, 방의 세션을 pid 로 찾는 자리
-  (`agent-cli.exe` 런처 — VM 확인: 글을 열면 방이 뜨고, 글을 지우면 방이 끝나고 보드는 계속 응답한다)도 — 같은 까닭(`Popen.pid` ≠ 적힌 pid). "내가 띄운 것인가" 는 `osdep.spawned(popen_pid, pid)` 가 본다(POSIX 는 `==` 그대로).
+- Windows 의 venv 에서 흐름 인스턴스가 `The flow instance did not start` 로 뜨지 않던 것, 방의 세션을 pid 로 찾지 못해
+  방이 열리지 않던 것(`agent-cli.exe` 런처, 2026-12-21 VM 확인) — 같은 까닭(`Popen.pid` ≠ 적힌 pid). "내가 띄운 것인가" 는 `osdep.spawned(popen_pid, pid)` 가 본다(POSIX 는 `==` 그대로).
 
 ### Added
 

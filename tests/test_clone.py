@@ -25,14 +25,17 @@ def _mk_session(ws, sid, *, meta_ws="/old/ws", sidecars=True):
         )
         + "\n"
         + json.dumps({"role": "user", "content": "hi"})
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
-    (d / "history.jsonl").write_text('{"role":"user"}\n')
-    (d / "agents.json").write_text('{"version":1,"agents":[],"pending":[]}')
+    (d / "history.jsonl").write_text('{"role":"user"}\n', encoding="utf-8")
+    (d / "agents.json").write_text(
+        '{"version":1,"agents":[],"pending":[]}', encoding="utf-8"
+    )
     if sidecars:
-        (d / "web.json").write_text('{"pid":999,"port":1}')
-        (d / "status.json").write_text('{"busy":false}')
-        (d / "instance.log").write_text("log")
+        (d / "web.json").write_text('{"pid":999,"port":1}', encoding="utf-8")
+        (d / "status.json").write_text('{"busy":false}', encoding="utf-8")
+        (d / "instance.log").write_text("log", encoding="utf-8")
     return d
 
 
@@ -51,9 +54,9 @@ class TestSafeJoin:
 
 class TestListTree:
     def test_dirs_first_and_sizes(self, tmp_path):
-        (tmp_path / "z.txt").write_text("12345")
+        (tmp_path / "z.txt").write_text("12345", encoding="utf-8")
         (tmp_path / "adir").mkdir()
-        (tmp_path / "adir" / "f").write_text("xy")
+        (tmp_path / "adir" / "f").write_text("xy", encoding="utf-8")
         tree = clone.list_tree(tmp_path)
         assert [e["name"] for e in tree] == ["adir", "z.txt"]  # dirs first
         assert tree[0]["type"] == "dir" and tree[0]["size"] == 2
@@ -78,13 +81,13 @@ class TestClonePathsFilesOnly:
         src, dst = tmp_path / "src", tmp_path / "dst"
         src.mkdir()
         dst.mkdir()
-        (src / "main.py").write_text("print(1)")
+        (src / "main.py").write_text("print(1)", encoding="utf-8")
         (src / "sub").mkdir()
-        (src / "sub" / "a.txt").write_text("A")
+        (src / "sub" / "a.txt").write_text("A", encoding="utf-8")
         sid = clone.clone_paths(src, dst, ["main.py", "sub"], new_session_id="999")
         assert sid is None  # 세션 없음 = fresh
-        assert (dst / "main.py").read_text() == "print(1)"
-        assert (dst / "sub" / "a.txt").read_text() == "A"
+        assert (dst / "main.py").read_text(encoding="utf-8") == "print(1)"
+        assert (dst / "sub" / "a.txt").read_text(encoding="utf-8") == "A"
 
 
 class TestClonePathsSessionRemap:
@@ -93,7 +96,7 @@ class TestClonePathsSessionRemap:
         src.mkdir()
         dst.mkdir()
         _mk_session(src, "1111111111")
-        (src / "code.py").write_text("x")
+        (src / "code.py").write_text("x", encoding="utf-8")
 
         sid = clone.clone_paths(
             src, dst, [".agent-cli", "code.py"], new_session_id="2222222222"
@@ -110,14 +113,16 @@ class TestClonePathsSessionRemap:
         for name in ("web.json", "status.json", "instance.log"):
             assert not (newdir / name).exists(), name
         # _meta 재작성: session_id + workspace
-        header = json.loads((newdir / "session.jsonl").read_text().splitlines()[0])
+        header = json.loads(
+            (newdir / "session.jsonl").read_text(encoding="utf-8").splitlines()[0]
+        )
         assert header["_meta"]["session_id"] == "2222222222"
         assert header["_meta"]["workspace"] == str(dst.resolve())
         # _meta 아래 대화 레코드는 그대로
-        second = (newdir / "session.jsonl").read_text().splitlines()[1]
+        second = (newdir / "session.jsonl").read_text(encoding="utf-8").splitlines()[1]
         assert json.loads(second)["content"] == "hi"
         # 일반 파일도 복사됨
-        assert (dst / "code.py").read_text() == "x"
+        assert (dst / "code.py").read_text(encoding="utf-8") == "x"
 
     def test_selecting_only_session_dir_deep(self, tmp_path):
         """`.agent-cli/sessions/<sid>` 만 콕 집어 선택해도 remap 된다."""
@@ -152,12 +157,12 @@ class TestClonePathsSessionRemap:
         dst.mkdir()
         d = src / ".agent-cli" / "sessions" / "1111111111"
         d.mkdir(parents=True)
-        (d / "session.jsonl").write_text('{"other":1}\n')
+        (d / "session.jsonl").write_text('{"other":1}\n', encoding="utf-8")
         sid = clone.clone_paths(src, dst, [".agent-cli"], new_session_id="5555555555")
         assert sid == "5555555555"  # rename 은 됨
         header = json.loads(
             (dst / ".agent-cli" / "sessions" / "5555555555" / "session.jsonl")
-            .read_text()
+            .read_text(encoding="utf-8")
             .splitlines()[0]
         )
         assert header == {"other": 1}  # 손 안 댐
@@ -180,16 +185,19 @@ class TestWorkspacePathRewrite:
         # session.jsonl _meta.workspace + history 도구 인자 + 중첩 agent history
         (sdir / "session.jsonl").write_text(
             '{"_meta": {"session_id": "1111111111", "workspace": "' + old + '"}}\n'
-            '{"role": "user", "content": "read ' + old + '/main.py"}\n'
+            '{"role": "user", "content": "read ' + old + '/main.py"}\n',
+            encoding="utf-8",
         )
         (sdir / "history.jsonl").write_text(
-            '{"tool": "read_file", "path": "' + old + '/src/a.py"}\n'
+            '{"tool": "read_file", "path": "' + old + '/src/a.py"}\n', encoding="utf-8"
         )
         (adir / "history.jsonl").write_text(
-            '{"observation": "wrote ' + old + '/b.py"}\n'
+            '{"observation": "wrote ' + old + '/b.py"}\n', encoding="utf-8"
         )
         # 워크스페이스 밖 절대경로 — 안 건드려야
-        (sdir / "notes.md").write_text("system: /etc/hosts and " + old + "/x")
+        (sdir / "notes.md").write_text(
+            "system: /etc/hosts and " + old + "/x", encoding="utf-8"
+        )
 
         clone.clone_paths(src, dst, [".agent-cli"], new_session_id="2222222222")
         new = str(dst.resolve())
@@ -197,10 +205,10 @@ class TestWorkspacePathRewrite:
 
         # 모든 파일에서 옛 경로 소멸 + 새 경로로
         for rel in ["session.jsonl", "history.jsonl", "agents/agt-abc/history.jsonl"]:
-            body = (newdir / rel).read_text()
+            body = (newdir / rel).read_text(encoding="utf-8")
             assert old not in body, rel
             assert new in body, rel
-        notes = (newdir / "notes.md").read_text()
+        notes = (newdir / "notes.md").read_text(encoding="utf-8")
         assert "/etc/hosts" in notes  # 워크스페이스 밖은 보존
         assert old not in notes and new in notes
 
@@ -218,17 +226,19 @@ class TestWorkspacePathRewrite:
         sdir.mkdir(parents=True)
         old = str(src.resolve())
         (sdir / "session.jsonl").write_text(
-            '{"_meta": {"session_id": "1111111111", "workspace": "' + old + '"}}\n'
+            '{"_meta": {"session_id": "1111111111", "workspace": "' + old + '"}}\n',
+            encoding="utf-8",
         )
         # 모델이 기록한 memory 엔트리에 workspace 절대경로가 박힘
         (sdir / "memory.jsonl").write_text(
             _json.dumps({"type": "project", "summary": "config at " + old + "/c.yaml"})
-            + "\n"
+            + "\n",
+            encoding="utf-8",
         )
         clone.clone_paths(src, dst, [".agent-cli"], new_session_id="2222222222")
         new = str(dst.resolve())
         memf = dst / ".agent-cli" / "sessions" / "2222222222" / "memory.jsonl"
-        body = memf.read_text()
+        body = memf.read_text(encoding="utf-8")
         assert old not in body
         assert new + "/c.yaml" in body
 
@@ -240,11 +250,13 @@ class TestWorkspacePathRewrite:
         ad = src / ".agent-cli"
         ad.mkdir()
         (ad / "bin.dat").write_bytes(b"\x00\x01\xff" + str(src).encode())
-        (ad / "plain.txt").write_text("no path here")
+        (ad / "plain.txt").write_text("no path here", encoding="utf-8")
         clone.clone_paths(src, dst, [".agent-cli"], new_session_id="9")
         # 바이너리는 그대로(치환 안 함 — 크래시도 안 함), plain 도 무변경
         assert (dst / ".agent-cli" / "bin.dat").read_bytes().startswith(b"\x00\x01\xff")
-        assert (dst / ".agent-cli" / "plain.txt").read_text() == "no path here"
+        assert (dst / ".agent-cli" / "plain.txt").read_text(
+            encoding="utf-8"
+        ) == "no path here"
 
 
 class TestRemapSessionEdges:
@@ -258,12 +270,12 @@ class TestRemapSessionEdges:
         dst.mkdir()
         d = src / ".agent-cli" / "sessions" / "1111111111"
         d.mkdir(parents=True)
-        (d / "session.jsonl").write_text("{bad json\n")
+        (d / "session.jsonl").write_text("{bad json\n", encoding="utf-8")
         sid = clone.clone_paths(src, dst, [".agent-cli"], new_session_id="6666666666")
         assert sid == "6666666666"  # rename 은 됨
         newmeta = (
             dst / ".agent-cli" / "sessions" / "6666666666" / "session.jsonl"
-        ).read_text()
+        ).read_text(encoding="utf-8")
         assert newmeta == "{bad json\n"  # 손 안 댐(파싱 실패=그대로)
 
     def test_session_dir_without_session_jsonl(self, tmp_path):
@@ -273,7 +285,7 @@ class TestRemapSessionEdges:
         dst.mkdir()
         d = src / ".agent-cli" / "sessions" / "1111111111"
         d.mkdir(parents=True)
-        (d / "history.jsonl").write_text("{}\n")  # session.jsonl 없음
+        (d / "history.jsonl").write_text("{}\n", encoding="utf-8")  # session.jsonl 없음
         sid = clone.clone_paths(src, dst, [".agent-cli"], new_session_id="7777777777")
         assert sid == "7777777777"
         newdir = dst / ".agent-cli" / "sessions" / "7777777777"
@@ -299,7 +311,7 @@ class TestRemapSessionEdges:
         assert sessions == ["1111111111", "9999999999"]
         header = json.loads(
             (dst / ".agent-cli" / "sessions" / "9999999999" / "session.jsonl")
-            .read_text()
+            .read_text(encoding="utf-8")
             .splitlines()[0]
         )
         assert header["_meta"]["session_id"] == "9999999999"
@@ -354,7 +366,7 @@ class TestClonePathsSafety:
         src, dst = tmp_path / "src", tmp_path / "dst"
         src.mkdir()
         dst.mkdir()
-        (tmp_path / "secret").write_text("s")
+        (tmp_path / "secret").write_text("s", encoding="utf-8")
         with pytest.raises(ValueError):
             clone.clone_paths(src, dst, ["../secret"], new_session_id="9")
 
@@ -370,7 +382,7 @@ class TestProgress:
     """v1.42.0: 진행 콜백 — 복제 작업이 메모리 상태를 갱신하고 모달·카드가 폴링한다."""
 
     def _tree(self, src):
-        (src / "a.txt").write_text("aaaa")
+        (src / "a.txt").write_text("aaaa", encoding="utf-8")
         (src / "sub").mkdir()
         (src / "sub" / "b.bin").write_bytes(b"\0" * 1000)
         _mk_session(src, "1111111111")  # 사이드카(web.json·status.json…) 포함
@@ -471,14 +483,14 @@ class TestSymlinksAreKeptAsLinks:
         (src / "proj").mkdir(parents=True)
         dst.mkdir()
         (out / "d").mkdir(parents=True)
-        (out / "d" / "secret.txt").write_text("secret")
-        (out / "f.txt").write_text("outside file")
-        (src / "proj" / "main.py").write_text("print(1)")
+        (out / "d" / "secret.txt").write_text("secret", encoding="utf-8")
+        (out / "f.txt").write_text("outside file", encoding="utf-8")
+        (src / "proj" / "main.py").write_text("print(1)", encoding="utf-8")
         os.symlink(out / "d", src / "proj" / "out_dir")
         os.symlink(out / "f.txt", src / "proj" / "out_file")
         os.symlink(src / "nope", src / "proj" / "broken")
         (src / "shared").mkdir()
-        (src / "shared" / "x").write_text("shared x")
+        (src / "shared" / "x").write_text("shared x", encoding="utf-8")
         os.symlink("../shared/x", src / "proj" / "rel_link")
         return src, dst, out
 
@@ -496,7 +508,7 @@ class TestSymlinksAreKeptAsLinks:
             for f in (dst / "proj").rglob("*")
             if "secret" in f.name
         )
-        assert (dst / "proj" / "main.py").read_text() == "print(1)"
+        assert (dst / "proj" / "main.py").read_text(encoding="utf-8") == "print(1)"
 
     def test_relative_inside_link_resolves_when_its_target_is_cloned_too(
         self, tmp_path
@@ -507,7 +519,7 @@ class TestSymlinksAreKeptAsLinks:
         clone.clone_paths(src, dst, ["proj", "shared"], new_session_id="2")
         link = dst / "proj" / "rel_link"
         assert link.is_symlink() and os.readlink(link) == "../shared/x"
-        assert link.read_text() == "shared x"  # 새 방 안에서 풀린다
+        assert link.read_text(encoding="utf-8") == "shared x"  # 새 방 안에서 풀린다
 
     def test_relative_link_without_its_target_stays_a_broken_link(self, tmp_path):
         src, dst, _ = self._ws(tmp_path)
@@ -589,10 +601,16 @@ class TestSymlinksAreKeptAsLinks:
         dst.mkdir()
         out.mkdir()
         victim = out / "notes.txt"
-        victim.write_text(f"see {src.resolve()}/a")
+        victim.write_text(f"see {src.resolve()}/a", encoding="utf-8")
         os.symlink(victim, src / ".agent-cli" / "notes.txt")
-        (src / ".agent-cli" / "own.txt").write_text(f"see {src.resolve()}/a")
+        (src / ".agent-cli" / "own.txt").write_text(
+            f"see {src.resolve()}/a", encoding="utf-8"
+        )
         clone.clone_paths(src, dst, [".agent-cli"], new_session_id="2")
-        assert victim.read_text() == f"see {src.resolve()}/a"  # 밖의 파일 그대로
-        assert (dst / ".agent-cli" / "own.txt").read_text() == f"see {dst.resolve()}/a"
+        assert (
+            victim.read_text(encoding="utf-8") == f"see {src.resolve()}/a"
+        )  # 밖의 파일 그대로
+        assert (dst / ".agent-cli" / "own.txt").read_text(
+            encoding="utf-8"
+        ) == f"see {dst.resolve()}/a"
         assert (dst / ".agent-cli" / "notes.txt").is_symlink()

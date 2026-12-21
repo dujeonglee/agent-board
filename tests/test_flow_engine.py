@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_board import osdep
 from agent_board._sqlite import sqlite3
 
 SRC = Path(__file__).resolve().parent.parent
@@ -72,7 +73,7 @@ class Bench:
         )
 
     def write_flow(self, flow: dict) -> None:
-        (self.dir / "flow.json").write_text(json.dumps(flow))
+        (self.dir / "flow.json").write_text(json.dumps(flow), encoding="utf-8")
 
     # ── 부르기 ──
     def run(
@@ -92,6 +93,7 @@ class Bench:
             capture_output=True,
             text=True,
             check=False,
+            encoding=osdep.TEXT_ENCODING,
         )
 
     def ok(self, *args: str, **kw) -> str:
@@ -106,7 +108,7 @@ class Bench:
 
     def note(self, where: Path, text: str) -> str:
         (where / "tmp").mkdir(parents=True, exist_ok=True)
-        (where / "tmp" / "note.md").write_text(text)
+        (where / "tmp" / "note.md").write_text(text, encoding="utf-8")
         return str(where / "tmp" / "note.md")
 
     def new(self, text: str = "# Fix the parser\n\nIt drops the last line.") -> int:
@@ -310,7 +312,7 @@ def test_a_bad_flow_file_says_what_is_wrong(bench: Bench) -> None:
     flow["steps"][0]["prompt"] = ""
     bench.write_flow(flow)
     assert "Step 1 (write) needs a prompt." in bench.refused("status")
-    (bench.dir / "flow.json").write_text("{")
+    (bench.dir / "flow.json").write_text("{", encoding="utf-8")
     assert "is not JSON" in bench.refused("status")
 
 

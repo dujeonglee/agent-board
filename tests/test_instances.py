@@ -40,7 +40,7 @@ def _write_web_json(workspace: Path, session_id: str, **fields):
         "pid": 111,
     }
     info.update(fields)
-    (d / "web.json").write_text(json.dumps(info))
+    (d / "web.json").write_text(json.dumps(info), encoding="utf-8")
     return d / "web.json"
 
 
@@ -131,7 +131,7 @@ class TestCliVersion:
 
     def test_parses_version(self, tmp_path):
         fake = tmp_path / "fake-cli"
-        fake.write_text("#!/bin/sh\necho 'agent-cli 9.9.9'\n")
+        fake.write_text("#!/bin/sh\necho 'agent-cli 9.9.9'\n", encoding="utf-8")
         fake.chmod(0o755)
         assert instances.cli_version(str(fake)) == "9.9.9"
 
@@ -140,7 +140,7 @@ class TestCliVersion:
 
     def test_none_when_unrecognized_output(self, tmp_path):
         fake = tmp_path / "fake-cli-nover"
-        fake.write_text("#!/bin/sh\necho 'hello world'\n")
+        fake.write_text("#!/bin/sh\necho 'hello world'\n", encoding="utf-8")
         fake.chmod(0o755)
         assert instances.cli_version(str(fake)) is None
 
@@ -148,7 +148,7 @@ class TestCliVersion:
         # 보드가 떠 있는 동안 agent-cli 를 고친 경우 — 실패는 기억하지 않아 재시작 없이 읽힌다
         fake = tmp_path / "late-cli"
         assert instances.cli_version(str(fake)) is None
-        fake.write_text("#!/bin/sh\necho 'agent-cli 9.9.9'\n")
+        fake.write_text("#!/bin/sh\necho 'agent-cli 9.9.9'\n", encoding="utf-8")
         fake.chmod(0o755)
         assert instances.cli_version(str(fake)) == "9.9.9"
         # 읽힌 버전은 기억한다 — 바이너리가 사라져도 그대로
@@ -330,7 +330,8 @@ class TestLastLogLines:
         (ws / ".agent-cli").mkdir(parents=True)
         (ws / ".agent-cli" / "instance.log").write_text(
             "old run line\n\nstarting\n\n"
-            "No dialect for model 'm'. Set \"dialect\" on its entry.\n\n"
+            "No dialect for model 'm'. Set \"dialect\" on its entry.\n\n",
+            encoding="utf-8",
         )
         assert instances.last_log_lines(ws) == (
             "old run line | starting | "
@@ -350,7 +351,7 @@ class TestLastLogLines:
         post = Post(post_id="p1", topic="t", session_id=None, knobs={"model": "m"})
         ws = cfg.workspace_for(post.post_id)
         (ws / ".agent-cli").mkdir(parents=True)
-        (ws / ".agent-cli" / "instance.log").write_text("boom\n")
+        (ws / ".agent-cli" / "instance.log").write_text("boom\n", encoding="utf-8")
         assert RealBackend(cfg, router=None).boot_failure_hint(post) == "boom"
 
 
@@ -451,4 +452,6 @@ class TestSpawnEnvironment:
         assert sorted(p.name for p in cfg.flow_bin.iterdir()) == ["flow"]
         flow = cfg.flow_bin / "flow"
         assert os.access(flow, os.X_OK)
-        assert f'"{sys.executable}" -m agent_board.flow "$@"' in flow.read_text()
+        assert f'"{sys.executable}" -m agent_board.flow "$@"' in flow.read_text(
+            encoding="utf-8"
+        )

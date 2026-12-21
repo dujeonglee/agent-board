@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from test_app import FakeKeepalive, FakeOrch, _registry
 from test_flow_engine import Bench
 
-from agent_board import instances
+from agent_board import instances, osdep
 from agent_board.app import create_app
 from agent_board.config import Config
 from agent_board.flows import Flows
@@ -50,7 +50,7 @@ def _app(tmp_path):
 
 def _pid(bench: Bench) -> int | None:
     try:
-        return json.loads((bench.dir / "serve.json").read_text())["pid"]
+        return json.loads((bench.dir / "serve.json").read_text(encoding="utf-8"))["pid"]
     except (OSError, ValueError):
         return None
 
@@ -103,10 +103,10 @@ def test_only_named_folders_with_a_flow_json_are_flows(tmp_path, bench):
     root = tmp_path / "flows"
     old = root / "old"  # v1.57.0 이하의 흐름 — 읽지 않는다(목록에 없고 지우지도 않는다)
     old.mkdir()
-    (old / "lab.toml").write_text('flow = "code-improve"\n')
+    (old / "lab.toml").write_text('flow = "code-improve"\n', encoding="utf-8")
     for hidden in (".draft", ".trash", "Big"):
         (root / hidden).mkdir()
-        (root / hidden / "flow.json").write_text("{}")
+        (root / hidden / "flow.json").write_text("{}", encoding="utf-8")
     c = TestClient(_app(tmp_path), base_url=BOARD_URL)
     assert [f["name"] for f in c.get("/api/flows").json()] == ["t"]
     assert (old / "lab.toml").is_file()
@@ -123,7 +123,7 @@ def test_the_row_counts_open_tasks_and_human_turns(tmp_path, bench):
 
 
 def test_a_broken_flow_json_says_why_on_the_row(tmp_path, bench):
-    (bench.dir / "flow.json").write_text('{"name": "t", "steps": []}')
+    (bench.dir / "flow.json").write_text('{"name": "t", "steps": []}', encoding="utf-8")
     (row,) = TestClient(_app(tmp_path), base_url=BOARD_URL).get("/api/flows").json()
     assert "A flow has a model step and your step at least." in row["problem"]
 
@@ -160,7 +160,9 @@ def test_one_spawn_for_concurrent_requests(tmp_path, bench):
 
     a, b = asyncio.run(both())
     assert a == b
-    assert (bench.dir / "serve.log").read_text().count("listening on") == 1
+    assert (bench.dir / "serve.log").read_text(encoding=osdep.TEXT_ENCODING).count(
+        "listening on"
+    ) == 1
 
 
 def test_the_flow_screens_work_under_f(tmp_path, bench):

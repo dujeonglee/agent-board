@@ -36,3 +36,9 @@ tests/test_osdep_launcher.py
 # 인코딩 묶음: 표준 입출력·글자 입출력의 인코딩
 tests/test_stdio_utf8.py
 tests/test_osdep_guard.py
+# v1.61.5: 시험의 Windows 전제(인코딩·serve 의 멈추기)를 고친 파일 가운데 VM 에서 통과하는 것(2026-12-21).
+tests/test_flow_engine.py
+tests/test_flow_modify.py
+tests/test_endpoints.py
+# 아직 목록 밖: test_flows(사용 중 폴더 지우기 PermissionError 1건)·test_flow_serve(깨우는 요청이 끊기는 경합 1건)·
+# test_clone(링크·경로 8건) — 뒤 묶음. test_knobs_spec·test_instances·test_flow_draft 는 실행 비트로 도는 가짜 agent-cli.
