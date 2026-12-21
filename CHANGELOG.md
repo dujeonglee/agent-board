@@ -12,10 +12,22 @@
   없다), `group_popen_kwargs`(POSIX `start_new_session`, Windows `CREATE_NEW_PROCESS_GROUP`), `terminate`(SIGTERM /
   Ctrl+Break), `kill`(SIGKILL / `TerminateProcess`), `on_terminate`(SIGTERM / `SIGBREAK` 처리기). `terminate`·`kill` 은 없거나
   끝난 pid 에 두 OS 모두 `ProcessLookupError`.
-- Windows 에서 보드가 시작할 때 시작 배너 뒤에 한 줄 — `Rooms and flows run attached to this console window: closing the
-  window stops them (Ctrl+C stops only the board).` (`osdep.console_note`, POSIX 는 None 이라 배너가 지금과 같다).
-- 테스트: `test_console_note`(POSIX 는 None, Windows 문장은 영어), `test_osdep_process`(실제 자식으로 처리기·강제 종료·끝난 pid·없는 pid — 두 OS 같은 시험), `test_flow_serve_end`
-  (흐름 인스턴스가 `flow.json` 이 사라지면 종료 코드 0·한 줄·`serve.json` 지움). 둘 다 `tests/windows.txt` 에.
+- Windows 에서 보드가 시작할 때 시작 배너 뒤에 한 줄 — `Rooms and flows run attached to this console window. Closing the
+  window ends them at once, skipping their shutdown; stop them from the board first.` (`osdep.console_note`, POSIX 는 None
+  이라 배너가 지금과 같다).
+- 테스트: `test_console_note`(POSIX 는 None, Windows 문장은 영어), `test_osdep_process`(실제 자식으로 처리기·강제 종료·끝난
+  pid·없는 pid — 두 OS 같은 시험; 둘은 `tests/windows.txt` 에), `test_flow_serve_end`(흐름 인스턴스가 `flow.json` 이
+  사라지면 종료 코드 0·한 줄·`serve.json` 지움 — Windows 목록에는 인코딩 묶음에서 더한다).
+
+### Windows 에서 확인한 것 (VM, Windows 11 ARM64, Python 3.12.10)
+
+- 새 프로세스 그룹으로 띄운 자식에 Ctrl+Break 를 보내면 자식의 `SIGBREAK` 처리기가 돌고 종료 코드 0, 보드는 영향 없다.
+  `DETACHED_PROCESS`·`CREATE_NO_WINDOW` 로 띄우면 Ctrl+Break 가 닿지 않는다 — 그래서 방·흐름 인스턴스는 보드의 콘솔에 붙는다.
+- 끝난 pid 에도 `os.kill(pid, 0)`·`os.kill(pid, CTRL_BREAK_EVENT)` 는 예외 없이 돌아온다(살아 있나는 `OpenProcess`+종료
+  코드로 본다). 없는 pid 는 `OSError`(winerror 87) — `terminate`·`kill` 은 이것을 `ProcessLookupError` 로 바꿔 올린다.
+- 새 그룹으로 띄우지 않은 pid 에 Ctrl+Break 를 보내면 대상이 아니라 보낸 쪽이 받는다. 보드가 띄운 방·흐름 인스턴스는
+  언제나 새 그룹이다 — `web.json` 의 pid 가 다른 프로세스에 재사용된 경우는 아직 다루지 않는다.
+- 콘솔 창을 닫으면 보드와 방이 몇 초 안에 함께 끝나고, 방의 정리(`SIGBREAK` 처리기)는 돌지 않는다.
 
 ### Changed
 
