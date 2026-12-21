@@ -105,20 +105,31 @@ def group_popen_kwargs() -> dict:
 
 def terminate(pid: int) -> None:
     """끝내라는 요청(Ctrl+Break) — 받는 쪽의 `on_terminate` 처리기가 돈다. `group_popen_kwargs` 로 띄운 프로세스에
-    보낸다. 없거나 끝난 pid 면 ``ProcessLookupError`` (POSIX 와 같은 예외 — 먼저 `pid_alive` 로 본다)."""
+    보낸다. 없거나 끝난 pid 면 ``ProcessLookupError`` (POSIX 와 같은 예외 — 먼저 `pid_alive` 로 보고, 그 사이에 사라진
+    pid 에 ``os.kill`` 이 올리는 ``OSError``(winerror 87)도 바꿔 올린다).
+
+    새 그룹으로 띄우지 않은 pid 에 보내면 대상이 아니라 보낸 쪽(같은 콘솔의 이 프로세스)이 Ctrl+Break 를 받는다(VM 실측)."""
     if not pid_alive(pid):
         raise ProcessLookupError(pid)
-    os.kill(pid, signal.CTRL_BREAK_EVENT)
+    try:
+        os.kill(pid, signal.CTRL_BREAK_EVENT)
+    except OSError as e:
+        if e.winerror == _ERROR_INVALID_PARAMETER:
+            raise ProcessLookupError(pid) from e
+        raise
 
 
 def kill(pid: int) -> None:
     """강제로 끝낸다(``TerminateProcess``, 종료 코드 1 — ``Popen.kill`` 과 같다). 처리기는 돌지 않는다. 없거나 끝난 pid
-    면 ``ProcessLookupError`` (`terminate` 와 같은 규칙)."""
+    면 ``ProcessLookupError`` (`terminate` 와 같은 규칙 — 그 사이에 사라진 pid(87)도)."""
     if not pid_alive(pid):
         raise ProcessLookupError(pid)
     handle = _OpenProcess(_PROCESS_TERMINATE, False, pid)
     if not handle:
-        raise ctypes.WinError(ctypes.get_last_error())
+        err = ctypes.get_last_error()
+        if err == _ERROR_INVALID_PARAMETER:  # 그 사이에 사라졌다
+            raise ProcessLookupError(pid)
+        raise ctypes.WinError(err)
     try:
         if not _TerminateProcess(handle, 1):
             raise ctypes.WinError(ctypes.get_last_error())
@@ -132,9 +143,10 @@ def on_terminate(handler) -> None:
 
 
 def console_note() -> str | None:
-    """보드가 시작할 때 콘솔에 덧붙일 안내 한 문장(사용자 표면 — 영어). 방·흐름 인스턴스가 보드의 콘솔에 붙어 있다는
-    것, POSIX 와 달라지는 동작이라 알린다. 문장은 여기 한 곳에만 둔다(VM 확인 결과로 고칠 수 있다)."""
+    """보드가 시작할 때 콘솔에 덧붙일 안내(사용자 표면 — 영어). 방·흐름 인스턴스가 보드의 콘솔에 붙어 있다는 것, POSIX
+    와 달라지는 동작이라 알린다. VM 실측: 콘솔 창을 닫으면 보드와 방이 몇 초 안에 함께 끝나고 방의 정리(``SIGBREAK``
+    처리기)는 돌지 않는다. 문장은 여기 한 곳에만 둔다."""
     return (
-        "Rooms and flows run attached to this console window: "
-        "closing the window stops them (Ctrl+C stops only the board)."
+        "Rooms and flows run attached to this console window. Closing the window "
+        "ends them at once, skipping their shutdown; stop them from the board first."
     )
