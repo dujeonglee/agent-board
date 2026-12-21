@@ -71,6 +71,10 @@ agent_board/
 > 인스턴스). 끝내라는 요청은 POSIX SIGTERM, Windows Ctrl+Break(받는 쪽 `SIGBREAK`) — Windows 에서 방·흐름 인스턴스는
 > 새 콘솔 프로세스 그룹으로 보드의 콘솔에 붙어 있다(`DETACHED_PROCESS`·`CREATE_NO_WINDOW` 면 Ctrl+Break 가 닿지 않는다).
 > `terminate`·`kill` 은 없거나 끝난 pid 에 두 OS 모두 `ProcessLookupError` 다.
+> 글자 입출력(v1.61.3, agent-cli 와 같은 규칙): 보드가 쓰고 읽는 파일·agent-cli 가 쓴 파일·딸려 온 글은 언제나
+> `encoding="utf-8"`, 다른 프로그램(agent-cli·흐름 엔진)의 출력과 남이 쓴 글은 `osdep.TEXT_ENCODING`(POSIX None = 로캘,
+> Windows `"utf-8"`). 글자 모드로 쓰는 곳은 모두 `newline="\n"`(Windows 에서도 LF). 두 진입점(`agent-board`,
+> `python -m agent_board.flow`)은 맨 앞에서 `osdep.utf8_stdio()` 를 부른다. 가드: `tests/test_osdep_guard.py`(AST).
 
 > ⏰ **게시글별 예약 실행**(v1.26.0)의 상세 설계는 **`docs/schedule-design.md`** —
 > DB(`schedules` 테이블)·API 6종·놓친 발화 질문 플로우·launchd/systemd 상시화 전제.
