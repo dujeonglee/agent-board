@@ -83,9 +83,9 @@ def _copy_link(s: Path, d: Path) -> None:
     """링크를 대상 문자열 그대로 다시 만든다 — 내용은 복사하지 않는다 (v1.43.0).
     대상 자리에 링크가 있으면 지우고, 실제 파일·디렉터리가 있으면 ``FileExistsError`` 를
     그대로 올린다(작업이 ``failed`` 로 남는다)."""
-    if d.is_symlink():
+    if osdep.is_link(d):
         d.unlink()
-    os.symlink(os.readlink(s), d)
+    osdep.copy_link(s, d)
     try:
         shutil.copystat(s, d, follow_symlinks=False)
     except (NotImplementedError, OSError):
@@ -101,11 +101,11 @@ def list_tree(workspace: Path, rel: str = "") -> list[dict]:
     entries: list[dict] = []
     for child in base.iterdir():
         crel = f"{rel}/{child.name}" if rel else child.name
-        if child.is_symlink():
+        if osdep.is_link(child):
             # 링크는 링크로 복사된다(v1.43.0) — 따라가지 않고, 크기도 대상 것을 더하지
             # 않는다. 트리 피커는 🔗 로 그리고 펼치지 않는다.
             try:
-                target = os.readlink(child)
+                target = osdep.read_link(child)
             except OSError:
                 target = ""
             entries.append(
@@ -145,7 +145,7 @@ def _dir_size(d: Path) -> int:
         for f in d.rglob("*"):
             # 링크 파일은 더하지 않는다 — 복사되는 바이트와 같게(링크는 링크로 복사된다).
             # rglob 은 링크 디렉터리 안으로는 들어가지 않는다.
-            if f.is_symlink():
+            if osdep.is_link(f):
                 continue
             if f.is_file():
                 try:
@@ -188,7 +188,7 @@ def plan_paths(src_ws: Path, paths: list[str]) -> tuple[int, int]:
             if e.name in _SIDECAR_EXCLUDE:
                 continue
             p = Path(e.path)
-            if p.is_symlink():  # 링크는 세지 않고 따라가지 않는다 (위)
+            if osdep.is_link(p):  # 링크는 세지 않고 따라가지 않는다 (위)
                 continue
             if p.is_dir():
                 walk(p)
@@ -197,7 +197,7 @@ def plan_paths(src_ws: Path, paths: list[str]) -> tuple[int, int]:
 
     for rel in paths:
         s = _lexical_join(src_ws, rel)
-        if s.is_symlink():  # 직접 고른 링크도 같다
+        if osdep.is_link(s):  # 직접 고른 링크도 같다
             continue
         if not s.exists():
             continue
@@ -287,7 +287,7 @@ def clone_paths(
     for rel in paths:
         s = _lexical_join(src_ws, rel)
         d = _lexical_join(dst_ws, rel)
-        if s.is_symlink():
+        if osdep.is_link(s):
             # 직접 고른 항목이 링크(파일이든 디렉터리든) — `is_dir()` 보다 먼저 본다
             # (링크 dir 은 is_dir() 이 참). 깨진 링크도 링크로 (v1.43.0, B-11).
             if s.name in _SIDECAR_EXCLUDE:
@@ -303,11 +303,9 @@ def clone_paths(
             # 만들고 따라가지 않는다 — 종전 symlinks=False 는 링크가 가리키는 내용(밖의
             # /etc·홈 디렉터리까지)을 실제 파일로 새 방에 복사했다. 깨진 링크도 링크로
             # 만들어질 뿐 오류가 아니다. 링크에는 copy_function 이 불리지 않는다.
-            shutil.copytree(
+            osdep.copy_tree(
                 s,
                 d,
-                symlinks=True,
-                dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns(*_SIDECAR_EXCLUDE),
                 copy_function=copy_fn,
             )
@@ -333,7 +331,7 @@ def _rewrite_workspace_paths(dst_ws: Path, old_ws: str, new_ws: str) -> None:
         return
     for f in agent_dir.rglob("*"):
         # 링크는 열지 않는다 (v1.43.0) — 링크 너머의 밖 파일을 고쳐 쓰면 안 된다.
-        if f.is_symlink() or not f.is_file():
+        if osdep.is_link(f) or not f.is_file():
             continue
         try:
             text = f.read_text(encoding="utf-8")

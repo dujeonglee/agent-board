@@ -38,6 +38,8 @@ tests/test_stdio_utf8.py
 tests/test_osdep_guard.py
 # v1.61.6: 폴더 지우기·바꿔 넣기·듣는 소켓
 tests/test_osdep_fs.py
+# v1.61.7: 링크(심볼릭 링크를 만들 권한이 있는 환경)
+tests/test_osdep_link.py
 # v1.61.5: 시험의 Windows 전제(인코딩·serve 의 멈추기)를 고친 파일 가운데 VM 에서 통과하는 것(2026-12-21).
 tests/test_flow_engine.py
 tests/test_flow_modify.py

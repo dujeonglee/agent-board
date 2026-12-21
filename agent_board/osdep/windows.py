@@ -1,5 +1,5 @@
 """Windows 구현 — 글자 입출력의 인코딩(`TEXT_ENCODING`)·표준 입출력(`utf8_stdio`), 파일 잠금(`try_lock`), 시작 안내(`console_note`), 프로세스(`pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`·`spawned`), 폴더 지우기·바꿔 넣기·듣는
-소켓(`remove_tree`·`replace`·`prepare_listener`).
+소켓(`remove_tree`·`replace`·`prepare_listener`), 링크(`is_link`·`read_link`·`copy_link`·`copy_tree`).
 
 끝내라는 요청은 Ctrl+Break 다(``CTRL_BREAK_EVENT`` → 받는 쪽의 ``SIGBREAK`` 처리기). 방·흐름 인스턴스는 새 콘솔
 프로세스 그룹으로 띄우고 보드의 콘솔에 붙여 둔다 — ``DETACHED_PROCESS``·``CREATE_NO_WINDOW`` 로 띄우면 Ctrl+Break 가
@@ -329,3 +329,82 @@ def prepare_listener(sock: socket.socket) -> None:
     바인드를 허락해, 빈 포트를 고르는 시험 바인드가 쓰는 중인 포트를 "비었다" 고 했다(agent-cli 실측). agent-cli 의
     ``prepare_listener`` 와 같다."""
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+
+
+#: 링크로 치는 재분석 지점 — 심볼릭 링크(파일·폴더)와 정션(마운트 지점). OneDrive 자리표시자·중복 제거 같은 다른
+#: 재분석 지점은 링크가 아니다(그 자리에 파일이 있다). agent-cli 의 ``_LINK_TAGS`` 와 같다.
+_LINK_TAGS = frozenset(
+    {0xA000000C, 0xA0000003}
+)  # IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT
+#: 링크를 만들 권한이 없다(개발자 모드도 관리자도 아닐 때)
+_ERROR_PRIVILEGE_NOT_HELD = 1314
+
+
+def is_link(path: str | os.PathLike) -> bool:
+    """``path`` 자신이 다른 자리를 가리키는 링크인가 — 심볼릭 링크(파일·폴더)와 정션. 재분석 지점의 꼬리표로 가린다
+    (``Path.is_symlink`` 는 정션에 거짓, ``Path.is_junction`` 은 3.12 부터). 가리키는 곳은 보지 않는다 — agent-cli 의
+    ``is_link`` 와 같다."""
+    try:
+        st = os.lstat(_long_path(path))
+    except OSError:
+        return False
+    return st.st_reparse_tag in _LINK_TAGS
+
+
+def read_link(path: str | os.PathLike) -> str:
+    """링크가 가리키는 곳의 글자 — ``os.readlink`` 가 절대 대상에 붙이는 ``\\\\?\\`` 접두(UNC 는 ``\\\\?\\UNC\\``)를
+    떼어 만들 때 적은 글자로 돌려준다(VM 실측: 파일·폴더·끊긴 링크·정션 모두 붙고, 상대 대상은 그대로다)."""
+    target = os.readlink(_long_path(path))
+    if target.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + target[8:]
+    if target.startswith("\\\\?\\"):
+        return target[4:]
+    return target
+
+
+def copy_link(src: str | os.PathLike, dst: str | os.PathLike) -> None:
+    """링크 ``src`` 를 ``dst`` 에 같은 대상 글자(`read_link`)로 다시 만든다 — 내용은 복사하지 않는다. 폴더를 가리키는
+    링크는 폴더 링크로(``target_is_directory`` 없이 만들면 파일 링크가 되어 열리지 않는다 — VM 실측), 정션도 폴더 링크로
+    만든다(규칙 하나: 링크는 심볼릭 링크로). 링크를 만들 권한이 없으면(WinError 1314) 그 링크의 이름을 담은 한 문장으로
+    ``PermissionError`` 를 올린다 — 복제 작업이 그 문장으로 실패한다."""
+    st = os.lstat(_long_path(src))
+    folder = bool(st.st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY)
+    try:
+        os.symlink(read_link(src), dst, target_is_directory=folder)
+    except OSError as e:
+        if e.winerror == _ERROR_PRIVILEGE_NOT_HELD:
+            raise PermissionError(
+                f"Could not copy the link {os.fspath(src)}: creating links on Windows "
+                "needs Developer Mode or administrator rights."
+            ) from e
+        raise
+
+
+def copy_tree(
+    src: str | os.PathLike, dst: str | os.PathLike, *, ignore, copy_function
+) -> None:
+    """폴더를 통째로 복사한다 — 안의 링크(정션 포함)는 `copy_link` 로 다시 만들고 따라가지 않는다, 있는 폴더에 합친다.
+    ``shutil.copytree(symlinks=True)`` 는 링크를 ``os.symlink(os.readlink(…))`` 로 만들어 Windows 에서 접두가 붙고 폴더
+    링크가 파일 링크가 되며, 정션은 링크로 보지 않고 따라 들어가 내용을 복사한다 — 그래서 링크는 ``ignore`` 로 빼 두었다가
+    복사가 끝난 뒤 `copy_link` 로 만든다."""
+    links: list[str] = []
+
+    def skip(folder: str, names: list[str]) -> set[str]:
+        out = set(ignore(folder, names)) if ignore is not None else set()
+        for name in names:
+            path = os.path.join(folder, name)
+            if name not in out and is_link(path):
+                out.add(name)
+                links.append(path)
+        return out
+
+    shutil.copytree(
+        src,
+        dst,
+        symlinks=True,
+        dirs_exist_ok=True,
+        ignore=skip,
+        copy_function=copy_function,
+    )
+    for link in links:
+        copy_link(link, os.path.join(dst, os.path.relpath(link, src)))
