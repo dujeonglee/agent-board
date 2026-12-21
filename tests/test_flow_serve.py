@@ -641,7 +641,10 @@ def test_an_instance_ends_when_its_flow_json_is_gone(
     bench: Bench, serve: Serve
 ) -> None:
     (bench.dir / "flow.json").unlink()
-    serve.call("POST", "/start")  # 바퀴를 깨운다 — 다음 바퀴가 본다
+    try:
+        serve.call("POST", "/start")  # 바퀴를 깨운다 — 다음 바퀴가 본다
+    except OSError:
+        pass  # 바퀴가 먼저 보고 서버를 멈췄다 — 끊긴 답도 같은 결과
     serve.proc.wait(timeout=15)
     assert not (bench.dir / "serve.json").exists()
 

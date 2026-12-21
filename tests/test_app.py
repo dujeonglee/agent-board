@@ -14,6 +14,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+from agent_board import osdep
 from agent_board.app import (
     acquire_singleton_lock,
     create_app,
@@ -1634,7 +1635,7 @@ class TestCloneSymlinks:
         assert snap["state"] == "done"
         assert snap["files_done"] == snap["files_total"] == 1  # 링크는 세지 않는다
         link = cfg.workspace_for(new_id) / "proj" / "ext"
-        assert link.is_symlink() and os.readlink(link) == str(out)
+        assert link.is_symlink() and osdep.read_link(link) == str(out)
 
     def test_tree_endpoint_returns_link_entries(self, tmp_path):
         import os

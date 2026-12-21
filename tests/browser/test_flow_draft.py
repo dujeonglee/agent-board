@@ -132,7 +132,10 @@ def test_add_move_and_remove_steps_keep_the_picture_and_the_file_in_step(
     # 지우기: research 를 지우면 critique 의 갈 곳에서도 빠진다
     page.click("button[data-rm='1']")
     assert _wait(lambda: _saved(board)["steps"][0]["to"] == ["decide"])
-    assert page.locator("#pic rect").count() == len(_saved(board)["steps"])
+    # 저장 뒤 그림이 다시 그려질 때까지 기다린다 — 곧바로 세면 앞 그림을 센다
+    assert _wait(
+        lambda: page.locator("#pic rect").count() == len(_saved(board)["steps"])
+    )
 
 
 def test_a_step_done_by_you_has_no_model_and_the_first_step_cannot_be_you(

@@ -83,9 +83,9 @@ def _copy_link(s: Path, d: Path) -> None:
     """링크를 대상 문자열 그대로 다시 만든다 — 내용은 복사하지 않는다 (v1.43.0).
     대상 자리에 링크가 있으면 지우고, 실제 파일·디렉터리가 있으면 ``FileExistsError`` 를
     그대로 올린다(작업이 ``failed`` 로 남는다)."""
-    if d.is_symlink():
+    if osdep.is_link(d):
         d.unlink()
-    os.symlink(os.readlink(s), d)
+    osdep.copy_link(s, d)
     try:
         shutil.copystat(s, d, follow_symlinks=False)
     except (NotImplementedError, OSError):
@@ -101,11 +101,11 @@ def list_tree(workspace: Path, rel: str = "") -> list[dict]:
     entries: list[dict] = []
     for child in base.iterdir():
         crel = f"{rel}/{child.name}" if rel else child.name
-        if child.is_symlink():
+        if osdep.is_link(child):
             # 링크는 링크로 복사된다(v1.43.0) — 따라가지 않고, 크기도 대상 것을 더하지
             # 않는다. 트리 피커는 🔗 로 그리고 펼치지 않는다.
             try:
-                target = os.readlink(child)
+                target = osdep.read_link(child)
             except OSError:
                 target = ""
             entries.append(
@@ -139,21 +139,32 @@ def list_tree(workspace: Path, rel: str = "") -> list[dict]:
     return entries
 
 
+def _walk(d: Path):
+    """``d`` 아래 모든 항목 — 링크(``osdep.is_link`` — Windows 는 정션 포함)는 내주되 그 안으로는 들어가지 않는다.
+    ``Path.rglob("*")`` 는 POSIX 에서 심볼릭 링크 폴더로 들어가지 않지만(3.10~3.12 확인) Windows 3.12 에서는 정션 안으로
+    들어간다(VM 실측) — 링크는 링크로 복사되므로 그 너머는 세지도 고쳐 쓰지도 않는다. 못 읽는 폴더는 건너뛴다."""
+    try:
+        entries = list(os.scandir(d))
+    except OSError:
+        return
+    for e in entries:
+        p = Path(e.path)
+        yield p
+        if not osdep.is_link(p) and e.is_dir():
+            yield from _walk(p)
+
+
 def _dir_size(d: Path) -> int:
     total = 0
-    try:
-        for f in d.rglob("*"):
-            # 링크 파일은 더하지 않는다 — 복사되는 바이트와 같게(링크는 링크로 복사된다).
-            # rglob 은 링크 디렉터리 안으로는 들어가지 않는다.
-            if f.is_symlink():
-                continue
-            if f.is_file():
-                try:
-                    total += f.stat().st_size
-                except OSError:
-                    pass
-    except OSError:
-        pass
+    for f in _walk(d):
+        # 링크 파일은 더하지 않는다 — 복사되는 바이트와 같게(링크는 링크로 복사된다).
+        if osdep.is_link(f):
+            continue
+        if f.is_file():
+            try:
+                total += f.stat().st_size
+            except OSError:
+                pass
     return total
 
 
@@ -188,7 +199,7 @@ def plan_paths(src_ws: Path, paths: list[str]) -> tuple[int, int]:
             if e.name in _SIDECAR_EXCLUDE:
                 continue
             p = Path(e.path)
-            if p.is_symlink():  # 링크는 세지 않고 따라가지 않는다 (위)
+            if osdep.is_link(p):  # 링크는 세지 않고 따라가지 않는다 (위)
                 continue
             if p.is_dir():
                 walk(p)
@@ -197,7 +208,7 @@ def plan_paths(src_ws: Path, paths: list[str]) -> tuple[int, int]:
 
     for rel in paths:
         s = _lexical_join(src_ws, rel)
-        if s.is_symlink():  # 직접 고른 링크도 같다
+        if osdep.is_link(s):  # 직접 고른 링크도 같다
             continue
         if not s.exists():
             continue
@@ -287,7 +298,7 @@ def clone_paths(
     for rel in paths:
         s = _lexical_join(src_ws, rel)
         d = _lexical_join(dst_ws, rel)
-        if s.is_symlink():
+        if osdep.is_link(s):
             # 직접 고른 항목이 링크(파일이든 디렉터리든) — `is_dir()` 보다 먼저 본다
             # (링크 dir 은 is_dir() 이 참). 깨진 링크도 링크로 (v1.43.0, B-11).
             if s.name in _SIDECAR_EXCLUDE:
@@ -303,11 +314,9 @@ def clone_paths(
             # 만들고 따라가지 않는다 — 종전 symlinks=False 는 링크가 가리키는 내용(밖의
             # /etc·홈 디렉터리까지)을 실제 파일로 새 방에 복사했다. 깨진 링크도 링크로
             # 만들어질 뿐 오류가 아니다. 링크에는 copy_function 이 불리지 않는다.
-            shutil.copytree(
+            osdep.copy_tree(
                 s,
                 d,
-                symlinks=True,
-                dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns(*_SIDECAR_EXCLUDE),
                 copy_function=copy_fn,
             )
@@ -331,17 +340,28 @@ def _rewrite_workspace_paths(dst_ws: Path, old_ws: str, new_ws: str) -> None:
     agent_dir = dst_ws / ".agent-cli"
     if old_ws == new_ws or not agent_dir.is_dir():
         return
-    for f in agent_dir.rglob("*"):
-        # 링크는 열지 않는다 (v1.43.0) — 링크 너머의 밖 파일을 고쳐 쓰면 안 된다.
-        if f.is_symlink() or not f.is_file():
+    # 글 그대로의 경로와 JSON 안의 경로(``\`` 가 ``\\`` 로 이스케이프된다 — Windows 경로, VM 실측). agent-cli 는 JSON 을
+    # ``ensure_ascii=False`` 로 쓴다 — 같게 이스케이프해 비ASCII 는 글자 그대로 둔다. POSIX 의 경로(``\``·``"``·제어 문자가
+    # 없는)는 두 모양이 같은 글자라 한 번 바꾸는 것과 결과가 같다
+    pairs = [(old_ws, new_ws)]
+    old_json = json.dumps(old_ws, ensure_ascii=False)[1:-1]
+    new_json = json.dumps(new_ws, ensure_ascii=False)[1:-1]
+    if old_json != old_ws:
+        pairs.append((old_json, new_json))
+    for f in _walk(agent_dir):
+        # 링크는 열지도 들어가지도 않는다 (v1.43.0) — 링크 너머의 밖 파일을 고쳐 쓰면 안 된다.
+        if osdep.is_link(f) or not f.is_file():
             continue
         try:
             text = f.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue  # 바이너리/읽기 실패 — 건드리지 않음
-        if old_ws not in text:
+        changed = text
+        for old, new in pairs:
+            changed = changed.replace(old, new)
+        if changed == text:
             continue
-        f.write_text(text.replace(old_ws, new_ws), encoding="utf-8", newline="\n")
+        f.write_text(changed, encoding="utf-8", newline="\n")
 
 
 def _remap_session(dst_ws: Path, new_sid: str, src_sid: str | None) -> str | None:

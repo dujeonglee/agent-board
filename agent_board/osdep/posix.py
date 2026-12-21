@@ -109,3 +109,35 @@ def prepare_listener(sock: socket.socket) -> None:
     """바인드해 볼 소켓의 옵션 — ``SO_REUSEADDR``: TIME_WAIT 에 남은 포트를 다시 잡는다(누가 듣고 있는 포트는 OS 가
     거절한다). (옛 자리: ``app.pick_board_port``·``instances.pick_free_port`` 의 ``setsockopt``)"""
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
+
+def is_link(path: str | os.PathLike) -> bool:
+    """``path`` 자신이 다른 자리를 가리키는 링크인가(가리키는 곳은 보지 않는다 — 깨진 링크도 참). POSIX 는 심볼릭 링크.
+    (옛 자리: ``clone.py`` 의 ``Path.is_symlink``) agent-cli 의 ``is_link`` 와 같다."""
+    return os.path.islink(path)
+
+
+def read_link(path: str | os.PathLike) -> str:
+    """링크가 가리키는 곳의 글자 — 만들 때 적은 그대로. (옛 자리: ``clone.list_tree`` 의 ``os.readlink``)"""
+    return os.readlink(path)
+
+
+def copy_link(src: str | os.PathLike, dst: str | os.PathLike) -> None:
+    """링크 ``src`` 를 ``dst`` 에 같은 대상 글자로 다시 만든다 — 내용은 복사하지 않는다. (옛 자리: ``clone._copy_link`` 의
+    ``os.symlink(os.readlink(s), d)``)"""
+    os.symlink(os.readlink(src), dst)
+
+
+def copy_tree(
+    src: str | os.PathLike, dst: str | os.PathLike, *, ignore, copy_function
+) -> None:
+    """폴더를 통째로 복사한다 — 안의 링크는 링크로 다시 만들고 따라가지 않는다, 있는 폴더에 합친다. (옛 자리:
+    ``clone.clone_paths`` 의 ``shutil.copytree(symlinks=True, dirs_exist_ok=True)``)"""
+    shutil.copytree(
+        src,
+        dst,
+        symlinks=True,
+        dirs_exist_ok=True,
+        ignore=ignore,
+        copy_function=copy_function,
+    )

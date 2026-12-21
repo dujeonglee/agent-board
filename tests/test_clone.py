@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from agent_board import clone
+from agent_board import clone, osdep
 
 
 def _mk_session(ws, sid, *, meta_ws="/old/ws", sidecars=True):
@@ -226,7 +226,8 @@ class TestWorkspacePathRewrite:
         sdir.mkdir(parents=True)
         old = str(src.resolve())
         (sdir / "session.jsonl").write_text(
-            '{"_meta": {"session_id": "1111111111", "workspace": "' + old + '"}}\n',
+            _json.dumps({"_meta": {"session_id": "1111111111", "workspace": old}})
+            + "\n",
             encoding="utf-8",
         )
         # 모델이 기록한 memory 엔트리에 workspace 절대경로가 박힘
@@ -239,8 +240,10 @@ class TestWorkspacePathRewrite:
         new = str(dst.resolve())
         memf = dst / ".agent-cli" / "sessions" / "2222222222" / "memory.jsonl"
         body = memf.read_text(encoding="utf-8")
-        assert old not in body
-        assert new + "/c.yaml" in body
+        assert _json.loads(body) == {
+            "type": "project",
+            "summary": "config at " + new + "/c.yaml",
+        }
 
     def test_binary_and_pathless_files_untouched(self, tmp_path):
         root = tmp_path / "wsroot"
@@ -459,7 +462,11 @@ class TestProgress:
         rel = lambda root: sorted(
             (
                 p.relative_to(root).as_posix(),
-                p.read_bytes().replace(str(root).encode(), b"<WS>"),
+                p.read_bytes()
+                .replace(str(root).encode(), b"<WS>")
+                .replace(
+                    json.dumps(str(root), ensure_ascii=False)[1:-1].encode(), b"<WS>"
+                ),
             )
             for p in root.rglob("*")
             if p.is_file()
@@ -491,17 +498,16 @@ class TestSymlinksAreKeptAsLinks:
         os.symlink(src / "nope", src / "proj" / "broken")
         (src / "shared").mkdir()
         (src / "shared" / "x").write_text("shared x", encoding="utf-8")
-        os.symlink("../shared/x", src / "proj" / "rel_link")
+        os.symlink(os.path.join("..", "shared", "x"), src / "proj" / "rel_link")
         return src, dst, out
 
     def test_outside_links_are_links_and_their_content_is_not_copied(self, tmp_path):
-        import os
 
         src, dst, out = self._ws(tmp_path)
         clone.clone_paths(src, dst, ["proj"], new_session_id="2")
         for name, target in (("out_dir", out / "d"), ("out_file", out / "f.txt")):
             p = dst / "proj" / name
-            assert p.is_symlink() and os.readlink(p) == str(target)
+            assert p.is_symlink() and osdep.read_link(p) == str(target)
         # 디렉터리 링크 아래 실제 파일이 생기지 않았다 — 링크 자체뿐
         assert not any(
             f.is_file() and not f.is_symlink()
@@ -518,7 +524,9 @@ class TestSymlinksAreKeptAsLinks:
         src, dst, _ = self._ws(tmp_path)
         clone.clone_paths(src, dst, ["proj", "shared"], new_session_id="2")
         link = dst / "proj" / "rel_link"
-        assert link.is_symlink() and os.readlink(link) == "../shared/x"
+        assert link.is_symlink() and osdep.read_link(link) == os.path.join(
+            "..", "shared", "x"
+        )
         assert link.read_text(encoding="utf-8") == "shared x"  # 새 방 안에서 풀린다
 
     def test_relative_link_without_its_target_stays_a_broken_link(self, tmp_path):
@@ -528,23 +536,21 @@ class TestSymlinksAreKeptAsLinks:
         assert link.is_symlink() and not link.exists()
 
     def test_a_broken_link_does_not_fail_the_clone(self, tmp_path):
-        import os
 
         src, dst, _ = self._ws(tmp_path)
         clone.clone_paths(src, dst, ["proj"], new_session_id="2")
         b = dst / "proj" / "broken"
-        assert b.is_symlink() and os.readlink(b) == str(src / "nope")
+        assert b.is_symlink() and osdep.read_link(b) == str(src / "nope")
 
     def test_a_directly_selected_link_is_copied_as_a_link(self, tmp_path):
         """rel 이 링크 자체 — 밖을 가리켜도 "path escapes root" 가 아니라 링크로."""
-        import os
 
         src, dst, out = self._ws(tmp_path)
         clone.clone_paths(
             src, dst, ["proj/out_dir", "proj/out_file"], new_session_id="2"
         )
-        assert os.readlink(dst / "proj" / "out_dir") == str(out / "d")
-        assert os.readlink(dst / "proj" / "out_file") == str(out / "f.txt")
+        assert osdep.read_link(dst / "proj" / "out_dir") == str(out / "d")
+        assert osdep.read_link(dst / "proj" / "out_file") == str(out / "f.txt")
         assert not (dst / "proj" / "main.py").exists()
 
     def test_an_existing_link_at_the_target_is_replaced(self, tmp_path):
@@ -554,7 +560,7 @@ class TestSymlinksAreKeptAsLinks:
         (dst / "proj").mkdir()
         os.symlink("old", dst / "proj" / "out_file")
         clone.clone_paths(src, dst, ["proj/out_file"], new_session_id="2")
-        assert os.readlink(dst / "proj" / "out_file") == str(out / "f.txt")
+        assert osdep.read_link(dst / "proj" / "out_file") == str(out / "f.txt")
 
     def test_plan_skips_links_and_matches_progress_exactly(self, tmp_path):
         src, dst, _ = self._ws(tmp_path)
@@ -584,7 +590,7 @@ class TestSymlinksAreKeptAsLinks:
             "target": str(out / "d"),
         }
         assert by["rel_link"]["type"] == "link" and by["rel_link"]["target"] == (
-            "../shared/x"
+            os.path.join("..", "shared", "x")
         )
         assert by["broken"]["type"] == "link"
         assert by["main.py"]["type"] == "file"
