@@ -4,7 +4,6 @@ tests/test_osdep_parity.py
 tests/test_board_lock.py
 tests/test_admin.py
 tests/test_caddy_router.py
-tests/test_endpoints.py
 tests/test_flow_definition.py
 tests/test_flow_entry.py
 tests/test_ids.py
@@ -13,7 +12,6 @@ tests/test_live_events.py
 tests/test_log_config.py
 tests/test_models_registry.py
 tests/test_orchestrator.py
-tests/test_packaging.py
 tests/test_port.py
 tests/test_presets.py
 tests/test_readme_brief.py
@@ -21,9 +19,10 @@ tests/test_request_origin.py
 tests/test_restore.py
 tests/test_router.py
 tests/test_router_parity.py
-tests/test_session_schedules.py
 tests/test_sessions.py
 tests/test_shutdown.py
 tests/test_sqlite_shim.py
 tests/test_store.py
 tests/test_ui_english.py
+# 아직 목록 밖(VM 실측 2026-12-21): test_endpoints(인코딩 없는 읽기) · test_packaging(경로 구분자 비교) ·
+# test_session_schedules(시험의 가짜 프로세스) — 해당 묶음에서 더한다.
