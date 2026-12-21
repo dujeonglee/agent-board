@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.61.1] - 2026-12-21
+
+> **Windows 4단계 묶음 0 — 보드의 OS 의존 자리 `agent_board/osdep`.** Linux·macOS 의 동작은 바뀌지 않는다(POSIX 구현은
+> 옮겨 오기 전 문장 그대로). 보드는 아직 Windows 를 지원하지 않는다 — 이음매를 하나씩 옮기며 Windows 에서 도는 테스트를 늘린다.
+> agent-cli 는 바뀌지 않는다.
+
+### Added
+
+- `agent_board/osdep` — `__init__` 가 OS 에 따라 `posix`·`windows` 를 고르고 같은 이름을 재수출한다. 이름은 `try_lock`
+  하나(보드 한 개 잠금): POSIX 는 `fcntl.flock` 그대로, Windows 는 agent-cli 와 같은 `LockFileEx`(파일 내용 밖 1 GiB
+  자리를 잠가 거절당한 쪽이 `board.lock` 의 pid 를 읽을 수 있다). 규칙은 docs/DESIGN.md §1.
+- CI 의 `windows` 작업 — `tests/windows.txt` 에 적힌 파일만 돈다(지금 27개). agent-cli 는 test 잡처럼 git main 에서 설치.
+- 테스트: `test_osdep_parity`(두 구현의 이름·인자 모양), `test_osdep_selects`(Linux·macOS 의 재수출 = posix 객체),
+  `test_board_lock`(거절·쥔 pid 읽기·닫으면 풀림 — Windows 에서도 돈다).
+
+### Changed
+
+- `acquire_singleton_lock` 이 `fcntl` 대신 `osdep.try_lock` 을 부른다(동작 같음).
+
 ## [1.61.0] - 2026-12-19
 
 > **흐름(실험 기능)을 고칠 수 있다 — 멈춰 있을 때만.** 저장은 그 흐름의 모든 방을 새 정의에 맞춘다: 방마다 `STEP.md`
