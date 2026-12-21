@@ -11,6 +11,7 @@ import sys
 
 if sys.platform == "win32":
     from agent_board.osdep.windows import (
+        console_note,
         group_popen_kwargs,
         kill,
         on_terminate,
@@ -20,6 +21,7 @@ if sys.platform == "win32":
     )
 else:
     from agent_board.osdep.posix import (
+        console_note,
         group_popen_kwargs,
         kill,
         on_terminate,
@@ -29,6 +31,7 @@ else:
     )
 
 __all__ = [
+    "console_note",
     "group_popen_kwargs",
     "kill",
     "on_terminate",

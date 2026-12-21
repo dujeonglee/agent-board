@@ -30,3 +30,4 @@ tests/test_ui_english.py
 tests/test_osdep_process.py
 tests/test_flow_serve_end.py
 tests/test_flows.py
+tests/test_console_note.py

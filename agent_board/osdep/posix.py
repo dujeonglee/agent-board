@@ -68,3 +68,8 @@ def kill(pid: int) -> None:
 def on_terminate(handler) -> None:
     """`terminate` 를 받았을 때 돌 처리기를 건다. (옛 자리: ``flow/serve.py`` 의 ``signal.signal(signal.SIGTERM, …)``)"""
     signal.signal(signal.SIGTERM, handler)
+
+
+def console_note() -> str | None:
+    """보드가 시작할 때 콘솔에 덧붙일 안내 — POSIX 는 없다(방·흐름 인스턴스는 자기 세션이라 콘솔과 무관하다)."""
+    return None

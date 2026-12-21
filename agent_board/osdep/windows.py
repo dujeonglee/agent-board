@@ -1,4 +1,4 @@
-"""Windows 구현 — 파일 잠금(`try_lock`), 프로세스(`pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`).
+"""Windows 구현 — 파일 잠금(`try_lock`), 시작 안내(`console_note`), 프로세스(`pid_alive`·`group_popen_kwargs`·`terminate`·`kill`·`on_terminate`).
 
 끝내라는 요청은 Ctrl+Break 다(``CTRL_BREAK_EVENT`` → 받는 쪽의 ``SIGBREAK`` 처리기). 방·흐름 인스턴스는 새 콘솔
 프로세스 그룹으로 띄우고 보드의 콘솔에 붙여 둔다 — ``DETACHED_PROCESS``·``CREATE_NO_WINDOW`` 로 띄우면 Ctrl+Break 가
@@ -129,3 +129,12 @@ def kill(pid: int) -> None:
 def on_terminate(handler) -> None:
     """`terminate`(Ctrl+Break)를 받았을 때 돌 처리기를 건다. 처리기는 메인 스레드가 바이트코드로 돌아올 때 돈다."""
     signal.signal(signal.SIGBREAK, handler)
+
+
+def console_note() -> str | None:
+    """보드가 시작할 때 콘솔에 덧붙일 안내 한 문장(사용자 표면 — 영어). 방·흐름 인스턴스가 보드의 콘솔에 붙어 있다는
+    것, POSIX 와 달라지는 동작이라 알린다. 문장은 여기 한 곳에만 둔다(VM 확인 결과로 고칠 수 있다)."""
+    return (
+        "Rooms and flows run attached to this console window: "
+        "closing the window stops them (Ctrl+C stops only the board)."
+    )

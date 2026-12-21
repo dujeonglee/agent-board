@@ -1387,6 +1387,9 @@ def main() -> None:  # pragma: no cover
     )
     print(f"  gateway    → {gateway_banner(config)}")
     print(f"  access log → {config.log_file}")
+    note = osdep.console_note()
+    if note:
+        print(note)
     # caddy mode + non-loopback bind = footgun: Caddy is meant to front the
     # board, but 0.0.0.0/external also exposes the board's own port directly.
     # Hitting THAT bypasses Caddy — /s/<id> lands on the revive fall-through,
