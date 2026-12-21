@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.61.6] - 2026-12-21
+
+> **Windows 4단계 — 폴더 지우기·바꿔 넣기·빈 포트 고르기를 `agent_board/osdep` 으로.** Linux·macOS 의 동작은 바뀌지
+> 않는다(POSIX 구현은 옮겨 오기 전 문장 그대로). 보드는 아직 Windows 를 공식 지원하지 않는다. agent-cli 는 바뀌지 않는다.
+
+### Added
+
+- `osdep.remove_tree`·`osdep.replace`·`osdep.prepare_listener`(agent-cli 와 같은 이름·같은 방식).
+- 테스트 `test_osdep_fs`(두 OS): 읽기 전용 파일·다른 프로세스가 잠시 쥔 파일·작업 폴더로 쥔 폴더가 든 트리 지우기,
+  덮기·폴더 옮기기, 다른 소켓이 듣는 포트에는 바인드되지 않음.
+
+### Changed
+
+- 글 지우기·복제 되돌리기·초안 버리기·초안의 임시 폴더는 `osdep.remove_tree` 로 지운다 — 지울 수 있는 만큼 지우고 오류는
+  삼키는 것은 그대로. Windows 에서는 읽기 전용 파일(`.git/objects`)의 표시를 지우고, 다른 프로세스가 쥔 파일·폴더면
+  0.1초씩 20번까지 다시 한다 — 방을 멈춘 직후 venv 런처(`agent-cli.exe`)가 작업 폴더를 붙들고 있는 찰나. 글을 지운 뒤
+  작업 폴더가 Windows 에서 남던 것(VM 확인)을 겨냥한 것이고, 고쳐졌는지는 VM 확인 전이다.
+- 원자 쓰기(admin·예약·초안·흐름 고치기)와 폴더 옮기기(흐름·프리셋 휴지통, 복제의 세션 폴더)는 `osdep.replace` —
+  Windows 는 `PermissionError` 면 짧게 기다렸다 다시 한다.
+- 빈 포트를 고르는 시험 바인드(보드의 포트, 방의 포트)는 `osdep.prepare_listener` — Windows 는 `SO_EXCLUSIVEADDRUSE`
+  (`SO_REUSEADDR` 는 다른 프로세스가 듣는 포트에도 바인드를 허락한다).
+
 ## [1.61.5] - 2026-12-21
 
 > **Windows 4단계 — 기존 시험의 Windows 전제를 고친다.** 보드 코드는 바뀌지 않는다(시험만). Linux·macOS 의 시험 결과는
