@@ -14,7 +14,10 @@ def test_a_gone_flow_json_ends_the_instance_with_0_a_line_and_no_serve_json(tmp_
     bench = Bench(tmp_path)
     serve = Serve(bench)
     (bench.dir / "flow.json").unlink()
-    serve.call("POST", "/start")  # 바퀴를 깨운다 — 다음 바퀴가 본다
+    try:
+        serve.call("POST", "/start")  # 바퀴를 깨운다 — 다음 바퀴가 본다
+    except OSError:
+        pass  # 바퀴가 먼저 보고 서버를 멈췄다 — 요청이 끊겨도 아래 결과는 같다
     out, _ = serve.proc.communicate(timeout=15)
     assert serve.proc.returncode == 0
     assert "flow.json is gone; ending" in out
