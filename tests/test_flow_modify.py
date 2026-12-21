@@ -40,11 +40,13 @@ def _servers(tmp_path: Path) -> None:
                     "far": {"models": {"big": bound}},
                 }
             }
-        )
+        ),
+        encoding="utf-8",
     )
     url = {"provider": "openai", "base_url": "http://127.0.0.1:1/v1"}
     (tmp_path / "config.json").write_text(
-        json.dumps({"endpoint": "local", "endpoints": {"local": url, "far": url}})
+        json.dumps({"endpoint": "local", "endpoints": {"local": url, "far": url}}),
+        encoding="utf-8",
     )
 
 
@@ -101,7 +103,7 @@ def _edited(**step_changes) -> dict:
 
 
 def _on_disk(bench: Bench) -> dict:
-    return json.loads((bench.dir / "flow.json").read_text())
+    return json.loads((bench.dir / "flow.json").read_text(encoding="utf-8"))
 
 
 def _room(store, cfg, *, flow, step, case, knobs, endpoint="local", step_md="old"):
@@ -113,7 +115,7 @@ def _room(store, cfg, *, flow, step, case, knobs, endpoint="local", step_md="old
     )
     ws = cfg.workspace_for(post.post_id)
     ws.mkdir(parents=True)
-    (ws / "STEP.md").write_text(step_md)
+    (ws / "STEP.md").write_text(step_md, encoding="utf-8")
     return post.post_id
 
 
@@ -150,7 +152,7 @@ def test_a_running_flow_is_refused_and_nothing_is_written(board, bench, stops):
     assert (r.status_code, r.json()["detail"]) == (409, RUNNING)
     assert (bench.dir / "flow.json").read_bytes() == before
     assert stops == [] and store.get(post).knobs == {"model": "m"}
-    assert (cfg.workspace_for(post) / "STEP.md").read_text() == "old"
+    assert (cfg.workspace_for(post) / "STEP.md").read_text(encoding="utf-8") == "old"
 
 
 def _renamed():
@@ -236,7 +238,7 @@ def test_the_draft_is_not_touched(board, bench, tmp_path):
     _cfg, _store, c = board
     draft = tmp_path / "flows" / ".draft" / "flow.json"
     draft.parent.mkdir(parents=True)
-    draft.write_text('{"name": "half", "steps": []}')
+    draft.write_text('{"name": "half", "steps": []}', encoding="utf-8")
     before = draft.read_bytes()
     c.post("/f/t/modify", json=_edited(write={"prompt": "New."}), headers=ORIGIN)
     assert draft.read_bytes() == before
@@ -263,10 +265,12 @@ def test_every_room_of_the_flow_gets_the_new_step_text(board, bench, stops):
         new
     )  # Bench 의 엔진도 같은 파일을 읽는다 — 같은 글이 나오는지 견준다
     for post, step in ((w, "write"), (rv, "review")):
-        text = (cfg.workspace_for(post) / "STEP.md").read_text()
+        text = (cfg.workspace_for(post) / "STEP.md").read_text(encoding="utf-8")
         assert text == bench.ok("step-text", step=step)
         assert "## Rules for every step\n\nBe kind." in text
-    assert "Write it again." in (cfg.workspace_for(w) / "STEP.md").read_text()
+    assert "Write it again." in (cfg.workspace_for(w) / "STEP.md").read_text(
+        encoding="utf-8"
+    )
     assert stops == []  # 서버·모델·사고가 같다 — 방을 내리지 않는다
 
 
@@ -312,7 +316,7 @@ def test_other_flows_rooms_and_plain_posts_are_not_touched(board, bench, stops):
         "url": "/f/t/?saved=0"
     }
     assert stops == []
-    assert (cfg.workspace_for(other) / "STEP.md").read_text() == "old"
+    assert (cfg.workspace_for(other) / "STEP.md").read_text(encoding="utf-8") == "old"
     assert store.get(other).knobs == {"model": "m"}
     assert store.get(plain.post_id).knobs == {"model": "m"}
 
@@ -376,7 +380,7 @@ def test_the_modify_screen_is_drawn_by_the_board(board, bench):
 
 def test_the_modify_screen_has_no_structure_controls():
     """단계를 더하거나 빼거나 옮기거나 이름·누가·갈 곳을 고치는 칸이 없다(새 흐름 화면에는 있는 것들)."""
-    js = (STATIC / "flow-modify.js").read_text()
+    js = (STATIC / "flow-modify.js").read_text(encoding="utf-8")
     for control in (
         "data-mv",
         "data-rm",

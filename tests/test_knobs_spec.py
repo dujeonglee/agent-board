@@ -12,7 +12,7 @@ import subprocess
 
 import pytest
 
-from agent_board import knobs_spec
+from agent_board import knobs_spec, osdep
 
 # autouse 픽스처가 `knobs_spec.load` 를 가짜로 바꾸기 전(수집 시점)에 원함수를 잡아 둔다
 _REAL_LOAD = knobs_spec.load
@@ -114,7 +114,9 @@ class TestLoad:
 
     def test_old_binary_without_the_subcommand_is_model_only(self, tmp_path):
         fake = tmp_path / "old-cli"
-        fake.write_text("#!/bin/sh\necho 'No such command knobs' >&2\nexit 2\n")
+        fake.write_text(
+            "#!/bin/sh\necho 'No such command knobs' >&2\nexit 2\n", encoding="utf-8"
+        )
         fake.chmod(0o755)
         assert not knobs_spec.is_full(self._real()(str(fake)))
 
@@ -123,7 +125,8 @@ class TestLoad:
 
         fake = tmp_path / "cli"
         fake.write_text(
-            "#!/bin/sh\ncat <<'EOF'\n" + json.dumps(list(FAKE_SPEC)) + "\nEOF\n"
+            "#!/bin/sh\ncat <<'EOF'\n" + json.dumps(list(FAKE_SPEC)) + "\nEOF\n",
+            encoding="utf-8",
         )
         fake.chmod(0o755)
         spec = self._real()(str(fake))
@@ -131,7 +134,7 @@ class TestLoad:
 
     def test_malformed_table_is_model_only(self, tmp_path):
         fake = tmp_path / "cli"
-        fake.write_text('#!/bin/sh\necho \'[{"flag": "--x"}]\'\n')
+        fake.write_text('#!/bin/sh\necho \'[{"flag": "--x"}]\'\n', encoding="utf-8")
         fake.chmod(0o755)
         assert not knobs_spec.is_full(self._real()(str(fake)))
 
@@ -142,7 +145,8 @@ class TestLoad:
         fake = tmp_path / "late-cli"
         assert not knobs_spec.is_full(_REAL_LOAD(str(fake)))
         fake.write_text(
-            "#!/bin/sh\ncat <<'EOF'\n" + json.dumps(list(FAKE_SPEC)) + "\nEOF\n"
+            "#!/bin/sh\ncat <<'EOF'\n" + json.dumps(list(FAKE_SPEC)) + "\nEOF\n",
+            encoding="utf-8",
         )
         fake.chmod(0o755)
         assert knobs_spec.is_full(_REAL_LOAD(str(fake)))
@@ -154,7 +158,11 @@ class TestRealBinary:
 
     def test_installed_agent_cli_serves_a_full_table(self):
         out = subprocess.run(
-            ["agent-cli", "--version"], capture_output=True, text=True, check=False
+            ["agent-cli", "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+            encoding=osdep.TEXT_ENCODING,
         )
         version = tuple(
             int(x) for x in (out.stdout + out.stderr).strip().split()[-1].split(".")[:2]

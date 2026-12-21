@@ -126,19 +126,19 @@ class TestServerTable:
         cfg, models = _paths(tmp_path)
         out = admin.create_server("home", {"base_url": "http://h/v1"}, cfg, models)
         assert out == {"name": "home", "moved": []}
-        assert json.loads(cfg.read_text()) == {
+        assert json.loads(cfg.read_text(encoding="utf-8")) == {
             "endpoints": {"home": {"base_url": "http://h/v1"}},
             "endpoint": "home",
         }
         admin.create_server("work", {"base_url": "http://w/v1"}, cfg, models)
-        assert json.loads(cfg.read_text())["endpoint"] == "home"
+        assert json.loads(cfg.read_text(encoding="utf-8"))["endpoint"] == "home"
 
     def test_create_repairs_a_missing_default(self, tmp_path):
         cfg, models = _paths(tmp_path)
         _write(cfg, {"endpoints": {"a": {}}})  # 손으로 고친 파일 — 기본 없음
         assert admin.get_servers(cfg)["default_missing"] is True
         admin.create_server("b", {}, cfg, models)
-        assert json.loads(cfg.read_text())["endpoint"] == "b"
+        assert json.loads(cfg.read_text(encoding="utf-8"))["endpoint"] == "b"
 
     @pytest.mark.parametrize("bad", ["Home", "a b", "", "a_b", None])
     def test_name_rule_and_file_unchanged(self, tmp_path, bad):
@@ -160,7 +160,7 @@ class TestServerTable:
         cfg, models = _paths(tmp_path)
         _write(cfg, {"provider": "openai", "api_key": _KEY})
         _write(models, {"models": {"m": {}}})
-        (tmp_path / "config.json.v1").write_text("older")
+        (tmp_path / "config.json.v1").write_text("older", encoding="utf-8")
         assert admin.get_servers(cfg, models)["legacy"] is True
         # 같은 규칙: agent-cli 가 고를 이름 그대로
         expected = [
@@ -170,11 +170,16 @@ class TestServerTable:
         out = admin.create_server("home", {"base_url": "http://h/v1"}, cfg, models)
         assert out["moved"] == [str(p) for p in expected]
         assert [p.name for p in expected] == ["config.json.v1-2", "models.json.v1"]
-        assert (tmp_path / "config.json.v1").read_text() == "older"
+        assert (tmp_path / "config.json.v1").read_text(encoding="utf-8") == "older"
         assert (
-            json.loads((tmp_path / "config.json.v1-2").read_text())["api_key"] == _KEY
+            json.loads((tmp_path / "config.json.v1-2").read_text(encoding="utf-8"))[
+                "api_key"
+            ]
+            == _KEY
         )
-        assert list(json.loads(cfg.read_text())["endpoints"]) == ["home"]
+        assert list(json.loads(cfg.read_text(encoding="utf-8"))["endpoints"]) == [
+            "home"
+        ]
         assert not models.exists()
 
     def test_invalid_fields_leave_legacy_files_in_place(self, tmp_path):
@@ -182,7 +187,7 @@ class TestServerTable:
         _write(cfg, {"provider": "openai"})
         with pytest.raises(admin.AdminError):
             admin.create_server("home", {"base_url": 3}, cfg, models)
-        assert json.loads(cfg.read_text()) == {"provider": "openai"}
+        assert json.loads(cfg.read_text(encoding="utf-8")) == {"provider": "openai"}
         assert not (tmp_path / "config.json.v1").exists()
 
     def test_writes_refuse_a_legacy_file(self, tmp_path):
@@ -195,7 +200,7 @@ class TestServerTable:
 
     def test_unreadable_file_is_reported(self, tmp_path):
         cfg, models = _paths(tmp_path)
-        cfg.write_text("{oops")
+        cfg.write_text("{oops", encoding="utf-8")
         view = admin.get_servers(cfg, models)
         assert view["servers"] == [] and "config.json" in view["unreadable"]
 
@@ -214,13 +219,13 @@ class TestUpdateKeepsWhatItDidNotTouch:
         form = admin.get_servers(cfg)  # 폼을 연 시점
         # 그사이 방(agent-cli)이 대화형으로 고른 모델을 저장하고, 손으로 키를 하나 넣었다
         assert agent_cli_config.set_endpoint_value("home", "default_model", "picked")
-        data = json.loads(cfg.read_text())
+        data = json.loads(cfg.read_text(encoding="utf-8"))
         data["endpoints"]["home"]["hand_key"] = 1
         data["top"] = True
-        cfg.write_text(json.dumps(data))
+        cfg.write_text(json.dumps(data), encoding="utf-8")
         # 프런트는 바뀐 칸만 보낸다(base_url)
         admin.update_server("home", {"base_url": "http://new/v1"}, cfg)
-        saved = json.loads(cfg.read_text())
+        saved = json.loads(cfg.read_text(encoding="utf-8"))
         assert saved["endpoints"]["home"] == {
             "default_model": "picked",
             "api_key": _KEY,
@@ -243,7 +248,7 @@ class TestUpdateKeepsWhatItDidNotTouch:
             {"api_key": "***", "extra_headers": [{"name": "x-a", "value": "***"}]},
             cfg,
         )
-        saved = json.loads(cfg.read_text())["endpoints"]["home"]
+        saved = json.loads(cfg.read_text(encoding="utf-8"))["endpoints"]["home"]
         assert saved["api_key"] == _KEY
         assert saved["extra_headers"] == [
             {"name": "x-a", "value": _HDR, "enabled": True}
@@ -258,7 +263,9 @@ class TestUpdateKeepsWhatItDidNotTouch:
     def test_frontend_sends_only_changed_fields(self):
         from pathlib import Path
 
-        js = (Path(admin.__file__).parent / "static" / "admin.js").read_text()
+        js = (Path(admin.__file__).parent / "static" / "admin.js").read_text(
+            encoding="utf-8"
+        )
         assert 'api("PUT", srvUrl(current), changedFields())' in js
         assert "loadedFields = allFields()" in js
 
@@ -269,7 +276,7 @@ class TestDefaultAndDelete:
         admin.create_server("home", {}, cfg, models)
         admin.create_server("work", {}, cfg, models)
         admin.set_default_server("work", cfg)
-        assert json.loads(cfg.read_text())["endpoint"] == "work"
+        assert json.loads(cfg.read_text(encoding="utf-8"))["endpoint"] == "work"
         with pytest.raises(admin.AdminNotFound):
             admin.set_default_server("nope", cfg)
 
@@ -278,7 +285,7 @@ class TestDefaultAndDelete:
         admin.create_server("home", {}, cfg, models)
         with pytest.raises(admin.AdminError, match="default server cannot be deleted"):
             admin.delete_server("home", cfg, models)
-        assert "home" in json.loads(cfg.read_text())["endpoints"]
+        assert "home" in json.loads(cfg.read_text(encoding="utf-8"))["endpoints"]
 
     def test_rooms_need_confirmation_and_models_go_too(self, tmp_path):
         cfg, models = _paths(tmp_path)
@@ -294,8 +301,12 @@ class TestDefaultAndDelete:
             "error": "3 room(s) use server 'work'",
         }
         admin.delete_server("work", cfg, models, rooms=3, confirm=True)
-        assert list(json.loads(cfg.read_text())["endpoints"]) == ["home"]
-        assert list(json.loads(models.read_text())["endpoints"]) == ["home"]
+        assert list(json.loads(cfg.read_text(encoding="utf-8"))["endpoints"]) == [
+            "home"
+        ]
+        assert list(json.loads(models.read_text(encoding="utf-8"))["endpoints"]) == [
+            "home"
+        ]
 
 
 class TestServerModels:

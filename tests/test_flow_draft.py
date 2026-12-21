@@ -52,7 +52,8 @@ def client(tmp_path):
     cfg = _config(tmp_path)
     cli = Path(cfg.agent_cli_bin)
     cli.write_text(
-        FAKE_CLI.format(python=sys.executable, log=str(tmp_path / "args.json"))
+        FAKE_CLI.format(python=sys.executable, log=str(tmp_path / "args.json")),
+        encoding="utf-8",
     )
     cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
     app = create_app(
@@ -82,7 +83,9 @@ def test_put_saves_the_whole_draft_and_answers_check_and_picture(client, tmp_pat
     got = client.put("/api/draft", json=flow(name="")).json()
     assert got["check"] == "Name the flow."
     assert got["picture"].count("<rect ") == 4
-    saved = json.loads((tmp_path / "flows" / ".draft" / "flow.json").read_text())
+    saved = json.loads(
+        (tmp_path / "flows" / ".draft" / "flow.json").read_text(encoding="utf-8")
+    )
     assert saved == flow(name="")
     got = client.put("/api/draft", json=flow(name="t")).json()
     assert got["check"] is None
@@ -118,7 +121,9 @@ def test_create_needs_a_browser_and_a_ready_draft(client, tmp_path):
     r = client.post("/api/draft/create", headers=ORIGIN)
     assert (r.status_code, r.json()) == (200, {"url": "/f/t/"})
     made = tmp_path / "flows" / "t"
-    assert json.loads((made / "flow.json").read_text()) == flow(name="t")
+    assert json.loads((made / "flow.json").read_text(encoding="utf-8")) == flow(
+        name="t"
+    )
     assert not (made / "state" / "started").exists()  # Stopped 로 생긴다
     assert (made / "shared").is_dir()  # 흐름의 공용 폴더
     assert not (tmp_path / "flows" / ".draft").exists()  # 초안은 없어진다
@@ -177,7 +182,7 @@ def test_write_prompt_runs_agent_cli_once_in_an_empty_folder(
     draft_with(client)
     r = client.post("/api/draft/write-prompt", json={"step": 1})
     assert (r.status_code, r.json()) == (200, {"prompt": "You review the change."})
-    log = json.loads((tmp_path / "args.json").read_text())
+    log = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))
     args = log["args"]
     assert args[:11] == [
         "run",
@@ -195,7 +200,9 @@ def test_write_prompt_runs_agent_cli_once_in_an_empty_folder(
     assert "--auto-approve" not in args
     assert not Path(log["cwd"]).exists()  # 돌린 임시 폴더는 지워졌다
     # 초안 파일은 그대로 — 화면이 칸에 넣고 보통의 저장으로 저장한다
-    saved = json.loads((tmp_path / "flows" / ".draft" / "flow.json").read_text())
+    saved = json.loads(
+        (tmp_path / "flows" / ".draft" / "flow.json").read_text(encoding="utf-8")
+    )
     assert saved["steps"][1]["prompt"].startswith("Review the change")
 
 
@@ -205,7 +212,7 @@ def test_the_query_gives_the_flow_and_the_exact_command_shapes(
     monkeypatch.setenv("FAKE_ANSWER", "x")
     draft_with(client, "Check the patch")
     client.post("/api/draft/write-prompt", json={"step": 1})
-    query = json.loads((tmp_path / "args.json").read_text())["args"][-1]
+    query = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"][-1]
     assert query.startswith("Do not use any tool.")
     assert "The flow: t\n" in query
     assert "2. review, done by a model, sends the task to write, check" in query
@@ -235,7 +242,7 @@ def test_a_step_with_one_place_gets_the_short_send(client, tmp_path, monkeypatch
     f["writer"] = {"endpoint": "local", "model": "m", "thinking": "off"}
     client.put("/api/draft", json=f)
     client.post("/api/draft/write-prompt", json={"step": 0})
-    query = json.loads((tmp_path / "args.json").read_text())["args"][-1]
+    query = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"][-1]
     assert "`flow send FILE` sends the task on." in query and "<step>" not in query
     assert "when to send it there" not in query
 
@@ -310,7 +317,7 @@ def test_the_prompt_writer_writes_the_prompt_not_the_steps_model(
     f["writer"] = {"endpoint": "w", "model": "wm", "thinking": "off"}
     client.put("/api/draft", json=f)
     client.post("/api/draft/write-prompt", json={"step": 1})
-    args = json.loads((tmp_path / "args.json").read_text())["args"]
+    args = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"]
     assert args[1:7] == ["--endpoint", "w", "--model", "wm", "--thinking", "off"]
 
 
@@ -327,6 +334,6 @@ def test_the_prompt_writer_is_not_part_of_the_flow(client, tmp_path):
         client.put("/api/draft", json=f).json()["check"] is None
     )  # 판정은 보지 않는다
     client.post("/api/draft/create", headers=ORIGIN)
-    assert json.loads((tmp_path / "flows" / "t" / "flow.json").read_text()) == flow(
-        name="t"
-    )
+    assert json.loads(
+        (tmp_path / "flows" / "t" / "flow.json").read_text(encoding="utf-8")
+    ) == flow(name="t")
