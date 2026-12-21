@@ -38,6 +38,7 @@ from agent_board import (
     instances,
     knobs_spec,
     models_registry,
+    osdep,
     presets,
     session_schedules,
     sessions,
@@ -171,13 +172,12 @@ def acquire_singleton_lock(data_dir: Path) -> int | None:
     process-local ``asyncio.Lock``), could double-spawn the same post's instance
     into one workspace. The kernel drops the lock automatically when the holder
     dies, so a crash leaves no stale lock to clean up (unlike a bare pidfile)."""
-    import fcntl
     import os
 
     data_dir.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(data_dir / "board.lock"), os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        osdep.try_lock(fd)
     except OSError:
         os.close(fd)
         return None

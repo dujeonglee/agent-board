@@ -42,6 +42,34 @@ jobs:
       - name: Run unit tests
         run: pytest tests/ -v
 
+  windows:
+    # Windows 4단계 — 이음매를 osdep 으로 옮기며 돌릴 테스트 파일을 tests/windows.txt 에 더한다(목록 밖은 아직 안 돈다).
+    # agent-cli 의 windows 작업과 같은 모양. 줄바꿈이 CRLF 로 체크아웃될 수 있어 \r 와 # 주석을 지우고 넘긴다.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      # test 잡과 같은 까닭으로 설치한다 — 보드가 실제로 실행하는 것이다
+      - name: Install agent-cli (cross-repo seam)
+        run: pip install "agent-cli @ git+https://github.com/dujeonglee/agent-cli@main"
+
+      - name: Import the package
+        run: python -c "import agent_board"
+
+      - name: Run the listed tests
+        run: pytest $(sed -e 's/#.*//' -e 's/\r//' tests/windows.txt) -v
+
   browser:
     # 실브라우저(playwright) — 기본 스위트는 tests/browser 를 수집조차 안
     # 하므로(conftest collect_ignore) 여기서만 옵트인한다. 제목 중복 생성

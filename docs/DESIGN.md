@@ -44,7 +44,8 @@
 ## 1. 모듈 구조
 ```
 agent_board/
-  app.py          FastAPI 앱 · 라우트 · static 서빙 · main()(포트 선택 + 싱글턴 flock)
+  app.py          FastAPI 앱 · 라우트 · static 서빙 · main()(포트 선택 + 싱글턴 잠금)
+  osdep/          OS 마다 다른 일의 한 자리 (__init__ 가 고름 · posix.py · windows.py)
   config.py       설정(WORKSPACES_ROOT, AGENT_CLI_BIN, IDLE_TIMEOUT, GATEWAY_*)
   models.py       Post 데이터클래스
   store.py        SQLite 글 레지스트리 (CRUD, 단일 board.db)
@@ -59,6 +60,13 @@ agent_board/
   sched_contract.py ⏰ 에이전트 파일 계약 (schedule-requests.jsonl → state.json; §7)
   static/         보드 UI (index.html · app.js · style.css)
 ```
+
+> 🪟 **OS 의존은 `agent_board/osdep` 한 곳**(v1.61.1, Windows 4단계 — agent-cli 의 `agent_cli/osdep` 과 같은 규칙,
+> 패키지는 따로). 그 밖의 코드는 OS 를 묻지 않고 OS 고유 모듈(`fcntl` 등)을 import 하지 않는다 — `osdep` 의 이름만 부른다.
+> `__init__.py` 의 `sys.platform == "win32"` 한 줄이 `posix`(옮겨 오기 전 자리의 문장 그대로) 와 `windows` 중 하나를
+> 골라 재수출한다. 두 구현은 같은 이름·같은 인자 모양이다(`tests/test_osdep_parity.py`, AST 로 읽음), Linux·macOS 에서
+> 재수출은 `posix` 의 객체 그대로다(`tests/test_osdep_selects.py`). 이름은 실제로 부르는 것만 더한다. 정책(문구·유예)은
+> 부르는 쪽에 남는다. Windows 에서 돌릴 테스트 파일은 `tests/windows.txt` 에 적고, CI 의 windows 작업이 그 목록만 돈다.
 
 > ⏰ **게시글별 예약 실행**(v1.26.0)의 상세 설계는 **`docs/schedule-design.md`** —
 > DB(`schedules` 테이블)·API 6종·놓친 발화 질문 플로우·launchd/systemd 상시화 전제.

@@ -1,0 +1,28 @@
+# Windows CI 가 돌리는 테스트 파일 — 한 줄에 하나, # 뒤는 주석 (Windows 4단계).
+# 이음매를 osdep 으로 옮길 때마다 그 이음매에 기대는 파일을 더한다. 목록 밖은 Windows 에서 아직 안 돈다.
+tests/test_osdep_parity.py
+tests/test_board_lock.py
+tests/test_admin.py
+tests/test_caddy_router.py
+tests/test_flow_definition.py
+tests/test_flow_entry.py
+tests/test_ids.py
+tests/test_keepalive.py
+tests/test_live_events.py
+tests/test_log_config.py
+tests/test_models_registry.py
+tests/test_orchestrator.py
+tests/test_port.py
+tests/test_presets.py
+tests/test_readme_brief.py
+tests/test_request_origin.py
+tests/test_restore.py
+tests/test_router.py
+tests/test_router_parity.py
+tests/test_sessions.py
+tests/test_shutdown.py
+tests/test_sqlite_shim.py
+tests/test_store.py
+tests/test_ui_english.py
+# 아직 목록 밖(VM 실측 2026-12-21): test_endpoints(인코딩 없는 읽기) · test_packaging(경로 구분자 비교) ·
+# test_session_schedules(시험의 가짜 프로세스) — 해당 묶음에서 더한다.
