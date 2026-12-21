@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.61.8] - 2026-12-21
+
+> **Windows 4단계 — 남은 작은 수정 넷.** Linux·macOS 의 동작은 바뀌지 않는다. 보드는 아직 Windows 를 공식 지원하지 않는다.
+> agent-cli 는 바뀌지 않는다.
+
+### Fixed
+
+- `scripts/migrate_short_post_ids.py` 가 Windows 에서 `--help` 와 마른 실행의 출력에서 `UnicodeEncodeError`(cp949 에
+  없는 `—`)로 죽던 것(VM 확인) — 맨 앞에서 `osdep.utf8_stdio()` 를 부른다(세 번째 진입점, 보드·흐름 엔진과 같다).
+- 시험: `test_packaging` 의 기대 경로를 `/` 로(wheel 안의 이름), `test_session_schedules` 의 spawn 시험이 앞선 시험이
+  채운 버전 기억에 기대던 것(홀로 돌리면 Linux·macOS 에서도 실패했다), `test_flows` 의 멈추기·폴더 지우기를 `osdep` 으로.
+
 ## [1.61.7] - 2026-12-21
 
 > **Windows 4단계 — 복제의 링크(결정 ④: 링크는 링크로, 못 만들면 그 항목 실패).** Linux·macOS 의 동작은 바뀌지 않는다
