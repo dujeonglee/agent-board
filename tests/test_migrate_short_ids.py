@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_board import osdep
 from agent_board.ids import ID_LENGTH
 from agent_board.store import Store
 
@@ -63,6 +64,7 @@ def _run(home: Path, *args: str):
         [sys.executable, str(SCRIPT), *args],
         capture_output=True,
         text=True,
+        encoding=osdep.TEXT_ENCODING,
         env=env,
         check=False,
     )
@@ -200,6 +202,7 @@ class TestLegacyRootMove:
             [sys.executable, str(SCRIPT), "--apply"],
             capture_output=True,
             text=True,
+            encoding=osdep.TEXT_ENCODING,
             env=env,
             check=False,
         )

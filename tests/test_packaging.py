@@ -72,7 +72,7 @@ class TestWheel:
         names = set(zipfile.ZipFile(wheel).namelist())
         flow = _PKG / "flow"
         want = {
-            str(p.relative_to(src))
+            p.relative_to(src).as_posix()
             for p in [*flow.glob("*.md"), *(flow / "presets").glob("*.json")]
         }
         assert "agent_board/flow/common.md" in want

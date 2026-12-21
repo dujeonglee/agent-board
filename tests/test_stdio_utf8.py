@@ -1,6 +1,6 @@
 """표준 입출력의 인코딩과 글자 입출력의 인코딩 값 (Windows 4단계 인코딩 묶음 — agent-cli 의 같은 이름 시험과 같은 모양).
 
-두 진입점(``agent-board`` = `app.main`, ``python -m agent_board.flow``)이 무엇을 찍기 전에 `osdep.utf8_stdio()` 를
+세 진입점(``agent-board`` = `app.main`, ``python -m agent_board.flow``, ``scripts/migrate_short_post_ids.py``)이 무엇을 찍기 전에 `osdep.utf8_stdio()` 를
 부른다. Windows 는 stdin·stdout·stderr 를 ``reconfigure(encoding="utf-8")`` 하고(그 메서드가 있는 것만), POSIX 는
 아무것도 하지 않는다. Windows 의 `TEXT_ENCODING` 은 ``"utf-8"``, POSIX 는 None. 테스트는 OS 를 물어 그 OS 의 값을 본다.
 """
@@ -48,6 +48,15 @@ def _first_call(body: list[ast.stmt]) -> str:
 
 def test_the_board_entry_point_calls_utf8_stdio_first():
     tree = ast.parse((PKG / "app.py").read_text(encoding="utf-8"))
+    (main,) = [
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"
+    ]
+    assert _first_call(main.body) == "osdep.utf8_stdio"
+
+
+def test_the_migration_script_calls_utf8_stdio_first():
+    script = PKG.parent / "scripts" / "migrate_short_post_ids.py"
+    tree = ast.parse(script.read_text(encoding="utf-8"))
     (main,) = [
         n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"
     ]

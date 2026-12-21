@@ -24,8 +24,6 @@ tests/test_shutdown.py
 tests/test_sqlite_shim.py
 tests/test_store.py
 tests/test_ui_english.py
-# 아직 목록 밖(VM 실측 2026-12-21): test_packaging(경로 구분자 비교) ·
-# test_session_schedules(시험의 가짜 프로세스) — 해당 묶음에서 더한다.
 # 묶음 1: 프로세스(살아 있나·띄우기·멈추기·받는 쪽)·시작 안내
 tests/test_osdep_process.py
 tests/test_console_note.py
@@ -50,7 +48,10 @@ tests/test_clone_rewrite.py
 tests/test_flow_serve.py
 # v1.61.7 후보(VM 확인 전): TestCloneSymlinks 의 링크 대상 비교를 고친 파일
 tests/test_app.py
-# 아직 목록 밖: test_flows(시험의 _kill 뒤 shutil.rmtree — 사용 중 폴더 PermissionError 1건)·test_migrate_short_ids
-# (scripts 의 print 가 cp949 에 없는 "—" 로 죽는다)·test_session_schedules(시험 순서에 기댄 cli_version 기억 — 홀로 돌리면
-# POSIX 도 실패)·test_config_paths(USERPROFILE 을 지움).
+# v1.61.8: 스크립트의 표준 입출력, 시험의 경로 구분자·순서 의존·멈추고 지우기를 고친 파일
+tests/test_packaging.py
+tests/test_session_schedules.py
+tests/test_flows.py
+tests/test_migrate_short_ids.py
+# 아직 목록 밖: test_config_paths(USERPROFILE 을 지움).
 # test_knobs_spec·test_instances·test_flow_draft 는 실행 비트로 도는 가짜 agent-cli.

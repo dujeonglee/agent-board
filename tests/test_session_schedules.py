@@ -306,6 +306,7 @@ class TestSpawnAndClone:
             return _P()
 
         monkeypatch.setattr(instances.subprocess, "Popen", popen)
+        monkeypatch.setattr(instances, "cli_version", lambda _b: "10.189.0")
         instances.spawn(
             cfg, Post("p1", "t", knobs={"model": "m"}), port=50001, token="x"
         )

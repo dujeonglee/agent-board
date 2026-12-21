@@ -82,8 +82,8 @@ agent_board/
 > 고쳐 쓰기·트리 크기는 링크(정션 포함) 안으로 들어가지 않고, JSON 안의 이스케이프된 경로도 고친다(v1.61.7).
 > 글자 입출력(v1.61.3, agent-cli 와 같은 규칙): 보드가 쓰고 읽는 파일·agent-cli 가 쓴 파일·딸려 온 글은 언제나
 > `encoding="utf-8"`, 다른 프로그램(agent-cli·흐름 엔진)의 출력과 남이 쓴 글은 `osdep.TEXT_ENCODING`(POSIX None = 로캘,
-> Windows `"utf-8"`). 글자 모드로 쓰는 곳은 모두 `newline="\n"`(Windows 에서도 LF). 두 진입점(`agent-board`,
-> `python -m agent_board.flow`)은 맨 앞에서 `osdep.utf8_stdio()` 를 부른다. 가드: `tests/test_osdep_guard.py`(AST).
+> Windows `"utf-8"`). 글자 모드로 쓰는 곳은 모두 `newline="\n"`(Windows 에서도 LF). 세 진입점(`agent-board`,
+> `python -m agent_board.flow`, `scripts/migrate_short_post_ids.py`)은 맨 앞에서 `osdep.utf8_stdio()` 를 부른다. 가드: `tests/test_osdep_guard.py`(AST).
 
 > ⏰ **게시글별 예약 실행**(v1.26.0)의 상세 설계는 **`docs/schedule-design.md`** —
 > DB(`schedules` 테이블)·API 6종·놓친 발화 질문 플로우·launchd/systemd 상시화 전제.
