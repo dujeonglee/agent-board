@@ -19,6 +19,18 @@
   - 링크를 만들 권한이 없으면 복제가 `Could not copy the link <경로>: creating links on Windows needs Developer Mode or
     administrator rights.` 로 실패한다(작업 실패의 길은 그대로 — 방은 되돌리고 모달·토스트에 사유).
 
+### Fixed
+
+- 복제가 새 방의 `.agent-cli` 안 글에서 옛 작업 폴더 경로를 고쳐 쓸 때 JSON 안의 경로도 고친다 — Windows 경로는 JSON
+  에서 `\` 가 `\\` 로 이스케이프되어 바뀌지 않았다(세션의 `_meta.workspace`·대화 기록에 옛 경로가 남았다, VM 확인).
+  agent-cli 처럼 `ensure_ascii=False` 로 이스케이프한 모양을 찾는다. Linux·macOS 의 경로는 두 모양이 같아 결과가 같다.
+- 경로 고쳐 쓰기와 트리의 폴더 크기가 링크 너머로 들어가지 않는다 — Windows 의 `Path.rglob` 은 정션 안으로 들어가
+  (VM 확인) 정션 너머 밖의 파일을 고쳐 쓸 수 있었다. Linux·macOS 의 `rglob` 도 심볼릭 링크 폴더로 들어가지 않아
+  결과가 같다(Python 3.10·3.11·3.12·3.14 확인).
+- 시험: `test_clone` 의 Windows 전제(링크 대상 비교·상대 링크의 `/`·손으로 이어 붙인 JSON), 타이밍 두 곳
+  (`test_flow_serve` 의 깨우는 요청이 끊기는 경합, 브라우저 `test_flow_draft` 의 그림 다시 그리기). 새 시험
+  `test_clone_rewrite`.
+
 ## [1.61.6] - 2026-12-21
 
 > **Windows 4단계 — 폴더 지우기·바꿔 넣기·빈 포트 고르기를 `agent_board/osdep` 으로.** Linux·macOS 의 동작은 바뀌지
