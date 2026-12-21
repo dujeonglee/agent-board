@@ -44,9 +44,13 @@ tests/test_osdep_link.py
 tests/test_flow_engine.py
 tests/test_flow_modify.py
 tests/test_endpoints.py
-# v1.61.7 후보(VM 확인 전): 링크·JSON 경로 고쳐 쓰기와 시험의 Windows 전제·타이밍을 고친 파일
+# v1.61.7: 링크·JSON 경로 고쳐 쓰기와 시험의 Windows 전제·타이밍을 고친 파일(VM 통과 2026-12-21)
 tests/test_clone.py
 tests/test_clone_rewrite.py
 tests/test_flow_serve.py
-# 아직 목록 밖: test_flows(시험의 _kill 뒤 shutil.rmtree — 사용 중 폴더 PermissionError 1건).
+# v1.61.7 후보(VM 확인 전): TestCloneSymlinks 의 링크 대상 비교를 고친 파일
+tests/test_app.py
+# 아직 목록 밖: test_flows(시험의 _kill 뒤 shutil.rmtree — 사용 중 폴더 PermissionError 1건)·test_migrate_short_ids
+# (scripts 의 print 가 cp949 에 없는 "—" 로 죽는다)·test_session_schedules(시험 순서에 기댄 cli_version 기억 — 홀로 돌리면
+# POSIX 도 실패)·test_config_paths(USERPROFILE 을 지움).
 # test_knobs_spec·test_instances·test_flow_draft 는 실행 비트로 도는 가짜 agent-cli.

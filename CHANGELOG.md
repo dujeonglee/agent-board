@@ -29,7 +29,7 @@
   결과가 같다(Python 3.10·3.11·3.12·3.14 확인).
 - 시험: `test_clone` 의 Windows 전제(링크 대상 비교·상대 링크의 `/`·손으로 이어 붙인 JSON), 타이밍 두 곳
   (`test_flow_serve` 의 깨우는 요청이 끊기는 경합, 브라우저 `test_flow_draft` 의 그림 다시 그리기). 새 시험
-  `test_clone_rewrite`.
+  `test_clone_rewrite`. `test_clone` 의 결과 비교·`test_app` 의 링크 대상 비교도 JSON 이스케이프 경로와 `osdep.read_link` 로.
 
 ## [1.61.6] - 2026-12-21
 

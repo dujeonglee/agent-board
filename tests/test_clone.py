@@ -462,7 +462,11 @@ class TestProgress:
         rel = lambda root: sorted(
             (
                 p.relative_to(root).as_posix(),
-                p.read_bytes().replace(str(root).encode(), b"<WS>"),
+                p.read_bytes()
+                .replace(str(root).encode(), b"<WS>")
+                .replace(
+                    json.dumps(str(root), ensure_ascii=False)[1:-1].encode(), b"<WS>"
+                ),
             )
             for p in root.rglob("*")
             if p.is_file()
