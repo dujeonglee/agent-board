@@ -8,9 +8,7 @@ spawned process's pid. Liveness = pid alive + /api/health 200.
 from __future__ import annotations
 
 import json
-import os
 import re
-import signal
 import socket
 import subprocess
 import time
@@ -18,10 +16,14 @@ from pathlib import Path
 
 import httpx
 
-from agent_board import knobs_spec
+from agent_board import knobs_spec, osdep
 from agent_board.config import Config
 from agent_board.flow_env import room_env
 from agent_board.models import Post
+
+# 살아 있나는 OS 가 답한다(osdep) — 이름은 여기에도 둔다: 방 상태를 읽는 자리(sessions·live_events·flows)가
+# ``instances.pid_alive`` 로 부르고, 시험은 그 이름을 바꿔 끼운다
+from agent_board.osdep import pid_alive
 
 #: 읽은 버전 — bin 경로 → x.y.z. **읽힌 것만** 적는다: 실패는 다음 호출이 다시 읽는다.
 _versions: dict[str, str] = {}
@@ -156,40 +158,6 @@ def pick_free_port(
     raise RuntimeError(f"no free port in [{low}, {high}]")
 
 
-def pid_alive(pid: int) -> bool:
-    """Whether a process with ``pid`` is actually running.
-
-    signal-0 프로브 + **좀비 판정** (v1.18.0): 인스턴스가 크래시/외부
-    kill 로 죽으면 부모(board)가 wait 하지 않아 좀비로 잔존하는데,
-    ``os.kill(pid, 0)`` 은 좀비도 성공한다 — 그러면 death edge 가 영영
-    안 떠 caddy 모드의 죽은 라우트가 502 로 고착된다(board-proxy 는
-    lazy revive 라 무증상). 좀비면 죽은 것으로 판정하고, 우리 자식이면
-    reap 까지 해 프로세스 테이블에서 치운다."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True  # exists, owned by someone else
-    try:
-        out = subprocess.run(
-            ["ps", "-p", str(pid), "-o", "stat="],
-            capture_output=True,
-            text=True,
-            timeout=1.0,
-            check=False,
-        ).stdout.strip()
-    except Exception:
-        return True  # ps 실패 — 보수적으로 살아있다고 본다
-    if out.startswith("Z"):
-        try:
-            os.waitpid(pid, os.WNOHANG)  # 우리 자식이면 reap (아니면 ECHILD)
-        except (ChildProcessError, OSError):
-            pass
-        return False
-    return bool(out)  # 빈 출력 = ps 가 못 찾음 (경계: kill 직후)
-
-
 def stop_instance(
     workspace: Path, session_id: str | None, *, wait_s: float = 0.0
 ) -> bool:
@@ -211,12 +179,12 @@ def stop_instance(
     if not (pid and pid_alive(pid)):
         return False
     try:
-        os.kill(pid, signal.SIGTERM)
+        osdep.terminate(pid)
     except ProcessLookupError:
         return False
     if wait_s > 0 and not _wait_pid_gone(pid, wait_s):
         try:
-            os.kill(pid, signal.SIGKILL)
+            osdep.kill(pid)
         except ProcessLookupError:
             return True
         _wait_pid_gone(pid, 2.0)
@@ -337,7 +305,7 @@ def spawn(config: Config, post: Post, *, port: int, token: str) -> subprocess.Po
             cmd,
             cwd=str(workspace),
             env=env,
-            start_new_session=True,
+            **osdep.group_popen_kwargs(),
             stdin=subprocess.DEVNULL,
             stdout=logf,
             stderr=subprocess.STDOUT,

@@ -11,13 +11,28 @@ import sys
 
 if sys.platform == "win32":
     from agent_board.osdep.windows import (
+        group_popen_kwargs,
+        kill,
+        on_terminate,
+        pid_alive,
+        terminate,
         try_lock,
     )
 else:
     from agent_board.osdep.posix import (
+        group_popen_kwargs,
+        kill,
+        on_terminate,
+        pid_alive,
+        terminate,
         try_lock,
     )
 
 __all__ = [
+    "group_popen_kwargs",
+    "kill",
+    "on_terminate",
+    "pid_alive",
+    "terminate",
     "try_lock",
 ]

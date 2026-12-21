@@ -19,7 +19,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -28,7 +27,7 @@ from pathlib import Path
 
 import httpx
 
-from agent_board import instances
+from agent_board import instances, osdep
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE
 from agent_board.flow_env import FLOWS_ENV, NAME
@@ -110,7 +109,7 @@ class Flows:
                 cwd=folder,
                 env={**os.environ, FLOWS_ENV: str(self.config.flows_root)},
                 # 방처럼 자기 세션 — 보드가 내려가도(Ctrl+C 포함) 계속 돈다
-                start_new_session=True,
+                **osdep.group_popen_kwargs(),
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -189,7 +188,7 @@ class Flows:
         except httpx.HTTPError:
             pass  # 답하지 않아도 아래에서 끝낸다
         try:
-            os.kill(got["pid"], signal.SIGTERM)
+            osdep.terminate(got["pid"])
         except ProcessLookupError:
             return
         deadline = time.monotonic() + READY_S
