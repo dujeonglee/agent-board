@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.61.5] - 2026-12-21
+
+> **Windows 4단계 — 기존 시험의 Windows 전제를 고친다.** 보드 코드는 바뀌지 않는다(시험만). Linux·macOS 의 시험 결과는
+> 같다. 보드는 아직 Windows 를 공식 지원하지 않는다. agent-cli 는 바뀌지 않는다.
+
+### Changed
+
+- 시험의 글자 입출력 107곳(test_clone·test_endpoints·test_flow_*·test_flows·test_instances·test_knobs_spec)에 인코딩을
+  적었다 — 파일은 `"utf-8"`, 자식 프로세스의 출력과 `serve.log` 는 `osdep.TEXT_ENCODING`(보드 코드와 같은 규칙). Windows
+  에서 UTF-8 출력·파일을 로캘(cp949)로 읽어 실패하던 것.
+- `test_flow_serve` 의 흐름 인스턴스는 새 프로세스 그룹으로 띄우고 `osdep.terminate` 로 멈춘다. `serve.json` 의 pid 는
+  `osdep.spawned` 로 본다(Windows venv 의 런처).
+- 실행 비트로 도는 가짜 agent-cli(셸 스크립트·셔뱅) 8개가 든 시험 파일은 Windows 목록 밖에 둔다.
+
 ## [1.61.4] - 2026-12-21
 
 > **Windows 4단계 — v1.61.2 의 Windows 멈추기 결함 수정.** Linux·macOS 의 동작은 바뀌지 않는다. 보드는 아직 Windows 를
