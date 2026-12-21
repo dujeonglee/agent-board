@@ -139,21 +139,32 @@ def list_tree(workspace: Path, rel: str = "") -> list[dict]:
     return entries
 
 
+def _walk(d: Path):
+    """``d`` 아래 모든 항목 — 링크(``osdep.is_link`` — Windows 는 정션 포함)는 내주되 그 안으로는 들어가지 않는다.
+    ``Path.rglob("*")`` 는 POSIX 에서 심볼릭 링크 폴더로 들어가지 않지만(3.10~3.12 확인) Windows 3.12 에서는 정션 안으로
+    들어간다(VM 실측) — 링크는 링크로 복사되므로 그 너머는 세지도 고쳐 쓰지도 않는다. 못 읽는 폴더는 건너뛴다."""
+    try:
+        entries = list(os.scandir(d))
+    except OSError:
+        return
+    for e in entries:
+        p = Path(e.path)
+        yield p
+        if not osdep.is_link(p) and e.is_dir():
+            yield from _walk(p)
+
+
 def _dir_size(d: Path) -> int:
     total = 0
-    try:
-        for f in d.rglob("*"):
-            # 링크 파일은 더하지 않는다 — 복사되는 바이트와 같게(링크는 링크로 복사된다).
-            # rglob 은 링크 디렉터리 안으로는 들어가지 않는다.
-            if osdep.is_link(f):
-                continue
-            if f.is_file():
-                try:
-                    total += f.stat().st_size
-                except OSError:
-                    pass
-    except OSError:
-        pass
+    for f in _walk(d):
+        # 링크 파일은 더하지 않는다 — 복사되는 바이트와 같게(링크는 링크로 복사된다).
+        if osdep.is_link(f):
+            continue
+        if f.is_file():
+            try:
+                total += f.stat().st_size
+            except OSError:
+                pass
     return total
 
 
@@ -329,17 +340,28 @@ def _rewrite_workspace_paths(dst_ws: Path, old_ws: str, new_ws: str) -> None:
     agent_dir = dst_ws / ".agent-cli"
     if old_ws == new_ws or not agent_dir.is_dir():
         return
-    for f in agent_dir.rglob("*"):
-        # 링크는 열지 않는다 (v1.43.0) — 링크 너머의 밖 파일을 고쳐 쓰면 안 된다.
+    # 글 그대로의 경로와 JSON 안의 경로(``\`` 가 ``\\`` 로 이스케이프된다 — Windows 경로, VM 실측). agent-cli 는 JSON 을
+    # ``ensure_ascii=False`` 로 쓴다 — 같게 이스케이프해 비ASCII 는 글자 그대로 둔다. POSIX 의 경로(``\``·``"``·제어 문자가
+    # 없는)는 두 모양이 같은 글자라 한 번 바꾸는 것과 결과가 같다
+    pairs = [(old_ws, new_ws)]
+    old_json = json.dumps(old_ws, ensure_ascii=False)[1:-1]
+    new_json = json.dumps(new_ws, ensure_ascii=False)[1:-1]
+    if old_json != old_ws:
+        pairs.append((old_json, new_json))
+    for f in _walk(agent_dir):
+        # 링크는 열지도 들어가지도 않는다 (v1.43.0) — 링크 너머의 밖 파일을 고쳐 쓰면 안 된다.
         if osdep.is_link(f) or not f.is_file():
             continue
         try:
             text = f.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue  # 바이너리/읽기 실패 — 건드리지 않음
-        if old_ws not in text:
+        changed = text
+        for old, new in pairs:
+            changed = changed.replace(old, new)
+        if changed == text:
             continue
-        f.write_text(text.replace(old_ws, new_ws), encoding="utf-8", newline="\n")
+        f.write_text(changed, encoding="utf-8", newline="\n")
 
 
 def _remap_session(dst_ws: Path, new_sid: str, src_sid: str | None) -> str | None:
