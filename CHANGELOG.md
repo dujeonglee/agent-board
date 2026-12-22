@@ -8,8 +8,8 @@
 
 - Windows 보드 콘솔에 `Exception in callback _ProactorBasePipeTransport._call_connection_lost(None)` /
   `ConnectionResetError: [WinError 10054]` 가 찍히던 것(요청은 정상, VM 확인). 까닭은 둘이다:
-  - 보드가 방으로 쓴 연결을 보관했다 — 방은 쉰 연결을 5초에 닫는데 보드는 다음에 풀을 쓸 때에야 낡은 연결을 닫아,
-    그 사이가 약 2분을 넘으면 닫는 순간 리셋이 났다. 이제 보드는 방·흐름으로 가는 연결을 보관하지 않는다(응답이 끝나면
+  - 보드가 방으로 쓴 연결을 보관했다 — 방이 쉰 연결을 먼저 닫고(VM 실측 약 5분 뒤) 보드는 다음에 풀을 쓸 때에야 낡은
+    연결을 닫아, 방이 닫은 지 약 2분이 넘었으면 닫는 순간 리셋이 났다. 이제 보드는 방·흐름으로 가는 연결을 보관하지 않는다(응답이 끝나면
     보드가 먼저 닫는다 — `router.proxy_client`, 방과 흐름 화면이 같은 설정).
   - 본문 없는 GET 도 `Transfer-Encoding: chunked` 본문을 붙여 흐름 인스턴스로 보냈다 — 흐름 인스턴스는 그 끝 표시를
     읽지 않고 닫았다. 이제 본문은 들어온 요청에 있을 때만(`content-length`·`transfer-encoding` 헤더) 넘긴다.

@@ -88,9 +88,10 @@ async def _relay_body(upstream: httpx.Response):
 def proxy_client() -> httpx.AsyncClient:
     """방(`/s/…`)과 흐름 화면(`/f/…`)으로 넘기는 클라이언트 — 둘이 같은 설정을 여기서 받는다.
 
-    - 연결을 보관하지 않는다(``max_keepalive_connections=0``) — 응답이 끝나면 보드가 먼저 닫는다. 보관하면 방(uvicorn)이
-      쉰 연결을 5초에 닫은 뒤, httpx 가 다음에 풀을 쓸 때에야 그 낡은 연결을 닫는다 — 그 사이가 길면(약 2분) Windows
-      에서 닫는 순간 ``ConnectionResetError``(WinError 10054)가 보드 콘솔에 찍혔다(VM 실측). loopback 이라 새 연결 값은 작다.
+    - 연결을 보관하지 않는다(``max_keepalive_connections=0``) — 응답이 끝나면 보드가 먼저 닫는다. 보관하면 방이 쉰
+      연결을 먼저 닫고(VM 실측 약 5분 뒤), httpx 는 다음에 풀을 쓸 때에야 그 낡은 연결을 닫는다 — 방이 닫은 지 약 2분이
+      넘었으면 Windows 에서 닫는 순간 ``ConnectionResetError``(WinError 10054)가 보드 콘솔에 찍혔다(VM 실측). loopback
+      이라 새 연결 값은 작다.
     - connect 만 상한(응답 없는/반쯤 죽은 upstream 에 무한 대기하다 요청이 영원히 안 끝나는 것 방지), read/write/pool 은
       무제한 — SSE 스트림(/api/stream)이 무한히 열려 있어야 하므로.
     - ``trust_env=False``: loopback 프록시는 사내 HTTP proxy(127.0.0.1 을 "Access Denied")를 우회해야 한다."""
