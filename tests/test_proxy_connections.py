@@ -1,4 +1,5 @@
-"""방·흐름으로 넘기는 연결 (v1.61.9) — 무엇을 어떤 연결로 보내는가.
+"""방·흐름으로 넘기는 연결 (v1.61.9) — 보드는 방·흐름으로 가는 연결을 보관하지 않고, 본문은 들어온 요청에 있을
+때만 넘긴다.
 
 upstream 은 이 시험 안의 작은 HTTP/1.1 서버다(쉰 연결을 계속 받는다). 요청마다 상대 포트(=연결)·메서드·헤더·본문을
 적는다. 방은 `BoardProxyRouter` 를 통해, 흐름 화면은 `Flows.client` 와 `router.proxy_to` 로 넘긴다(app 의 `/f/…`
@@ -101,7 +102,9 @@ async def _send_two(app: FastAPI, prefix: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_room_requests_go_up_like_this_now(upstream):
+async def test_room_requests_carry_a_body_only_when_given_and_use_a_new_connection_each(
+    upstream,
+):
     router = BoardProxyRouter()
     router.ensure_route("p1", upstream.port)
     try:
@@ -109,23 +112,21 @@ async def test_room_requests_go_up_like_this_now(upstream):
     finally:
         await router.aclose()
     get, post = upstream.seen
-    assert (
-        get["method"] == "GET" and get["headers"].get("transfer-encoding") == "chunked"
-    )
+    assert get["method"] == "GET" and "transfer-encoding" not in get["headers"]
     assert post["method"] == "POST" and post["body"] == b"hello"
-    assert get["port"] == post["port"]  # 한 연결을 보관해 다시 썼다
+    assert get["port"] != post["port"]  # 응답이 끝나면 닫고 새로 잇는다
 
 
 @pytest.mark.asyncio
-async def test_flow_requests_go_up_like_this_now(upstream, tmp_path):
+async def test_flow_requests_carry_a_body_only_when_given_and_use_a_new_connection_each(
+    upstream, tmp_path
+):
     flows = Flows(Config(data_dir=tmp_path / "d", workspaces_root=tmp_path / "w"))
     try:
         await _send_two(_flow_app(flows, upstream.port), "/f/t")
     finally:
         await flows.aclose()
     get, post = upstream.seen
-    assert (
-        get["method"] == "GET" and get["headers"].get("transfer-encoding") == "chunked"
-    )
+    assert get["method"] == "GET" and "transfer-encoding" not in get["headers"]
     assert post["method"] == "POST" and post["body"] == b"hello"
-    assert get["port"] == post["port"]
+    assert get["port"] != post["port"]

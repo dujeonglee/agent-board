@@ -298,6 +298,10 @@ agent-cli 를 수정 안 하므로 **세션 파일을 직접 읽음**(통합 지
   + async generator 로 청크 즉시 yield → `StreamingResponse`. 헤더·쿼리·바디(업로드) 전달,
   클라 disconnect 시 upstream 닫기. prefix `/s/<id>` 는 path 에서 제거하고 `/api/...` 로 전달
   (agent-cli 는 `--base-path` 로 *프론트가 emit 하는* URL 만 prefix; 서버 routes 는 `/api`).
+  **보드는 방·흐름으로 가는 연결을 보관하지 않는다**(`router.proxy_client` — 방과 흐름 화면이 같은 클라이언트 설정,
+  응답이 끝나면 보드가 먼저 닫는다). **본문은 들어온 요청에 있을 때만 넘긴다**(`content-length`·`transfer-encoding`
+  헤더가 있을 때). 까닭: 보관한 연결은 방이 쉰 연결을 먼저 닫은 뒤 한참 뒤에야 보드가 닫아, 본문 없는 GET 에 붙인
+  chunked 본문은 흐름 인스턴스가 끝 표시를 읽지 않고 닫아 — Windows 보드 콘솔에 `WinError 10054` 가 찍혔다(v1.61.9).
 - **CaddyRouter (prod, 구현됨)**: Caddy admin API(`:2019`)에 `/s/<id>` 라우트를 등록
   (`@id=agentboard-<id>` 로 멱등 replace, routes/0 삽입). handle=[**authentication**,
   rewrite strip, reverse_proxy]. **★ 인증을 각 동적 라우트에 직접 임베드** → 삽입 순서와

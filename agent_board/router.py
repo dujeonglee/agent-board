@@ -85,6 +85,22 @@ async def _relay_body(upstream: httpx.Response):
         return  # upstream vanished mid-stream — end the relay cleanly
 
 
+def proxy_client() -> httpx.AsyncClient:
+    """방(`/s/…`)과 흐름 화면(`/f/…`)으로 넘기는 클라이언트 — 둘이 같은 설정을 여기서 받는다.
+
+    - 연결을 보관하지 않는다(``max_keepalive_connections=0``) — 응답이 끝나면 보드가 먼저 닫는다. 보관하면 방(uvicorn)이
+      쉰 연결을 5초에 닫은 뒤, httpx 가 다음에 풀을 쓸 때에야 그 낡은 연결을 닫는다 — 그 사이가 길면(약 2분) Windows
+      에서 닫는 순간 ``ConnectionResetError``(WinError 10054)가 보드 콘솔에 찍혔다(VM 실측). loopback 이라 새 연결 값은 작다.
+    - connect 만 상한(응답 없는/반쯤 죽은 upstream 에 무한 대기하다 요청이 영원히 안 끝나는 것 방지), read/write/pool 은
+      무제한 — SSE 스트림(/api/stream)이 무한히 열려 있어야 하므로.
+    - ``trust_env=False``: loopback 프록시는 사내 HTTP proxy(127.0.0.1 을 "Access Denied")를 우회해야 한다."""
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(10.0, read=None, write=None, pool=None),
+        limits=httpx.Limits(max_keepalive_connections=0),
+        trust_env=False,
+    )
+
+
 async def proxy_to(
     client: httpx.AsyncClient,
     request: Request,
@@ -106,7 +122,13 @@ async def proxy_to(
 
     # stream the request body UP (uploads) and the response DOWN (SSE). On a
     # retry (GET/HEAD) the body is already gone, so skip it.
-    content = request.stream() if body_stream else None
+    # 본문은 들어온 요청에 있을 때만 넘긴다(본문 헤더가 있을 때) — 본문 없는 GET 에 스트림을 붙이면
+    # ``Transfer-Encoding: chunked`` 로 가고, 흐름 인스턴스(http.server)는 본문 끝 표시를 읽지 않고 닫아 보드
+    # 콘솔에 연결 리셋이 찍혔다(VM 실측)
+    has_body = (
+        "content-length" in request.headers or "transfer-encoding" in request.headers
+    )
+    content = request.stream() if body_stream and has_body else None
     upstream_req = client.build_request(
         request.method, url, headers=fwd_headers, content=content
     )
@@ -135,15 +157,8 @@ async def proxy_to(
 class BoardProxyRouter(Router):
     def __init__(self):
         self._routes: dict[str, int] = {}  # post_id → upstream port
-        # one shared client (connection pooling). connect 만 상한(응답 없는/
-        # 반쯤 죽은 upstream 에 무한 대기하다 요청이 영원히 안 끝나는 것 방지),
-        # read/write/pool 은 무제한 — SSE 스트림(/api/stream)이 무한히 열려
-        # 있어야 하므로. trust_env=False: loopback 프록시는 사내 HTTP proxy
-        # (127.0.0.1 을 "Access Denied")를 우회해야 한다.
-        self._client = httpx.AsyncClient(
-            timeout=httpx.Timeout(10.0, read=None, write=None, pool=None),
-            trust_env=False,
-        )
+        # 방으로 넘기는 클라이언트 하나 — 설정은 proxy_client(연결을 보관하지 않는다)
+        self._client = proxy_client()
         # async reopen(post_id) — re-spawn/attach a stopped instance so hitting
         # the old /s/<id> URL after idle-reap revives it (wired to the
         # orchestrator's open). Must register the route before returning.

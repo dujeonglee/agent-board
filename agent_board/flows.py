@@ -31,6 +31,7 @@ from agent_board import instances, osdep
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE
 from agent_board.flow_env import FLOWS_ENV, NAME
+from agent_board.router import proxy_client
 
 READY_S = 20.0  # 띄운 인스턴스가 serve.json 을 쓰고 답하기까지 기다리는 상한
 
@@ -64,11 +65,8 @@ class Flows:
     def __init__(self, config: Config):
         self.config = config
         self._locks: dict[str, asyncio.Lock] = {}
-        # 방의 프록시와 같은 설정의 클라이언트 — 흐름 화면에는 스트림이 없지만 길은 같다(router.proxy_to)
-        self.client = httpx.AsyncClient(
-            timeout=httpx.Timeout(10.0, read=None, write=None, pool=None),
-            trust_env=False,
-        )
+        # 방의 프록시와 같은 클라이언트 — 흐름 화면에는 스트림이 없지만 길은 같다(router.proxy_to)
+        self.client = proxy_client()
 
     # ── 폴더 ──
     def names(self) -> list[str]:
