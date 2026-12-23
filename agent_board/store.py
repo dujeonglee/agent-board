@@ -2,8 +2,9 @@
 
 Stores ONLY persistent post metadata — never ephemeral state (port/token/status/
 last_query), which is read live from the instance's ``web.json`` + session
-files. ``post_id`` is the PK (workspace derives from it); ``session_id`` is a
-nullable UNIQUE (one session = one post).
+files. ``post_id`` is the PK (workspace derives from it); ``session_id`` is
+nullable and means something only inside that post's workspace — two posts may
+hold the same one (agent-cli numbers sessions by the second, per workspace).
 
 The sqlite3 calls are synchronous; the FastAPI layer wraps them in
 ``run_in_executor`` so they never block the event loop (no extra dependency).
@@ -23,26 +24,27 @@ from agent_board.models import Post
 # Draws before giving up on finding a free post id (see create_post).
 _ID_ALLOC_ATTEMPTS = 16
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS posts (
+_POSTS_TABLE = """
+CREATE TABLE IF NOT EXISTS {name} (
   post_id        TEXT PRIMARY KEY,
   topic          TEXT NOT NULL,
-  session_id     TEXT UNIQUE,
+  session_id     TEXT,
   knobs          TEXT,
   endpoint       TEXT NOT NULL DEFAULT '',
   force_active   INTEGER NOT NULL DEFAULT 0,
   flow           TEXT,
   created_at     TEXT NOT NULL,
   last_opened_at TEXT
-);
+)
+"""
+_POSTS_INDEX = """
 CREATE INDEX IF NOT EXISTS idx_posts_recent
-  ON posts(last_opened_at DESC, created_at DESC);
+  ON posts(last_opened_at DESC, created_at DESC)
 """
 
 # additive migrations for DBs created before a column existed — old rows get the
 # default (no behaviour change), so resuming an old DB never breaks. Keyed by
-# table, then column → the ALTER that adds it. (The dropped ``directive`` and
-# ``model_id`` columns are simply left unqueried on old DBs.)
+# table, then column → the ALTER that adds it.
 _MIGRATIONS = {
     "posts": {
         "knobs": "ALTER TABLE posts ADD COLUMN knobs TEXT",
@@ -90,9 +92,11 @@ class Store:
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.executescript(_SCHEMA)
-        self._migrate()
-        self._conn.commit()
+        with self._conn:  # 한 트랜잭션 — 도중에 실패하면 DB 는 옛 그대로다
+            self._conn.execute("BEGIN")
+            self._conn.execute(_POSTS_TABLE.format(name="posts"))
+            self._migrate()
+            self._conn.execute(_POSTS_INDEX)
 
     def _migrate(self) -> None:
         for table, cols_ddl in _MIGRATIONS.items():
@@ -114,6 +118,17 @@ class Store:
                         "UPDATE posts SET knobs = ? WHERE post_id = ?",
                         (json.dumps({"model": r["model_id"]}), r["post_id"]),
                     )
+        # v1.62.0 까지의 DB 는 session_id 가 UNIQUE 다. SQLite 는 조건만 뗄 수 없어 표를
+        # 지금 모양으로 새로 만들어 옮긴다 — 안 읽는 옛 열(directive·model_id)은 여기서 없어진다.
+        if any(
+            r["origin"] == "u" for r in self._conn.execute("PRAGMA index_list(posts)")
+        ):
+            self._conn.execute(_POSTS_TABLE.format(name="posts_new"))
+            self._conn.execute(
+                f"INSERT INTO posts_new ({_COLS}) SELECT {_COLS} FROM posts"
+            )
+            self._conn.execute("DROP TABLE posts")
+            self._conn.execute("ALTER TABLE posts_new RENAME TO posts")
 
     def close(self) -> None:
         self._conn.close()
@@ -176,7 +191,6 @@ class Store:
         )
 
     def set_session_id(self, post_id: str, session_id: str) -> None:
-        # session_id UNIQUE → raises sqlite3.IntegrityError if already claimed
         self._conn.execute(
             "UPDATE posts SET session_id = ? WHERE post_id = ?",
             (session_id, post_id),

@@ -1224,6 +1224,9 @@ def create_app(
                 src_session_id=src_sid,
                 progress=lambda f, b, cur: clones.progress(post_id, f, b, cur),
             )
+            if sid is not None:
+                # 세션까지 복제 → 첫 open 이 --resume <sid> 로 대화 이어받음.
+                store.set_session_id(post_id, sid)
         except (
             Exception
         ) as e:  # ValueError(traversal)·OSError — 그 밖도 멈춘 채 두지 않는다
@@ -1236,12 +1239,6 @@ def create_app(
             rollback()
             clones.finish(post_id, error="the post was deleted while cloning")
             return
-        if sid is not None:
-            # 세션까지 복제 → 첫 open 이 --resume <sid> 로 대화 이어받음.
-            try:
-                store.set_session_id(post_id, sid)
-            except Exception:
-                pass  # sid 충돌 등 — fresh 로 강등(파일은 이미 복사됨)
         clones.finish(post_id)
 
     @app.get("/api/posts/{post_id}/clone")

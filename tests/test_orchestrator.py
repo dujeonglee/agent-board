@@ -10,7 +10,6 @@ processes.
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 
 import pytest
 
@@ -291,7 +290,7 @@ class TestPortReservation:
                 started.set()
                 release.wait(5)
                 super().spawn_and_wait(post, port=port, token=token)
-                return f"S-{port}"  # 글마다 다른 세션(UNIQUE) — 인스턴스 값 공유 금지
+                return f"S-{port}"  # 글마다 다른 세션
 
         be = SlowBackend()
         orch = Orchestrator(cfg, store, backend=be)
@@ -373,7 +372,5 @@ async def test_two_posts_whose_rooms_got_the_same_session_id(setup):
     a = store.create_post(topic="A")
     b = store.create_post(topic="B")
     await Orchestrator(cfg, store, backend=FakeBackend(session_id="S")).open(a.post_id)
-    second = Orchestrator(cfg, store, backend=FakeBackend(session_id="S"))
-    with pytest.raises(sqlite3.IntegrityError):
-        await second.open(b.post_id)
-    assert store.get(b.post_id).session_id is None
+    await Orchestrator(cfg, store, backend=FakeBackend(session_id="S")).open(b.post_id)
+    assert [store.get(p.post_id).session_id for p in (a, b)] == ["S", "S"]
