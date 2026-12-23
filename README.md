@@ -121,7 +121,7 @@ AGENT_BOARD_PORT=8080 AGENT_BOARD_HOME=~/agent-board-data agent-board
 
 ## 더 보기
 
-- [docs/REFERENCE.md](docs/REFERENCE.md) — 상태·칩·복제·예약·admin·탭 가드·환경변수·로그
+- [docs/REFERENCE.md](docs/REFERENCE.md) — 상태·칩·복제·예약·admin·탭과 스트림·환경변수·로그
 - [docs/DEPLOY.md](docs/DEPLOY.md) — LAN·인증·TLS 로 내놓기 (caddy)
 - [docs/FLOW.md](docs/FLOW.md) — 흐름 (실험 기능): 단계마다 프롬프트 하나와 보낼 곳, 초안 화면 `/flows/new`, 흐름 화면 `/f/<이름>/`
 - [docs/DESIGN.md](docs/DESIGN.md) — 모듈·API·DB·라이프사이클 설계

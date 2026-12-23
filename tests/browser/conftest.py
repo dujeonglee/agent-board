@@ -1,6 +1,6 @@
 """agent-board 실브라우저 테스트 픽스처 (v1.19.0).
 
-탭 가드(연결 보유 탭 카운트)·에이전트 상태 칩처럼 실 브라우저 + 실
+탭과 스트림(여러 탭의 BroadcastChannel)·에이전트 상태 칩처럼 실 브라우저 + 실
 board 서버 없이는 검증 못 하는 프런트 계약을 헤드리스 크롬으로 고정.
 이번 주 스크래치(tab_guard_e2e·board_agents_e2e)의 승격.
 
@@ -25,8 +25,8 @@ pytestmark = pytest.mark.browser
 
 
 class _FakeOrch:
-    """열기/재시작을 실제 spawn 없이 흉내 — 탭 가드는 열기 POST 발화
-    여부만 보므로 spawn 기계를 격리한다 (test_app 의 FakeOrch 동형)."""
+    """열기/재시작을 실제 spawn 없이 흉내 — 프런트 시험은 열기 POST 뒤의
+    화면만 보므로 spawn 기계를 격리한다 (test_app 의 FakeOrch 동형)."""
 
     async def open(self, post_id):
         return f"/s/{post_id}/"

@@ -221,11 +221,11 @@ async with lock[id]:
 return {"url": f"/s/{id}/?token={token}"}      # 프론트가 location 이동
 ```
 **★ 프론트 열기 = 완성된 URL 로 직접 (v1.22.3)**: 대시보드 `open()` 은
-게이트(탭 카운트)·`POST /open` 을 먼저 끝낸 뒤 그 URL 로 `window.open(url, name)`
+탭 찾기(이 글의 방 탭이 이미 있나)·`POST /open` 을 먼저 끝낸 뒤 그 URL 로 `window.open(url, name)`
 (현재 탭 옵션이면 `location.href`). 예전엔 popup blocker 회피용으로 클릭 제스처
 안에서 빈 탭 `window.open("")` 을 열고 나중에 `win.location` 으로 navigate 했는데,
 그 about:blank→실URL 전환이 재열기를 ~1초 굼뜨게 하는 주범이었다(직접 URL
-붙여넣기·현재 탭 열기는 빠른데 빈-창→navigate 만 느림 — 실측). `await`(게이트
+붙여넣기·현재 탭 열기는 빠른데 빈-창→navigate 만 느림 — 실측). `await`(탭 찾기
 ~100ms + fetch ~15ms) 뒤 호출해도 Chrome transient user activation(클릭 후 ~5초)
 이 살아 있어 팝업 차단 없이 열린다(차단 시 현재 탭 이동 폴백). named target 은
 같은 글 재열기 시 기존 창 재사용.
@@ -280,7 +280,8 @@ agent-cli 를 수정 안 하므로 **세션 파일을 직접 읽음**(통합 지
   한다. pid-생존 항은 `status.json` 정리 없이 죽은(SIGKILL) 인스턴스도 `off` 로 뒤집는다.
   주기 full-list 폴링 없음 — SSE 스트림이 **15초 heartbeat(`ping`)** 를 실어보내고, 프론트
   워치독이 30초 무수신 시 half-open(sleep/wake·불안정 망)으로 보고 강제 재연결한다. 매
-  (재)연결마다 프론트가 한 번 full `load()` 하므로 공백 구간 이벤트도 유실 없음. 스캔은
+  (재)연결마다 프론트가 한 번 full `load()` 하므로 공백 구간 이벤트도 유실 없음. 다른 탭이 열릴 때 숨어 있던
+  보드 탭은 이 스트림을 닫고(워치독도 멈춘다) 다시 보일 때 붙는다(v1.62.0, REFERENCE "탭과 스트림"). 스캔은
   executor(별 스레드)에서 돌려 이벤트 루프를 막지 않고, 스캔 예외는 삼켜 루프를 유지한다.
 
 ## 8. force-active (`keepalive.py`)
