@@ -161,30 +161,6 @@
     return `<div class="knob-panel"${openPanels.has(p.post_id) ? "" : " hidden"}><div class="kp-head"><span>⚙ Knobs</span><span class="kp-note">${note}</span></div>${rows.join("")}</div>`;
   }
 
-  // ── 탭 가드 (v1.14.0) ─────────────────────
-  // board-proxy 게이트웨이에서는 모든 방이 이 origin 으로 프록시되고,
-  // 방 탭과 대시보드 탭이 각각 SSE 로 연결 1개를 계속 점유한다. 브라우저의
-  // HTTP/1.1 origin 당 동시 연결은 6개(프로필 전체 합산)뿐이라 6개가 차면
-  // 승인 클릭·채팅 전송까지 모든 요청이 조용히 멈춘다(실사고: agent-cli
-  // v7.2.0 confirm-starvation). 새 방을 열기 전에 BroadcastChannel 로
-  // "연결을 잡고 있는 탭"을 세어(방 탭은 agent-cli 의 비콘이, 대시보드
-  // 탭은 아래 응답기가 pong) 한도 앞에서 막는다. caddy(h2) 모드는 연결
-  // 1개에 스트림을 멀티플렉스하므로 가드가 스스로 물러난다(/api/gateway).
-  // 한계: board 를 거치지 않은 탭 진입(세션 복원·URL 직접·탭 복제)은
-  // 게이트를 안 지나므로, 그 케이스는 agent-cli 쪽 무응답 경고가 받친다.
-  const TAB_CHANNEL = "agentcli_tab_presence";
-  // 보유 SSE 가 6개가 되는 순간 풀이 포화되므로 5개에서 차단(=열면 6),
-  // 4개에서 경고(=열면 5, fetch 여유 1개).
-  const MAX_HELD_TABS = 5;
-  let gatewayMode = "board-proxy"; // /api/gateway 로 갱신 (모르면 보수적으로 가드)
-
-  fetch("/api/gateway")
-    .then((r) => r.json())
-    .then((d) => {
-      if (d && d.gateway) gatewayMode = d.gateway;
-    })
-    .catch(() => {});
-
   // 헤더 버전 표시 — board 자신 + board 가 spawn 하는 agent-cli 바이너리.
   // cli 부재/미인식이면 board 만. 서버 값은 x.y.z 정규식으로 뽑은 것이라
   // textContent 로만 넣는다(마크업 주입 없음).
@@ -197,66 +173,33 @@
     })
     .catch(() => {});
 
-  // ── 연결 카운트 (v1.16.0 — 샘플링 복귀) ──
-  // v1.15 의 Web Locks 는 secure context 전용이라 LAN http(주 운용)에서
-  // 락 API 자체가 노출되지 않아 무동작이었다. 열기 게이트는 사람 속도의
-  // 버튼 클릭이라 ping/pong 샘플링으로 충분 — 대량 동시 오픈은 board
-  // 경유 운용 전제(agent-cli v7.7.0)에서 발생하지 않는다.
-  //
-  // 샘플링 창 = 100ms (v1.22.2, 이전 300ms). 게이트는 window.open 앞에서
-  // 도는 pre-open 지연이라 이 창이 재열기 체감에 더해진다 → 작게 유지.
-  // BroadcastChannel pong 은 같은 브라우저 내 전달이라 유휴 탭이 ~5ms 에
-  // 답하므로 100ms 면 20배 여유로 다 잡힌다. 렌더로 JS 가 블록된 탭은
-  // 300ms 로도 창 안에 못 답하니(집계 누락) 잡히는 탭 집합은 100·300ms
-  // 가 실질 동일 = 하드 블록 보장 불변, 새 레이스 없음. 클릭 시점 샘플링을
-  // 유지하므로 스테일 캐시 위험도 없다.
-  // ※경위: v1.22.2 는 이 창을 재열기 굼뜸의 주범으로 보고 줄였으나,
-  //   실제 주범은 빈 탭 window.open("")→navigate 였고 v1.22.3 의 직접
-  //   open 으로 해결됨. 이 축소는 pre-open 지연을 더는 부차적 이득으로 유지.
-  const HELD_SAMPLE_MS = 100;
-  let dashHeld = false; // 이 대시보드 탭의 SSE 가 연결됐나
+  // ── 같은 주소의 탭들 (BroadcastChannel) ─────────────────
+  // 방 탭(agent-cli)과 보드 탭이 한 채널에서 두 가지를 말한다: 탭이 열렸다(`open` — 숨어 있던 탭은 스트림을 놓는다,
+  // 아래 connectEvents 뒤)와, 어느 방이 떠 있나(`ping` → 방 탭의 `pong`, path).
+  const TAB_CHANNEL = "agentcli_tab_presence";
+  // pong 을 기다리는 시간. window.open 앞에서 도는 지연이라 작게 둔다 — 같은 브라우저 안의 전달이라 유휴 탭은
+  // ~5ms 에 답한다.
+  const PONG_WAIT_MS = 100;
 
-  // 대시보드 탭 presence 비콘 — 카운트·재사용 path 판정에 응답.
-  if (typeof BroadcastChannel !== "undefined") {
-    const presence = new BroadcastChannel(TAB_CHANNEL);
-    presence.addEventListener("message", (e) => {
-      const d = e.data || {};
-      if (d.type === "ping")
-        presence.postMessage({
-          type: "pong",
-          nonce: d.nonce,
-          path: "/",
-          held: dashHeld,
-        });
-    });
-  }
-
-  // ping 을 쏘고 HELD_SAMPLE_MS 동안 pong 을 수집 — 살아 있는 탭만 답하므로
-  // 크래시/닫힘 탭이 세어지지 않는다. held:false pong(연결 미보유 탭)
-  // 은 카운트에서 제외, held 필드 없는 pong(구버전 agent-cli 탭)은
-  // 보유로 집계. paths 는 재사용 판정("이 글의 탭이 이미 있나")용.
-  function countHeldTabs() {
+  // 지금 떠 있는 방 탭들의 path — "이 글의 탭이 이미 있나" 판정용. 살아 있는 탭만 답한다.
+  function openRoomPaths() {
     return new Promise((resolve) => {
       if (typeof BroadcastChannel === "undefined") {
-        resolve({ count: 0, paths: [] });
+        resolve([]);
         return;
       }
       const ch = new BroadcastChannel(TAB_CHANNEL);
       const nonce = String(Date.now()) + Math.random();
       const paths = [];
-      let count = 0;
       ch.addEventListener("message", (e) => {
         const d = e.data || {};
-        if (d.type === "pong" && d.nonce === nonce) {
-          paths.push(d.path || "");
-          if (d.held !== false) count++;
-        }
+        if (d.type === "pong" && d.nonce === nonce) paths.push(d.path || "");
       });
       ch.postMessage({ type: "ping", nonce });
       setTimeout(() => {
         ch.close();
-        resolve({ count, paths });
-      }, HELD_SAMPLE_MS);
+        resolve(paths);
+      }, PONG_WAIT_MS);
     });
   }
 
@@ -805,40 +748,19 @@
   async function open(post_id) {
     const sameTab = $sameTab.checked;
     // 이 글의 룸을 **실제로 띄우고 있는 탭**이 있는지 — presence pong(살아있는
-    // agent-cli 탭만 자기 path 로 답한다)이 유일한 진실원. 두 곳에 쓴다:
-    //   ① 연결-한도 게이트 면제(재사용이면 연결이 안 늘어난다)
-    //   ② 탭 타깃 결정 (아래)
+    // agent-cli 탭만 자기 path 로 답한다)이 유일한 진실원. 탭 타깃을 정한다(아래).
     let reusing = false;
-    // 게이트·POST 를 먼저 끝내고, 완성된 방 URL 로 새 탭을 **바로** 연다.
+    // 탭 찾기·POST 를 먼저 끝내고, 완성된 방 URL 로 새 탭을 **바로** 연다.
     // ★예전엔 클릭 제스처 안에서 빈 탭(window.open(""))을 먼저 열고 나중에
     // win.location 으로 navigate 했는데, 그 about:blank→실URL 전환이
     // 재열기를 ~1초 굼뜨게 하는 주범이었다 — 직접 URL 붙여넣기·현재 탭
     // 열기(둘 다 실 URL 로 바로 이동)가 빠른 것과 대비되어 실측 확정.
-    // window.open 을 await(게이트~100ms + fetch~15ms) 뒤에 호출해도
+    // window.open 을 await(탭 찾기~100ms + fetch~15ms) 뒤에 호출해도
     // Chrome 의 transient user activation(클릭 후 ~5초)이 살아 있어 팝업
     // 차단 없이 열린다(실측 확인) — 차단 시엔 현재 탭 이동으로 폴백.
     if (!sameTab) {
-      // ★caddy 모드에서도 샘플링한다: 연결 한도는 없어도 **탭 타깃 판정**에
-      // presence 가 필요하기 때문(아래). 비용은 HELD_SAMPLE_MS(100ms).
-      const held = await countHeldTabs();
-      reusing = held.paths.some((p) => p.startsWith(`/s/${post_id}/`));
-      if (gatewayMode !== "caddy" && !reusing) {
-        if (held.count >= MAX_HELD_TABS) {
-          toast(
-            `Connection limit — ${held.count} tabs in this browser hold a connection. ` +
-              `HTTP/1.1 allows only 6 concurrent connections per host; one more and every tab stalls. ` +
-              `Close unused room tabs and try again.`,
-            true
-          );
-          return;
-        }
-        if (held.count === MAX_HELD_TABS - 1) {
-          toast(
-            `${held.count + 1} tabs hold a connection — close to the limit (6). Close unused tabs.`,
-            true
-          );
-        }
-      }
+      const paths = await openRoomPaths();
+      reusing = paths.some((p) => p.startsWith(`/s/${post_id}/`));
     }
     const r = await fetch(`/api/posts/${post_id}/open`, { method: "POST" });
     if (!r.ok) {
@@ -1388,8 +1310,30 @@
 
   loadModels();
   load();
-  dashHeld = true; // 대시보드 SSE 는 무조건 연결(카운트에 자기 포함)
   connectEvents();
+
+  // 탭과 스트림 (v1.62.0) — 브라우저는 HTTP/1.1 에서 한 주소에 6개까지만 연결하고, board-proxy 에서는 보드와 모든 방이
+  // 한 주소다. 탭마다 스트림 하나를 잡아 합이 6이면 그 주소의 요청이 모두 멈춘다. 규칙 하나(방 탭도 같다 — agent-cli
+  // 의 presence.js): 탭이 열리면 다른 탭에 알리고, 그때 숨어 있던 탭은 스트림을 닫았다가 다시 보일 때 붙는다.
+  // 세지 않는다. 붙을 때 목록을 다시 읽으므로 놓은 동안의 변화를 잃지 않는다.
+  if (typeof BroadcastChannel !== "undefined") {
+    const tabs = new BroadcastChannel(TAB_CHANNEL);
+    let released = false;
+    tabs.addEventListener("message", (e) => {
+      if ((e.data || {}).type === "open" && document.visibilityState === "hidden" && !released) {
+        clearTimeout(watchdog); // 놓은 동안 워치독이 다시 붙이지 않는다
+        evtSource.close();
+        released = true;
+      }
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (released && document.visibilityState === "visible") {
+        released = false;
+        connectEvents();
+      }
+    });
+    tabs.postMessage({ type: "open" });
+  }
 })();
 
 // ── 테마 피커 (🎨) — agent-cli 와 동일 5테마·localStorage 'agentcli_theme'

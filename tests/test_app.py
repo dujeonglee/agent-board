@@ -1090,65 +1090,30 @@ class TestVersionApi:
         assert "/api/version" in c.get("/static/app.js").text
 
 
-class TestTabGuard:
-    """브라우저-로컬 탭 가드 (v1.14.0) — board-proxy 게이트웨이에서 방/대시
-    보드 탭들이 origin 당 6연결(HTTP/1.1) 풀을 소진해 승인 클릭까지
-    stall 하던 실사고(agent-cli v7.2.0 참조)의 예방. 프런트가 열기 전에
-    BroadcastChannel 로 보유 탭 수를 세고, caddy(h2) 모드에선 자동 해제."""
+class TestOpenAndTabs:
+    """방 열기와 같은 주소의 탭들 — 다른 탭이 열리면 숨어 있던 탭은 스트림을 놓고(v1.62.0), 이 글의 방 탭이 이미
+    있으면 그 탭을 다시 쓴다. 동작은 실브라우저 시험(tests/browser/test_tab_release.py · test_dashboard.py)이 본다."""
 
-    def test_gateway_endpoint_reports_mode(self, tmp_path):
-        _, _, c = _client(tmp_path)
-        r = c.get("/api/gateway")
-        assert r.status_code == 200
-        assert r.json() == {"gateway": "board-proxy"}
-
-    def test_gateway_endpoint_reports_caddy(self, tmp_path):
-        cfg = Config(
-            data_dir=tmp_path / "data",
-            workspaces_root=tmp_path / "ws",
-            gateway="caddy",
-        )
-        store = Store(cfg.db_path)
-        app = create_app(
-            cfg, store=store, orchestrator=FakeOrch(), keepalive=FakeKeepalive()
-        )
-        r = TestClient(app, base_url=BOARD_URL).get("/api/gateway")
-        assert r.json() == {"gateway": "caddy"}
-
-    def test_frontend_guard_wired(self, tmp_path):
+    def test_a_hidden_tab_lets_go_and_nothing_counts_tabs(self, tmp_path):
         _, _, c = _client(tmp_path)
         js = c.get("/static/app.js").text
-        # 카운트 채널 + 임계 + 게이트웨이 조건 + named-window 재사용
-        assert "agentcli_tab_presence" in js
-        assert "MAX_HELD_TABS" in js
-        assert "/api/gateway" in js
+        assert "agentcli_tab_presence" in js  # agent-cli 의 방 페이지와 같은 채널
+        assert 'tabs.postMessage({ type: "open" })' in js
         assert '"agentcli-" + post_id' in js
-        # v1.16.0: Web Locks 는 secure context 전용이라 LAN http(주 운용)
-        # 에서 무동작 — ping/pong 샘플링 카운트로 복귀. 열기는 사람 속도의
-        # 버튼 클릭이라 샘플링으로 충분.
-        assert "navigator.locks" not in js
-        assert "agentcli-conn-slot-" not in js
+        # 세기·한도·게이트웨이 분기는 없다
+        for word in ("MAX_HELD_TABS", "Connection limit", "held", "gateway"):
+            assert word not in js, word
+        assert c.get("/api/gateway").status_code == 404
 
-    def test_open_gate_sampling_window_is_small(self, tmp_path):
-        """열기 게이트 샘플링 창(HELD_SAMPLE_MS)은 게이트가 window.open
-        앞에서 도는 pre-open 지연이라 재열기 체감에 더해진다 → 작게 유지.
-        pong 은 같은 브라우저 내 전달이라 유휴 탭이 ~5ms 에 답하므로 100ms
-        면 충분하고, 큰 블로킹 값으로 되돌아가면 재열기 지연 회귀. (재열기
-        굼뜸의 실제 주범은 빈 탭→navigate 였고 v1.22.3 의 직접 open 으로
-        해결 — 이 창 축소는 부차적 이득.) 창은 상수로 setTimeout 에 배선돼야
-        하드코딩된 큰 값이 우회하지 못한다."""
+    def test_the_wait_for_room_tabs_is_short(self, tmp_path):
+        """방 탭의 답을 기다리는 시간은 window.open 앞의 지연이라 작게 둔다 — 유휴 탭은 ~5ms 에 답한다."""
         import re
 
         _, _, c = _client(tmp_path)
         js = c.get("/static/app.js").text
-        m = re.search(r"HELD_SAMPLE_MS\s*=\s*(\d+)", js)
-        assert m, "HELD_SAMPLE_MS 상수 부재 — 샘플링 창이 하드코딩됨?"
-        window_ms = int(m.group(1))
-        assert window_ms <= 150, (
-            f"열기 게이트 샘플링 창 {window_ms}ms — 너무 큼(블로킹 재열기 회귀)"
-        )
-        # 샘플러가 상수를 실제로 사용하는지(하드코딩 큰 값 차단)
-        assert "}, HELD_SAMPLE_MS);" in js
+        m = re.search(r"PONG_WAIT_MS\s*=\s*(\d+)", js)
+        assert m and int(m.group(1)) <= 150
+        assert "}, PONG_WAIT_MS);" in js  # 상수가 실제로 쓰인다
 
     def test_open_navigates_new_tab_directly_not_blank(self, tmp_path):
         """새 탭을 빈 창(window.open(""))으로 먼저 열고 나중에 navigate

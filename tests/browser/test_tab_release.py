@@ -22,10 +22,6 @@ POSTS = """async () => {
   try { const r = await fetch("/api/posts", {signal: c.signal}); clearTimeout(id); return r.status; }
   catch (e) { return "stalled"; }
 }"""
-ANNOUNCE = """() => {
-  const ch = new BroadcastChannel("agentcli_tab_presence");
-  ch.postMessage({type: "open"});
-}"""
 
 
 @pytest.fixture
@@ -73,25 +69,51 @@ def test_one_board_tab_hidden_and_shown_keeps_its_stream(board, page):
     assert n == {"made": 1, "open": 1}
 
 
-def test_a_hidden_board_tab_when_another_tab_opens_now(board, page):
+def _other_tab_opens(page) -> None:
+    """같은 주소의 다른 탭이 열린다 — 보드 탭이 뜨며 스스로 알린다."""
+    page.context.new_page().goto(page.url, wait_until="load")
+
+
+def test_a_hidden_board_tab_lets_go_and_comes_back_when_shown(board, page):
+    # 30초 워치독을 1초로 줄여, 놓은 동안 다시 붙이지 않는 것까지 본다
+    page.add_init_script(
+        "const st = window.setTimeout;"
+        "window.setTimeout = (f, ms, ...a) => st(f, ms === 30000 ? 1000 : ms, ...a);"
+    )
     n = _streams(page)
     page.goto(board.url, wait_until="load")
     assert _until(page, lambda: n["open"] == 1)
-    other = page.context.new_page()
-    other.goto(board.url, wait_until="load")
     page.evaluate(HIDE, True)
-    other.evaluate(ANNOUNCE)
+    _other_tab_opens(page)
+    assert _until(page, lambda: n["open"] == 0)
+    made = n["made"]
+    page.wait_for_timeout(2500)
+    assert n == {"made": made, "open": 0}
+    board.seed_post(topic="made while released")
+    page.evaluate(HIDE, False)
+    assert _until(page, lambda: n["open"] == 1 and n["made"] > made)
+    page.wait_for_selector("text=made while released", timeout=8000)
+
+
+def test_a_visible_board_tab_keeps_its_stream_when_another_opens(board, page):
+    n = _streams(page)
+    page.goto(board.url, wait_until="load")
+    assert _until(page, lambda: n["open"] == 1)
+    _other_tab_opens(page)
     page.wait_for_timeout(700)
-    assert n == {"made": 1, "open": 1}  # 숨어 있어도 계속 잡는다
+    assert n == {"made": 1, "open": 1}
 
 
-def test_the_sixth_board_tab_stalls_now(board, page):
+def test_eight_board_tabs_all_answer_when_the_earlier_ones_are_hidden(board, page):
     tabs = [page]
     page.goto(board.url, wait_until="load")
-    for _ in range(5):
+    for _ in range(7):
         tabs[-1].evaluate(HIDE, True)
         t = page.context.new_page()
         t.goto(board.url, wait_until="domcontentloaded", timeout=6000)
         t.wait_for_timeout(300)
+        assert t.evaluate(POSTS) == 200, len(tabs) + 1
         tabs.append(t)
-    assert tabs[-1].evaluate(POSTS) == "stalled"
+    tabs[-1].evaluate(HIDE, True)
+    tabs[0].evaluate(HIDE, False)
+    assert tabs[0].evaluate(POSTS) == 200
