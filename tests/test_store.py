@@ -234,3 +234,74 @@ class TestFlowColumn:
         new = s.create_post(topic="t", flow={"name": "f", "step": "s", "case": 1})
         assert s.get(new.post_id).flow == {"name": "f", "step": "s", "case": 1}
         s.close()
+
+
+def _old_db(path, *, posts: str) -> None:
+    """v1.62.0 까지의 DB — 세션 번호가 유일하고, 안 읽는 열(directive·model_id)이 남아 있다."""
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        f"""
+        CREATE TABLE posts (
+          post_id TEXT PRIMARY KEY, topic TEXT NOT NULL, directive TEXT,
+          session_id TEXT UNIQUE, force_active INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL, last_opened_at TEXT, model_id TEXT, knobs TEXT);
+        CREATE INDEX idx_posts_recent
+          ON posts(last_opened_at DESC, created_at DESC);
+        INSERT INTO posts VALUES {posts};
+        """
+    )
+    conn.close()
+
+
+_OLD_POSTS = """
+  ('aaaaaa', 'a', 'be kind', 'S1', 1, 't1', 't9', 'Qwen-old', NULL),
+  ('bbbbbb', 'b', NULL, 'S2', 0, 't2', NULL, 'Qwen-old', '{"model": "Qwen-new"}'),
+  ('cccccc', 'c', NULL, NULL, 0, 't3', NULL, NULL, NULL)
+"""
+
+
+def _shape(path) -> tuple[list[str], bool, bool]:
+    """(posts 의 열, session_id 에 유일 조건이 있나, 최근순 인덱스가 있나)."""
+    conn = sqlite3.connect(path)
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(posts)")]
+    indexes = conn.execute("PRAGMA index_list(posts)").fetchall()
+    conn.close()
+    return (
+        cols,
+        any(r[3] == "u" for r in indexes),
+        any(r[1] == "idx_posts_recent" for r in indexes),
+    )
+
+
+class TestSessionIdPerPost:
+    """세션 번호와 DB 모양 — 지금 값: 보드 전체에서 유일하고, 옛 DB 는 옛 열째 남는다."""
+
+    def test_an_old_db_keeps_its_rows(self, tmp_path):
+        db = tmp_path / "board.db"
+        _old_db(db, posts=_OLD_POSTS)
+        for _ in range(2):  # 두 번째로 열어도 같다
+            s = Store(db)
+            a, b, c = (s.get(i) for i in ("aaaaaa", "bbbbbb", "cccccc"))
+            assert len(s.list_posts()) == 3
+            s.close()
+            assert (a.topic, a.session_id, a.force_active) == ("a", "S1", True)
+            assert (a.created_at, a.last_opened_at) == ("t1", "t9")
+            assert a.knobs == {"model": "Qwen-old"}
+            assert (b.session_id, b.knobs) == ("S2", {"model": "Qwen-new"})
+            assert (c.session_id, c.knobs, c.endpoint, c.flow) == (None, {}, "", None)
+
+    def test_an_old_db_keeps_the_unique_condition_and_the_unread_columns(
+        self, tmp_path
+    ):
+        db = tmp_path / "board.db"
+        _old_db(db, posts=_OLD_POSTS)
+        Store(db).close()
+        cols, unique, recent = _shape(db)
+        assert {"directive", "model_id"} <= set(cols)
+        assert unique and recent
+
+    def test_a_new_db_has_the_unique_condition(self, tmp_path):
+        db = tmp_path / "board.db"
+        Store(db).close()
+        _, unique, recent = _shape(db)
+        assert unique and recent
