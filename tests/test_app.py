@@ -835,33 +835,32 @@ class TestClonePost:
         assert header["_meta"]["session_id"] == "2222222222"
         assert header["_meta"]["workspace"] == str(cfg.workspace_for(new_id).resolve())
 
-    def test_clone_session_id_conflict_downgrades_to_fresh(self, tmp_path, monkeypatch):
-        """set_session_id 가 (sid 충돌 등) 실패하면 조용히 fresh 로 강등 —
-        파일은 복사되되 --resume 안 됨(200 유지, session_id None). v1.21.1
-        감사: 이 강등 경로가 무테스트였음."""
+    def test_clone_that_cannot_record_its_session_fails_and_rolls_back(
+        self, tmp_path, monkeypatch
+    ):
+        """복사한 세션의 번호를 적지 못하면(DB 오류) 다른 복제 실패와 같다 — 롤백하고 사유를 남긴다."""
         cfg, store, c = _client(tmp_path)
         src = self._seed_source(cfg, store)
-        # store.set_session_id 를 실패시켜 강등 경로를 강제
         monkeypatch.setattr(
             store,
             "set_session_id",
-            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("sid clash")),
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("database is locked")),
         )
         r = c.post(
             "/api/posts",
             json={
                 "knobs": {"model": "m"},
-                "topic": "강등본",
+                "topic": "cloned",
                 "clone_from": src.post_id,
                 "clone_paths": [".agent-cli"],
             },
         )
-        assert r.status_code == 200  # 크래시 아님
+        assert r.status_code == 200
         new_id = r.json()["post_id"]
-        assert _wait_clone(c, new_id)["state"] == "done"
-        assert store.get(new_id).session_id is None  # fresh 강등
-        # 파일(.agent-cli)은 복사됨
-        assert (cfg.workspace_for(new_id) / ".agent-cli").is_dir()
+        snap = _wait_clone(c, new_id)
+        assert (snap["state"], snap["error"]) == ("failed", "database is locked")
+        assert store.get(new_id) is None
+        assert not cfg.workspace_for(new_id).exists()
 
     def test_clone_paths_without_source_400(self, tmp_path):
         _, _, c = _client(tmp_path)

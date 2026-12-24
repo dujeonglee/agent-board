@@ -38,6 +38,9 @@
     불가능해 이번 변경이 토큰만 줄이고 매핑 문제를 남긴 셈이 된다.
 - **session_id**: agent-cli 가 **첫 spawn 때** 만드는 세션 id. 생성 시점엔 없음 →
   첫 open 에서 발견해 글에 저장. 이후 open 은 `--resume <session_id>`.
+  - **그 글의 작업 폴더 안에서만 뜻이 있다 (v1.62.1)**: agent-cli 의 번호는 만든 시각(초)이고 겹침은 그 작업 폴더
+    안에서만 피한다 — 같은 초에 처음 연 두 방은 번호가 같을 수 있다. 그래서 `posts.session_id` 에는 유일 조건이
+    없고, 세션을 찾을 때는 언제나 글의 작업 폴더와 함께 쓴다.
 
 ---
 
@@ -100,7 +103,7 @@ PRAGMA user_version=1;       -- 향후 마이그레이션 훅
 CREATE TABLE posts (
   post_id         TEXT PRIMARY KEY,      -- 보드 발급 (6자 base32) — workspace 가 여기서 파생
   topic           TEXT NOT NULL,
-  session_id      TEXT UNIQUE,           -- NULL until first open; 한 세션=한 글
+  session_id      TEXT,                  -- NULL until first open; 그 글의 작업 폴더 안에서만 뜻이 있다
   knobs           TEXT,                  -- 노브 {이름: 값} (모델 포함, §16)
   endpoint        TEXT NOT NULL DEFAULT '', -- 모델 서버 이름 (v1.48.0) — '' = 기록 없음(옛 글)
   force_active    INTEGER NOT NULL DEFAULT 0,
@@ -465,5 +468,6 @@ agent-cli 의 sticky `knob:<name>` 한 길(마지막 쓴 사람이 이긴다)이
 default, ui{icon, group, placement, control, scale, unit, choice_labels}}`. 프런트
 (`knobForm`·`knobChips`·`knobPanel`)와 서버(`validate`·`spawn_args`)가 같은 표를 쓴다.
 `Post.knobs` 는 SQLite `posts.knobs TEXT`(JSON); v1.35 의 `model_id` 컬럼은 첫 열기에
-`knobs["model"]` 로 옮기고 더 읽지 않는다(`Store._migrate`).
+`knobs["model"]` 로 옮긴다(`Store._migrate`). v1.62.0 까지의 DB(`session_id` 에 유일 조건이 있다)는 보드가 뜰 때 한 번
+표를 지금 모양으로 새로 만들어 옮긴다 — 위 옮기기까지 한 트랜잭션이고, 안 읽는 옛 열(`directive`·`model_id`)은 이때 없어진다.
 

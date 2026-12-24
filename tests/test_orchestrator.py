@@ -290,7 +290,7 @@ class TestPortReservation:
                 started.set()
                 release.wait(5)
                 super().spawn_and_wait(post, port=port, token=token)
-                return f"S-{port}"  # 글마다 다른 세션(UNIQUE) — 인스턴스 값 공유 금지
+                return f"S-{port}"  # 글마다 다른 세션
 
         be = SlowBackend()
         orch = Orchestrator(cfg, store, backend=be)
@@ -363,3 +363,14 @@ class TestPortReservation:
         with pytest.raises(RuntimeError) as ei:
             asyncio.new_event_loop().run_until_complete(orch.open(p.post_id))
         assert str(ei.value) == f"instance for {p.post_id} did not become ready"
+
+
+@pytest.mark.asyncio
+async def test_two_posts_whose_rooms_got_the_same_session_id(setup):
+    """두 방을 같은 초에 처음 열면 agent-cli 가 같은 세션 번호를 준다(작업 폴더가 따로다)."""
+    cfg, store = setup
+    a = store.create_post(topic="A")
+    b = store.create_post(topic="B")
+    await Orchestrator(cfg, store, backend=FakeBackend(session_id="S")).open(a.post_id)
+    await Orchestrator(cfg, store, backend=FakeBackend(session_id="S")).open(b.post_id)
+    assert [store.get(p.post_id).session_id for p in (a, b)] == ["S", "S"]

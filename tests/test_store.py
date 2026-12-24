@@ -1,7 +1,7 @@
 """Post registry (SQLite) — CRUD + the invariants from DESIGN §2.
 
 Persistent fields only (no port/token/status/last_query). post_id is the PK and
-the workspace is derived from it (not stored). session_id is UNIQUE + nullable.
+the workspace is derived from it (not stored). session_id is nullable, per workspace.
 """
 
 from __future__ import annotations
@@ -107,13 +107,6 @@ class TestStore:
         p = store.create_post(topic="t")
         store.set_session_id(p.post_id, "1782999")
         assert store.get(p.post_id).session_id == "1782999"
-
-    def test_session_id_is_unique(self, store):
-        a = store.create_post(topic="a")
-        b = store.create_post(topic="b")
-        store.set_session_id(a.post_id, "S1")
-        with pytest.raises(Exception):  # noqa: B017 — UNIQUE(session_id) 위반이 어떤 예외든 거부되면 충분
-            store.set_session_id(b.post_id, "S1")  # one session = one post
 
     def test_set_force_active(self, store):
         p = store.create_post(topic="t")
@@ -234,3 +227,94 @@ class TestFlowColumn:
         new = s.create_post(topic="t", flow={"name": "f", "step": "s", "case": 1})
         assert s.get(new.post_id).flow == {"name": "f", "step": "s", "case": 1}
         s.close()
+
+
+def _old_db(path, *, posts: str) -> None:
+    """v1.62.0 까지의 DB — 세션 번호가 유일하고, 안 읽는 열(directive·model_id)이 남아 있다."""
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        f"""
+        CREATE TABLE posts (
+          post_id TEXT PRIMARY KEY, topic TEXT NOT NULL, directive TEXT,
+          session_id TEXT UNIQUE, force_active INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL, last_opened_at TEXT, model_id TEXT, knobs TEXT);
+        CREATE INDEX idx_posts_recent
+          ON posts(last_opened_at DESC, created_at DESC);
+        INSERT INTO posts VALUES {posts};
+        """
+    )
+    conn.close()
+
+
+_OLD_POSTS = """
+  ('aaaaaa', 'a', 'be kind', 'S1', 1, 't1', 't9', 'Qwen-old', NULL),
+  ('bbbbbb', 'b', NULL, 'S2', 0, 't2', NULL, 'Qwen-old', '{"model": "Qwen-new"}'),
+  ('cccccc', 'c', NULL, NULL, 0, 't3', NULL, NULL, NULL)
+"""
+
+
+def _shape(path) -> tuple[list[str], bool, bool]:
+    """(posts 의 열, session_id 에 유일 조건이 있나, 최근순 인덱스가 있나)."""
+    conn = sqlite3.connect(path)
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(posts)")]
+    indexes = conn.execute("PRAGMA index_list(posts)").fetchall()
+    conn.close()
+    return (
+        cols,
+        any(r[3] == "u" for r in indexes),
+        any(r[1] == "idx_posts_recent" for r in indexes),
+    )
+
+
+class TestSessionIdPerPost:
+    """세션 번호는 그 글의 작업 폴더 안에서만 뜻이 있다 — 유일 조건이 없고, 옛 DB 는 열 때 한 번 맞춘다."""
+
+    def test_an_old_db_keeps_its_rows(self, tmp_path):
+        db = tmp_path / "board.db"
+        _old_db(db, posts=_OLD_POSTS)
+        for _ in range(2):  # 두 번째로 열어도 같다
+            s = Store(db)
+            a, b, c = (s.get(i) for i in ("aaaaaa", "bbbbbb", "cccccc"))
+            assert len(s.list_posts()) == 3
+            s.close()
+            assert (a.topic, a.session_id, a.force_active) == ("a", "S1", True)
+            assert (a.created_at, a.last_opened_at) == ("t1", "t9")
+            assert a.knobs == {"model": "Qwen-old"}
+            assert (b.session_id, b.knobs) == ("S2", {"model": "Qwen-new"})
+            assert (c.session_id, c.knobs, c.endpoint, c.flow) == (None, {}, "", None)
+
+    def test_an_old_db_gets_the_new_shape(self, tmp_path):
+        old, new = tmp_path / "old.db", tmp_path / "new.db"
+        _old_db(old, posts=_OLD_POSTS)
+        Store(new).close()
+        for _ in range(2):
+            s = Store(old)
+            s.set_session_id("bbbbbb", "S1")  # aaaaaa 와 같은 번호
+            s.close()
+            assert _shape(old) == _shape(new)
+
+    def test_a_new_db_has_no_unique_condition_and_is_not_rebuilt(self, tmp_path):
+        db = tmp_path / "board.db"
+        s = Store(db)
+        seen = []
+        s._conn.set_trace_callback(seen.append)
+        s._migrate()
+        s.close()
+        _, unique, recent = _shape(db)
+        assert recent and not unique
+        assert not [q for q in seen if "posts_new" in q]
+
+    def test_a_failure_midway_leaves_the_old_db(self, tmp_path, monkeypatch):
+        db = tmp_path / "board.db"
+        _old_db(db, posts=_OLD_POSTS)
+        conn = sqlite3.connect(db)
+        before = list(conn.iterdump())
+        conn.close()
+        # 마지막 문장이 실패한다 — 옛 표는 이미 지워지고 새 표가 그 이름을 받은 뒤다
+        monkeypatch.setattr("agent_board.store._POSTS_INDEX", "not sql")
+        with pytest.raises(sqlite3.OperationalError):
+            Store(db)
+        conn = sqlite3.connect(db)
+        after = list(conn.iterdump())
+        conn.close()
+        assert after == before  # 열 더하기·model_id 옮기기까지 모두 되돌아간다
