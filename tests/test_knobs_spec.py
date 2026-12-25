@@ -90,6 +90,7 @@ class TestRange:
         _ranged("temperature", "number", 0.0, 2.0),
         _ranged("attempts", "number", 1, 10, off=0),
         _ranged("max_agents", "number", None, None),
+        _ranged("stall", "duration", 60, 3600, off=0),
     )
 
     @pytest.mark.parametrize(
@@ -98,6 +99,9 @@ class TestRange:
             ("temperature", "3", "temperature: must be between 0 and 2"),
             ("temperature", -0.1, "temperature: must be between 0 and 2"),
             ("attempts", 11, "attempts: must be 0 (off) or between 1 and 10"),
+            ("stall", "30", "stall: must be 0 (off) or between 60 and 3600"),
+            ("stall", "59s", "stall: must be 0 (off) or between 60 and 3600"),
+            ("stall", "2h", "stall: must be 0 (off) or between 60 and 3600"),
         ],
     )
     def test_out_of_range(self, name, value, error):
@@ -119,6 +123,20 @@ class TestRange:
     )
     def test_accepted_values(self, name, value):
         assert knobs_spec.validate(self.SPEC, {name: str(value)}) == {name: value}
+
+    @pytest.mark.parametrize(
+        "value, stored",
+        [
+            ("60", 60),
+            ("60s", "60s"),
+            ("10m", "10m"),
+            ("1h", "1h"),
+            (0, 0),
+            ("0m", "0m"),
+        ],
+    )
+    def test_duration_is_compared_in_seconds_and_stored_as_given(self, value, stored):
+        assert knobs_spec.validate(self.SPEC, {"stall": value}) == {"stall": stored}
 
     def test_empty_is_not_set(self):
         assert knobs_spec.validate(self.SPEC, {"temperature": " "}) == {}
