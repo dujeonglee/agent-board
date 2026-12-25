@@ -367,12 +367,14 @@
     const row = rows.get(p.post_id) || { p: p, worked: false, timer: null };
     rows.set(p.post_id, row);
     if (p.awaiting_input && !row.p.awaiting_input) notify(p, "reply", "Needs your reply");
+    // 새 요청 = 런이 시작했다(요청은 런의 머리에 적힌다). 두 번 읽는 사이에 시작하고 끝난 런은 이것으로만 보인다.
+    const asked = !!p.last_query_at && p.last_query_at !== row.p.last_query_at;
     row.p = p;
     // 아직 끝나지 않음 = 카드가 진행 중인 것을 보인다: Responding·Waiting(status), Checking result(auditing),
     // Agents working·칩의 ⏸(agents).
     const unfinished =
       p.status === "working" || !!p.auditing || (!!p.agents && (p.agents.working > 0 || p.agents.waiting > 0));
-    if (unfinished) row.worked = true;
+    if (unfinished || asked) row.worked = true;
     if (unfinished || p.awaiting_input) {
       clearTimeout(row.timer);
       row.timer = null;
@@ -401,7 +403,8 @@
     document.title = (n ? `(${n}) ` : "") + "agent-board";
   }
 
-  // 🔔 브라우저 알림 — 켠 사용자에게만, 이 탭을 보고 있지 않을 때만. 평문 LAN 주소에서는 브라우저가 허락하지 않는다.
+  // 🔔 알림 — 켠 사용자에게만. 사건 하나에 하나다: 이 탭을 보고 있으면 토스트, 아니면 브라우저 알림. 평문 LAN 주소에서는
+  // 브라우저가 허락하지 않아 켤 수 없다.
   const $notify = document.getElementById("notify-btn");
   let canNotify = window.isSecureContext && typeof Notification !== "undefined";
   const notifyOn = () =>
@@ -413,6 +416,7 @@
     const on = notifyOn();
     $notify.disabled = !canNotify;
     $notify.setAttribute("aria-pressed", String(on));
+    $notify.textContent = on ? "🔔" : "🔕";
     $notify.title = !canNotify
       ? "Browser notifications need HTTPS or localhost — the tab title still shows how many rooms need you"
       : on
@@ -431,7 +435,11 @@
 
   // tag 가 같은 알림은 브라우저가 하나로 겹친다 — 보드 탭이 여럿이어도 사건 하나에 하나다.
   function notify(p, kind, body) {
-    if (!notifyOn() || (document.visibilityState === "visible" && document.hasFocus())) return;
+    if (!notifyOn()) return;
+    if (document.visibilityState === "visible" && document.hasFocus()) {
+      toast(`${body}: ${p.topic}`);
+      return;
+    }
     try {
       const n = new Notification(p.topic, { body: body, tag: `${p.post_id}:${kind}` });
       n.onclick = () => window.focus();
