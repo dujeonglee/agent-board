@@ -643,6 +643,10 @@ def test_a_room_that_ended_is_said_while_another_works(
     serve = Serve(bench)
     try:
         serve.wait_until(lambda: len(_wakes(board)) == 3, "three wakes", 40)
-        serve.wait_for("A room is working: #2 design B · Waiting for you: 1 task(s)", 8)
+        serve.wait_for(
+            "A room is working: #2 design B · Ended without sending: #2 design A · "
+            "Waiting for you: 1 task(s)",
+            8,
+        )
     finally:
         serve.close()

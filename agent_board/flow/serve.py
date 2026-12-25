@@ -282,7 +282,7 @@ class Instance:
         return " · ".join(said) or "Nothing to do — add a task"
 
     def dispatch(self, view: dict) -> list[str]:
-        """방을 지우고 깨운다 → 방들에 대한 한 문장(할 말이 없으면 빈 목록)."""
+        """방을 지우고 깨운다 → 문장들: 한 일이나 도는 것, 내지 않고 끝난 방(없으면 빈 목록)."""
         # 단계 → 그 참가자들(사람 단계는 없음)
         models = {col["name"]: entrants(col) for col in view["steps"]}
         open_cases = {c["n"] for col in view["steps"] for c in col["cases"]}
@@ -337,13 +337,13 @@ class Instance:
                 servers.add(server)
                 title = label(key, models)
                 said.append(self.wake_room(key, here.get(key), title, due[key]))
-        if said:
-            return ["; ".join(said)]
-        if busy:
-            return [f"A room is working: {label(busy[0], models)}"]
-        if woke:
-            return [f"Ended without sending: {label(min(woke), models)}"]
-        return []
+        if busy and not said:
+            said = [f"A room is working: {label(busy[0], models)}"]
+        ended = [k for k in woke if k not in busy]
+        return [
+            *(["; ".join(said)] if said else []),
+            *([f"Ended without sending: {label(min(ended), models)}"] if ended else []),
+        ]
 
     def wake_room(self, key: Key, found: dict | None, title: str, job: str) -> str:
         """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
