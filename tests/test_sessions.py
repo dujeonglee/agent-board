@@ -42,7 +42,7 @@ class TestLastQuery:
                 {"role": "user", "kind": "observation", "text": "Observation: ok"},
             ],
         )
-        assert sessions.last_query(ws, "S1") == "마지막 질문"
+        assert sessions.last_query_record(ws, "S1")["text"] == "마지막 질문"
 
     def test_prefers_text_over_content(self, tmp_path):
         ws = tmp_path / "ws"
@@ -58,16 +58,16 @@ class TestLastQuery:
                 }
             ],
         )
-        assert sessions.last_query(ws, "S1") == "clean"
+        assert sessions.last_query_record(ws, "S1")["text"] == "clean"
 
     def test_none_when_no_session(self, tmp_path):
-        assert sessions.last_query(tmp_path / "ws", None) is None
-        assert sessions.last_query(tmp_path / "ws", "missing") is None
+        assert sessions.last_query_record(tmp_path / "ws", None) is None
+        assert sessions.last_query_record(tmp_path / "ws", "missing") is None
 
     def test_none_when_no_query_records(self, tmp_path):
         ws = tmp_path / "ws"
         _history(ws, "S1", [{"role": "assistant", "kind": "final", "text": "done"}])
-        assert sessions.last_query(ws, "S1") is None
+        assert sessions.last_query_record(ws, "S1") is None
 
     def test_record_returns_text_and_ts(self, tmp_path):
         ws = tmp_path / "ws"
@@ -96,6 +96,88 @@ class TestLastQuery:
         assert sessions.last_query_record(tmp_path / "ws", None) is None
 
 
+def _whole_file_reader(path: Path) -> dict | None:
+    """v1.63.0 까지의 ``last_query_record`` — 파일 전체를 읽는다. 끝에서 읽는 구현이 같은 값을 내는지의 기준."""
+    for line in reversed(path.read_text(encoding="utf-8").splitlines()):
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if rec.get("role") == "user" and rec.get("kind") == "query":
+            return {"text": rec.get("text") or rec.get("content"), "ts": rec.get("ts")}
+    return None
+
+
+def _line(**fields) -> str:
+    return json.dumps(fields, ensure_ascii=False) + "\n"
+
+
+_ASKED = _line(role="user", kind="query", text="한글 질문 🙂", ts="t1")
+_LAST = _line(role="user", kind="query", content="[me]: 마지막", ts="t2")
+_OBS = _line(role="user", kind="observation", text="관찰 결과")
+_LONG = _line(role="user", kind="observation", text="가" * 100_000)
+
+HISTORIES = {
+    "empty file": "",
+    "only a newline": "\n",
+    "one line": _ASKED,
+    "one line, no newline at the end": _ASKED.rstrip("\n"),
+    "query at the end": _OBS * 50 + _ASKED,
+    "query at the start": _ASKED + _OBS * 5000,
+    "the last of two": _ASKED + _OBS + _LAST + _OBS,
+    "no query": _OBS * 50,
+    "a line longer than a block": _ASKED + _LONG + _OBS,
+    "a query longer than a block": _OBS
+    + _line(role="user", kind="query", text="나" * 100_000, ts="t3")
+    + _OBS,
+    "broken lines around it": "{broken\n" + _ASKED + "\n\nnot json\n" + _OBS + '{"ro',
+    "a half-written last line": _ASKED + _LAST[:-12],
+    "CRLF": (_ASKED + _OBS).replace("\n", "\r\n"),
+    "a line separator inside a query": _ASKED
+    + _line(role="user", kind="query", text="앞\u2028뒤", ts="t4"),
+}
+
+
+class TestLastQueryReadsTheSameAsTheWholeFile:
+    @pytest.fixture(params=HISTORIES.values(), ids=HISTORIES.keys())
+    def history(self, request, tmp_path):
+        path = tmp_path / ".agent-cli" / "sessions" / "S1" / "history.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(request.param.encode("utf-8"))
+        return path
+
+    def test_same_record(self, history, tmp_path):
+        expected = _whole_file_reader(history)
+        assert sessions.last_query_record(tmp_path, "S1") == expected
+
+    @pytest.mark.parametrize("block", [1, 7, 64])
+    @pytest.mark.parametrize(
+        "history",
+        [text for text in HISTORIES.values() if len(text) < 10_000],
+        ids=[name for name, text in HISTORIES.items() if len(text) < 10_000],
+        indirect=True,
+    )
+    def test_same_record_wherever_the_blocks_cut(
+        self, history, tmp_path, monkeypatch, block
+    ):
+        monkeypatch.setattr(sessions, "_BLOCK", block)
+        expected = _whole_file_reader(history)
+        assert sessions.last_query_record(tmp_path, "S1") == expected
+
+    def test_what_lies_before_the_last_query_is_not_read(self, tmp_path):
+        path = tmp_path / ".agent-cli" / "sessions" / "S1" / "history.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_bytes((_OBS * 20_000 + _ASKED + _OBS).encode("utf-8"))
+        with path.open("rb") as f:
+            lines = sessions._lines_from_end(f)
+            assert [next(lines) for _ in range(3)] == [
+                b"",
+                _OBS.rstrip("\n").encode("utf-8"),
+                _ASKED.rstrip("\n").encode("utf-8"),
+            ]
+            assert f.tell() >= path.stat().st_size - sessions._BLOCK
+
+
 class TestStatus:
     """3-state: working (LLM 응답 중) / running (대기) / idle (꺼짐)."""
 
@@ -109,23 +191,23 @@ class TestStatus:
         return ws
 
     def test_idle_when_never_opened(self, tmp_path):
-        assert sessions.status(tmp_path / "ws", None) == "idle"
+        assert sessions.live_state(tmp_path / "ws", None)["status"] == "idle"
 
     def test_idle_when_no_web_json(self, tmp_path):
         ws = tmp_path / "ws"
         _history(ws, "S1", [_q("x")])  # session exists but not running
-        assert sessions.status(ws, "S1") == "idle"
+        assert sessions.live_state(ws, "S1")["status"] == "idle"
 
     def test_idle_when_pid_dead(self, tmp_path, monkeypatch):
         ws = self._web_json(tmp_path)
         monkeypatch.setattr(sessions.instances, "pid_alive", lambda pid: False)
-        assert sessions.status(ws, "S1") == "idle"
+        assert sessions.live_state(ws, "S1")["status"] == "idle"
 
     def test_idle_when_health_unreachable(self, tmp_path, monkeypatch):
         ws = self._web_json(tmp_path)
         monkeypatch.setattr(sessions.instances, "pid_alive", lambda pid: True)
         monkeypatch.setattr(sessions.instances, "health_info", lambda port: None)
-        assert sessions.status(ws, "S1") == "idle"
+        assert sessions.live_state(ws, "S1")["status"] == "idle"
 
     def test_running_when_alive_and_idle_worker(self, tmp_path, monkeypatch):
         ws = self._web_json(tmp_path)
@@ -133,7 +215,7 @@ class TestStatus:
         monkeypatch.setattr(
             sessions.instances, "health_info", lambda port: {"busy": False}
         )
-        assert sessions.status(ws, "S1") == "running"
+        assert sessions.live_state(ws, "S1")["status"] == "running"
 
     def test_working_when_busy(self, tmp_path, monkeypatch):
         ws = self._web_json(tmp_path)
@@ -141,7 +223,7 @@ class TestStatus:
         monkeypatch.setattr(
             sessions.instances, "health_info", lambda port: {"busy": True}
         )
-        assert sessions.status(ws, "S1") == "working"
+        assert sessions.live_state(ws, "S1")["status"] == "working"
 
     def test_live_state_awaiting_input(self, tmp_path, monkeypatch):
         ws = self._web_json(tmp_path)

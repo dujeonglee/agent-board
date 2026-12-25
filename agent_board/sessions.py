@@ -4,15 +4,18 @@ agent-cli is not modified, so the board reads its session files directly — thi
 is the INTEGRATION CONTRACT (couples to agent-cli's on-disk format; bump
 carefully across agent-cli versions):
 
-- ``last_query``  ← ``history.jsonl`` last ``{role:user, kind:query}`` record.
-- ``status``      ← ``web.json`` presence + pid alive + ``status.json`` sidecar
+- ``last_query_record`` ← ``history.jsonl`` last ``{role:user, kind:query}`` record.
+- ``live_state``  ← ``web.json`` presence + pid alive + ``status.json`` sidecar
                     (agent-cli >= 4.27.0), falling back to ``/api/health``.
 """
 
 from __future__ import annotations
 
 import json
+import os
+from collections.abc import Iterator
 from pathlib import Path
+from typing import BinaryIO
 
 from agent_board import instances
 
@@ -21,32 +24,53 @@ def _session_dir(workspace: Path, session_id: str) -> Path:
     return Path(workspace) / ".agent-cli" / "sessions" / session_id
 
 
+# 기록을 끝에서부터 읽는 단위 (last_query_record).
+_BLOCK = 64 * 1024
+
+
+def _lines_from_end(f: BinaryIO) -> Iterator[bytes]:
+    """파일의 줄을 마지막 줄부터 — 받는 쪽이 멈추면 그 앞은 읽지 않는다."""
+    pos = f.seek(0, os.SEEK_END)
+    pieces: list[bytes] = []  # 블록 경계를 넘는 줄의 조각, 뒤 조각부터
+    while pos > 0:
+        size = min(_BLOCK, pos)
+        pos -= size
+        f.seek(pos)
+        first, *rest = f.read(size).split(b"\n")
+        if rest:
+            pieces.append(rest.pop())
+            yield b"".join(reversed(pieces))
+            yield from reversed(rest)
+            pieces = []
+        pieces.append(first)
+    yield b"".join(reversed(pieces))
+
+
 def last_query_record(workspace: Path, session_id: str | None) -> dict | None:
     """The most recent user query as ``{"text", "ts"}`` (ISO timestamp), or None.
 
-    Reads history.jsonl from the end so the last query is found without caring
-    about everything before it. One read serves both text and timestamp."""
+    Reads history.jsonl backwards in blocks and stops at the last query, so what
+    lies before it is never read. One read serves both text and timestamp."""
     if not session_id:
         return None
     path = _session_dir(workspace, session_id) / "history.jsonl"
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (FileNotFoundError, OSError):
+        with path.open("rb") as f:
+            for raw in _lines_from_end(f):
+                # 줄마다 디코드한다 — 블록 경계에서 잘린 글자는 줄로 이어 붙은 뒤다
+                for line in reversed(raw.decode("utf-8", "replace").splitlines()):
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if rec.get("role") == "user" and rec.get("kind") == "query":
+                        return {
+                            "text": rec.get("text") or rec.get("content"),
+                            "ts": rec.get("ts"),
+                        }
+    except OSError:
         return None
-    for line in reversed(lines):
-        try:
-            rec = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if rec.get("role") == "user" and rec.get("kind") == "query":
-            return {"text": rec.get("text") or rec.get("content"), "ts": rec.get("ts")}
     return None
-
-
-def last_query(workspace: Path, session_id: str | None) -> str | None:
-    """The most recent user query text for this session, or None."""
-    rec = last_query_record(workspace, session_id)
-    return rec["text"] if rec else None
 
 
 _IDLE = {"status": "idle", "awaiting_input": False, "viewers": 0, "port": None}
@@ -176,8 +200,3 @@ def _jobs_ok(jb) -> bool:
     if not isinstance(count, int) or isinstance(count, bool):
         return False
     return isinstance(items, list) and all(isinstance(j, dict) for j in items)
-
-
-def status(workspace: Path, session_id: str | None) -> str:
-    """The 3-state status string (see :func:`live_state`)."""
-    return live_state(workspace, session_id)["status"]

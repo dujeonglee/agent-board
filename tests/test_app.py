@@ -7,6 +7,7 @@ agent-cli instances.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -14,7 +15,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_board import osdep
+from agent_board import osdep, sessions
 from agent_board.app import (
     acquire_singleton_lock,
     create_app,
@@ -164,6 +165,23 @@ class TestPostsApi:
     def test_list_empty(self, tmp_path):
         _, _, c = _client(tmp_path)
         assert c.get("/api/posts").json() == []
+
+    def test_list_builds_its_rows_off_the_event_loop(self, tmp_path, monkeypatch):
+        _, store, c = _client(tmp_path)
+        store.create_post(topic="t")
+        on_loop = []
+
+        def last_query_record(ws, sid):
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                on_loop.append(False)
+            else:
+                on_loop.append(True)
+
+        monkeypatch.setattr(sessions, "last_query_record", last_query_record)
+        assert len(c.get("/api/posts").json()) == 1
+        assert on_loop == [False]
 
     def test_create_makes_workspace_and_lists(self, tmp_path):
         cfg, _, c = _client(tmp_path)

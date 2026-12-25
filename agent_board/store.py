@@ -257,13 +257,6 @@ class Store:
             ).fetchall()
         return [_row_to_post(r) for r in rows]
 
-    def force_active_posts(self) -> list[Post]:
-        with self._lock:
-            rows = self._conn.execute(
-                f"SELECT {_COLS} FROM posts WHERE force_active = 1"
-            ).fetchall()
-        return [_row_to_post(r) for r in rows]
-
     # ── v1.33 예약 테이블의 일회성 이전 ─────────────────────
     def drain_legacy_schedules(self) -> list[dict]:
         """v1.33 까지의 ``schedules`` 테이블 행을 전부 돌려주고 테이블을 지운다.
