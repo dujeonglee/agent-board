@@ -499,6 +499,11 @@ class TestDialectBinding:
         assert "xml_fc" in body["dialects"]
         assert "wire_formats" not in body
 
+    def test_models_view_does_not_say_which_dialects_have_no_grammar(self, tmp_path):
+        _, _, c = _admin_client(tmp_path)
+        body = c.get("/api/admin/endpoints/home/models").json()
+        assert "dialects_without_grammar" not in body
+
     def test_put_entry_with_binding_round_trips(self, tmp_path):
         _, models_json, c = _admin_client(tmp_path)
         entry = {"context_window": 8192, "dialect": "xml_fc"}
