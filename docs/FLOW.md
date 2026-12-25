@@ -9,7 +9,8 @@
 
 흐름은 **단계마다 프롬프트 하나와 보낼 곳 목록** 이다. 일(task) 하나가 단계를 차례로 지나고, 모델 단계마다 방 하나가
 그 단계의 프롬프트대로 일하고 일을 다음 곳으로 보낸다. 한 단계에 모델을 여럿 둘 수도 있다 — 저마다 자기 방에서 같은
-일을 하고, 모두 보내면 그 글이 전부 다음 단계로 간다(머지). 사람 단계에서는 사람이 버튼으로 보낸다.
+일을 하고, 모두 보내면 그 글이 전부 다음 단계로 가거나(머지), 서로의 결과를 읽고 표를 내 모든 표가 간 결과 하나가 간다(투표).
+사람 단계에서는 사람이 버튼으로 보낸다.
 
 규칙은 하나다: **단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다. 곳이 하나면 그곳, 여럿이면 보내는 쪽이
 적는다.** 스크립트·git·되돌림 상한·열린 건 상한은 없다.
@@ -19,7 +20,7 @@
 | 무엇 | 어디 |
 |---|---|
 | 정의 판정·갈 곳·그림 | `agent_board/flow/definition.py` — 부수효과 없음, 보드·엔진·인스턴스가 함께 쓴다 |
-| 엔진(방 안의 `flow`) | `agent_board/flow/flow.py`(명령), `ledger.py`(장부, SQLite), `common.md`(모든 방의 `STEP.md` 에 붙는 글), `several.md`(모델이 여럿인 단계의 방에만 더 붙는 글) |
+| 엔진(방 안의 `flow`) | `agent_board/flow/flow.py`(명령), `rounds.py`(장부의 사건을 읽는 규칙 — 방문·바퀴·지금 누가 무엇을 낼 차례인가), `ledger.py`(장부, SQLite), `common.md`(모든 방의 `STEP.md` 에 붙는 글), `several.md`·`vote.md`(모델이 여럿인 단계의 방에만 더 붙는 글 — 머지·투표) |
 | 흐름 인스턴스 | `agent_board/flow/serve.py`(바퀴·화면), `dispatch.py`(보드·엔진에 말하는 길), `look.py`(화면의 생김새) |
 | 초안 | `agent_board/drafts.py`, 화면 `static/flow-new.js`, 프롬프트 작성의 질의 틀 `flow/write_prompt.md` |
 | 흐름 고치기 | `agent_board/flow_modify.py`, 화면 `static/flow-modify.js` — 모델 줄의 칸 `static/flow-pick.js` 는 초안 화면과 함께 쓴다 |
@@ -56,11 +57,14 @@
 - `models` 는 그 단계를 하는 모델의 목록(하나 이상, 26 까지). 한 줄이 `endpoint`·`model`·`thinking`(`"on"`·`"off"`)·`angle`(그
   모델이 볼 관점, 없어도 된다)이고, 줄 하나가 **참가자** 하나다. 이름은 자리 순서로 `A`·`B`·`C`… — 모델이 하나인 단계의
   방도 참가자 `A` 다.
-- 모델이 둘 이상이면 `ends` 를 적는다. 값은 `"merge"` 하나: 모두 보내면 그 글이 전부 다음 단계로 간다. 그래서 갈 곳은
-  하나다(`to` 가 비었거나 한 곳). 모델이 하나면 `ends` 가 없다.
+- 모델이 둘 이상이면 `ends` 를 적는다. `"merge"`: 모두 보내면 그 글이 전부 다음 단계로 간다. `"vote"`: 모두 결과를 내고 모두
+  표를 내기를 되풀이해, 모든 표가 간 결과 하나가 다음 단계로 간다. 둘 다 갈 곳은 하나다(`to` 가 비었거나 한 곳). 모델이 하나면
+  `ends` 가 없다.
+- `rounds` 는 투표의 바퀴 상한, 정수 1~10, 없으면 10. `ends` 가 `"vote"` 일 때만 적는다. 한 건이 많게는 `rounds × 모델 수 × 2` 번의
+  런이다.
 - `to` 는 다른 단계 이름의 목록. 비면 바로 아래 단계 하나, 마지막 단계의 빈 `to` 는 "보낼 곳 없음"(사람이 Accept 로 닫는다).
 - 판정은 `definition.problem(flow)` 하나다(초안의 검사 줄·Create·엔진이 읽을 때). 빠진 것 한 문장: 이름, 단계 이름(서로 다르게,
-  `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델·마지막 단계는 사람, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`, `to` 는 다른 단계.
+  `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델·마지막 단계는 사람, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`·`rounds`, `to` 는 다른 단계.
   닿을 수 없는 단계·끝없이 도는 길은 보지 않는다.
 
 ## 명령 — 방 안의 `flow`
@@ -79,6 +83,8 @@ FLOW_NAME=<이름> FLOW_STEP=human FLOW_CASE=<건> python -m agent_board.flow dr
 |---|---|---|
 | `flow new FILE` | 사람 | 새 건, 첫 단계의 차례. FILE 의 글이 본문, 첫 줄이 제목 |
 | `flow send [<step>] FILE` | 그 단계의 차례인 쪽 | 갈 곳 가운데 한 곳으로. 곳이 하나면 `<step>` 을 안 적어도 된다. 여럿인데 안 적었거나 목록에 없으면 거절하고 갈 곳을 말한다 |
+| `flow vote <참가자> FILE` | 투표로 끝나는 단계의 방, 모두 결과를 낸 뒤 | 그 참가자의 결과에 표 하나와 까닭 |
+| `flow pick <참가자>` | 사람, 투표로 끝나는 단계의 건에 | 그 참가자의 가장 최근 결과로 단계를 끝낸다. 상한 전에도 된다 |
 | `flow accept` | 사람, 마지막 단계에서만 | 건이 닫힌다 |
 | `flow drop FILE` | 사람, 어느 상태에서든 | 건이 닫힌다(상한이 없으므로 도는 건을 사람이 끊는 길) |
 | `flow note FILE` | 사람, 닫히지 않은 건에 | 의견 하나를 남긴다. 건의 단계는 바뀌지 않는다 |
@@ -90,7 +96,11 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 의견이 달렸으면 `view` 의 열린 건(단계 열)과 `view-case` 에 `noted` 가 참이다. `view` 의
 `done` 건에는 `noted` 가 없다.
 
-### 모델이 여럿인 단계 — 머지
+### 모델이 여럿인 단계
+
+모델이 여럿인 단계는 바퀴를 돈다: 모두가 결과를 낸다 → 모두가 표를 낸다. **머지는 바퀴가 하나이고 표가 없는 것이다.** 몇째
+바퀴이고 지금 무엇을 낼 때인지는 이번 방문의 사건에서 센다(`rounds.turn`) — 따로 적어 두는 칸은 없다.
+
 
 - 참가자의 `flow send FILE` 은 건을 옮기지 않고 `"<단계> part"`(누가 = `<단계>/<참가자>`, 떠난 곳 = 간 곳)를 적는다. 이번
   방문에 모두 보냈으면 같은 트랜잭션에서 `"<단계> send"`(누가 = 단계 이름, 글 `Merged <N> parts.`)를 적어 건이 간다.
@@ -100,7 +110,28 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 다 모이기 전에는 `flow show` 가 이번 방문의 남의 글을 보이지 않는다(자기 글은 보인다). 사람과 화면은 다 본다. 앞선
   방문의 글과 사람의 의견은 누구나 본다.
 - 보낸 방의 `flow next` 는 `NOTHING — case #<n> is <step>; this room has sent, waiting for the other models. Stop.`
-- `flow todo` 는 아직 보내지 않은 참가자마다 한 줄(`<건> <단계>/<참가자> …`), `view` 의 건은 보낸 참가자의 목록 `sent` 를 갖는다.
+- `flow todo` 는 지금 낼 것이 남은 참가자마다 한 줄(`<건> <단계>/<참가자> …`), `view` 의 건은 이번에 낸 참가자의 목록 `sent` 와
+  남은 참가자에게 `next` 가 하는 말 `next` 를 갖는다.
+
+투표(`ends: "vote"`)에서 더해지는 것:
+
+- 모두 결과를 내면 표의 때다. `flow vote <참가자> FILE` 은 `"<단계> vote <참가자>"` 를 적는다 — 누구에게 냈는지는 엔진이 사건의
+  이름에 적고, 모델의 글에서 읽지 않는다. 자기 결과에 내도 된다. FILE 에는 결과마다의 장점과 단점, 고른 까닭을 쓴다.
+- 모든 표가 하나에 갔으면 마지막 표와 같은 트랜잭션에서 `"<단계> send"`(누가 = 단계 이름)를 적어 건이 간다. 글은
+  `Recommended: B — 3 of 3, round 2.` 와 그 결과의 글 전문이다.
+- 표가 갈리면 다음 바퀴다. 모두 지적된 것을 고쳐 결과를 다시 낸다(바꿀 것이 없어도 낸다). `rounds` 번째 바퀴에도 갈리면 건은 그
+  자리에 머물고 엔진은 아무것도 적지 않는다. `todo` 에는 그 건의 줄이 없고, `view` 의 건은 `pick` 이 참이며 `need_you` 에 센다.
+- `flow pick <참가자>` 는 `"<단계> send"`(누가 = `human`)를 적는다. 글은 `Picked: B.` 와 그 참가자의 이번 방문의 가장 최근 결과다.
+- 표도 결과처럼 모두 낼 때까지 방끼리 안 보인다. 지난 바퀴의 것은 다 보인다.
+- 때에 맞지 않으면 거절한다: `voting opens when every model has sent (waiting for B, C)`, `every model has sent for round <n>;
+  vote with: flow vote <model> FILE`, `this room has already sent for round <n>`, `this room has already voted in round <n>`,
+  `<단계> has A, B, C`, `<단계> does not end by vote`, 상한 뒤에는 `<단계> had <n> rounds without a unanimous vote; a person picks the
+  result`.
+- `flow next` 는 둘째 바퀴부터와 표의 때에 몇째 바퀴인지와 끝내는 명령을 말한다. `view` 의 건은 `round`·`rounds`·`voting`·`pick` 을,
+  `view-case` 는 투표 단계마다의 표 `votes`(건이 떠난 뒤에도 마지막 방문의 것)와 사람이 고를 결과 `picks` 를 갖는다. 이 둘은 투표
+  단계가 있는 흐름에만 있다.
+- 되돌아오면 첫 바퀴부터 다시 한다. 다른 결과를 원하면 그 단계로 되돌린다.
+- 넘어가는 것은 글이다 — 겨루는 결과물을 공용 폴더에 두면 섞인다. 설계안·계획·검토처럼 글로 된 결과를 고르는 데 쓴다.
 
 ## 흐름의 방
 
@@ -110,8 +141,9 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
   내려갔다가 새 값으로 다시 뜬다(보드는 늘 `--resume` 으로 띄우므로 대화·폴더는 그대로).
 - 서버·모델·사고는 그 참가자의 줄의 값, `auto_approve` 는 켠다. 방 폴더에는 `STEP.md` 와 `tmp/` 만 있다.
 - `STEP.md` = ① 단계의 `prompt` ② `## Your angle`(그 줄에 `angle` 이 있으면) ③ 명령 표(갈 곳마다 한 줄 — 머지면
-  `<step>, when every model has sent`) ④ `common.md`(한 바퀴의 순서, 파일이 어디 남는지)와, 모델이 여럿이면 `several.md`(다른
-  모델도 같은 일을 한다, 모두 보내기 전에는 서로의 글이 안 보인다, 공용 폴더에서 남의 파일을 고치지 않는다) ⑤ 흐름의 `rules`.
+  `<step>, when every model has sent`, 투표면 `flow send FILE`·`flow vote <model> FILE` 두 줄) ④ `common.md`(한 바퀴의 순서, 파일이 어디 남는지)와, 모델이 여럿이면 `several.md`(다른
+  모델도 같은 일을 한다, 모두 보내기 전에는 서로의 글이 안 보인다, 공용 폴더에서 남의 파일을 고치지 않는다) 또는 `vote.md`(네가 누구인지
+  — `You are model B.`, 바퀴의 순서, 표의 글에 쓸 것) ⑤ 흐름의 `rules`.
 - 깨우는 말은 보통의 요청 하나: `Read STEP.md and run one cycle.`
 - 방 사이에 넘어가는 것은 `flow show` 의 글(건의 본문과 사건의 글)과 **공용 폴더** 뿐이다.
 
@@ -136,7 +168,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 `Could not wake #<n> <step>: the room did not answer`(방이 내려갔다 — 다음 바퀴가 보드의 status 로 보고 다시 띄운다).
 
 **HTTP**(`--port`, 127.0.0.1 — 보드가 `/f/<이름>/…` 를 넘긴다): 화면과 폼 길(`/`, `/case/<n>`, `POST /task`,
-`POST /case/<n>/send|accept|drop|note`, `POST /start`·`/stop`)과, JSON 으로 묻고 답하는 `/api/`:
+`POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`)과, JSON 으로 묻고 답하는 `/api/`:
 
 | 요청 | 하는 일 | 답 |
 |---|---|---|
@@ -147,18 +179,19 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 `/api/` 의 결정과 화면의 폼은 같은 판정 하나(`Instance.decide`)를 지난다 — 거절 문장도 같다(글이 비면
 `Write a reason first.`, 그 밖에는 엔진의 문장). `Content-Type` 이 `application/json` 이 아니면 415, 본문이 JSON 객체가
-아니면 400. 승인(`accept`)·버림(`drop`)·새 일·Start·Stop 은 `/api/` 에 없다 — 사람의 버튼으로만. 요청 출처 규칙은 화면과
+아니면 400. 승인(`accept`)·버림(`drop`)·고르기(`pick`)·새 일·Start·Stop 은 `/api/` 에 없다 — 사람의 버튼으로만. 요청 출처 규칙은 화면과
 같다.
 
 **바퀴**(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방과 정의에 없는 참가자의 방을 지우고 →
 답을 기다리는 방(보드의 `awaiting_input`)이 있으면 그 방을 깨우지 않고 아무것도 진행하지 않는다(`Waiting for your answer: #<n> <step>`) →
-진행 중인 건·단계의 참가자 가운데 아직 보내지 않았고 그 서버에서 일하는 방이 없는 것을, 서버마다 하나씩 (방이 없으면
+진행 중인 건·단계의 참가자 가운데 지금 낼 것(결과, 또는 표)이 남았고 그 서버에서 일하는 방이 없는 것을, 서버마다 하나씩 (방이 없으면
 만들어) 깨운다. 진행 중인 것이 없으면 모델 단계의 차례인 가장 오래된 건이다.
 **한 번에 건 하나가 진행하고, 서버 하나에서는 방 하나가 일한다** — 모델이 하나인 단계는 방 하나가 일한다. 다른 건은 그
-단계가 끝난 뒤에 시작한다.
+단계가 끝난 뒤에 시작한다 — 투표의 바퀴 사이에도 그렇다. 투표에서는 참가자마다 방 하나를 결과·표·다음 바퀴마다 다시 깨운다
+(대화가 이어진다). 상한에서 멈춘 건은 사람 단계의 건처럼 다른 건을 막지 않는다(`Waiting for your pick: #<n> <step>`).
 
 **보내지 않고 끝난 방은 다시 깨우지 않는다**(명세 7-4). 인스턴스는 깨운 방(건, 단계, 참가자)마다 깨운 때(깨우기 요청이
-돌아온 때)를 메모리에 둔다.
+돌아온 때)와 그때의 할 일(`flow next` 의 말)을 메모리에 둔다. 할 일이 바뀌면(표의 때, 다음 바퀴) 앞의 기억은 지워진다.
 - 유예(`WAKE_GRACE_SECONDS`, 10 초 — 깨우기가 방의 status 에 working 으로 보이기까지) 안이면 working 이 아니어도
   일하는 중으로 본다: 다시 깨우지 않고 다른 건도 시작하지 않는다. 바퀴가 곧바로 다시 돌 때(바퀴 도중에 Start·새 일·결정)
   방금 깨운 방을 또 깨우던 경합도 이것으로 막는다.
@@ -172,7 +205,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 - `state/started` 가 스위치다. Stopped 면 방을 깨우지 않는다 — 화면과 사람의 명령은 된다(새 일도 생긴다).
 - Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 `POST /api/stop`, 방의 포트로).
-- Drop 은 그 건의 방이 일하고 있으면 같은 길로 멈추고, 다음 바퀴가 방을 지운다.
+- Drop 은 그 건의 방이 일하고 있으면 같은 길로 멈추고, 다음 바퀴가 방을 지운다. Pick 은 건이 떠난 단계의 일하던 방만 멈춘다(방은 남는다).
 - 자기 `flow.json` 이 없어지면(Delete 가 옮겼다) 스스로 끝난다.
 - 보드가 거절하면(4xx·5xx) 문장은 보드가 말한 까닭이다 — `Could not create the room for #<n> <step>: <까닭>`,
   `Could not open the room …`, `Could not wake …`, 그 밖에는 `The board refused: …`. `Board is not reachable` 은 정말 닿지 못했을 때만.
@@ -190,12 +223,16 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
   멈춤 메모가 붙으면 보인다), `New task`·`Add task`(= `flow new`), 단계마다 열과 `done` 열, `Steps and prompts`(접힘 —
   공용 폴더 경로, 그림, 단계마다 이름·모델·갈 곳·프롬프트, 모델이 여럿이면 줄마다 서버·모델·관점, 읽기만), `Delete flow…`(이름을 다시 적는다).
   모델이 여럿인 단계의 건 밑에는 참가자마다 지금 무엇을 하는지 한 줄 — `A sent · B working · C waiting for omlx`.
+  투표면 앞에 바퀴가 붙는다 — `round 2 of 10 · voting · A voted · B working · C waiting`, 멈췄으면 `round 10 of 10 · waiting for your pick`.
 - **건 화면** `/f/<이름>/case/<n>`: `Task`(본문), 결정 칸, `Written so far`(새것이 위 — 의견은 `note at <state>`, 참가자의 글은 `<단계>/<참가자>` 와 지금 정의의 그 관점, 그 밖의
   사건은 `<from> → <to>`). 사람 단계의 차례면 갈 곳마다 `Send to <step>`, 마지막 단계면 `Accept`, 그리고 `Add a note`·
   `Drop the task` — Accept 말고는 사유(칸 하나)가 필요하다. 사람 차례가 아니어도 `Add a note`·`Drop the task` 는 있다.
+  투표 단계를 지난(또는 거기 있는) 건에는 `Votes at <step>` — 결과마다 마지막 득표(`B 3 of 3`)와 몰표면 칩 `Recommended`, 바퀴마다 누가
+  누구에게 냈는지의 표, 마지막 표의 글(`A said:` 뒤에 쓴 그대로). 몰표 없이 멈췄으면 결정 칸에
+  `No unanimous vote after <n> rounds — pick the result that goes on.` 과 참가자마다 `Pick B`(사유 없이).
   의견을 남기면 그 건 화면으로 돌아온다(건이 그 자리에 있다). 의견이 달린 건은 건 화면 머리와 흐름 화면의 건 옆에 칩 `note`.
 - **그림**은 `definition.picture` 하나(초안 화면·흐름 화면): 다음 단계는 직선, 앞으로 건너뛰기는 위쪽 곡선, 뒤로는 아래쪽 점선.
-  모델이 여럿인 단계는 이름 밑에 `3 models · merge`.
+  모델이 여럿인 단계는 이름 밑에 `3 models · merge` 또는 `3 models · vote`.
 
 ## 바깥의 검토자
 
@@ -220,7 +257,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 - 단계 카드: 번호, 이름, Model|You, ↑ ↓ ✕, `Server · model`(새 방 폼과 같은 출처 — 서버마다 방언이 정해진 모델),
   `Thinking`, `+ Add model`, 프롬프트, `Sends the task to` 체크. 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·`Angle`·✕ 가 붙고
-  `Ends by: Merge` 가 보인다. 더한 줄은 위 줄의 서버·모델·사고를 물려받는다. 마지막 카드는 언제나 `You · always last`. 새 단계는 위 단계의
+  `Ends by: Merge | Vote` 가 보인다. `Vote` 면 `Rounds` 칸과 `Each round runs every model twice.` 더한 줄은 위 줄의 서버·모델·사고를 물려받는다. 마지막 카드는 언제나 `You · always last`. 새 단계는 위 단계의
   첫 줄의 서버·모델·사고를 물려받는다(첫 단계는 기본 서버의 기본 모델).
 - `Create flow`: 검사가 None 일 때만. 흐름 폴더와 `shared/` 를 만들고 정의(`writer` 를 뺀 것)를 `flow.json` 으로 쓰고 `.draft` 를 지운다.
   흐름은 Stopped 로 생기고 그 흐름 화면으로 간다. Create·Discard·Delete 는 `Origin` 이 꼭 있어야 한다(브라우저만).
@@ -255,7 +292,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
   사용자의 것만 보이고, 그것을 지우면 딸려 온 것이 다시 보인다.
 - 판정: 이름을 파일 이름으로, 모델 줄마다 서버·모델을 자리 채움 값으로 넣은 뒤 `definition.problem` 그대로. 문제가 있으면
   시작 화면의 그 줄이 흐리고 그 문장이 붙고 `Start` 가 꺼진다.
-- 고르면: `name` = 프리셋 이름, 모델 줄마다 보드의 기본 서버·기본 모델(빈 초안의 첫 단계와 같은 규칙), `thinking`·`angle`·`ends`·
+- 고르면: `name` = 프리셋 이름, 모델 줄마다 보드의 기본 서버·기본 모델(빈 초안의 첫 단계와 같은 규칙), `thinking`·`angle`·`ends`·`rounds`·
   `prompt`·`to`·`rules` 는 프리셋 그대로, `Prompt writer` 는 기본값. 같은 이름의 흐름이 이미 있으면 검사 줄이 말한다.
 - **Save as preset**: 흐름 화면의 `Steps and prompts` 안 버튼 — 보드가 받는다(`POST /f/<이름>/save-preset`). 흐름의
   `flow.json` 에서 `name` 과 모델 줄의 `endpoint`·`model` 을 뺀 것을 `flows/.presets/<흐름 이름>.json` 으로 쓴다. 같은
@@ -269,21 +306,22 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
 
 **흐름은 멈춰 있을 때만 고칠 수 있고, 저장은 그 흐름의 모든 방을 새 정의에 맞춘다.**
 
-- 고칠 수 있는 것: 모델 단계의 모델 줄(서버·모델·사고·관점, 더하고 빼기)과 프롬프트, 흐름의 `rules`. 단계의 수·순서·이름·누가·갈 곳과 흐름의 이름은
+- 고칠 수 있는 것: 모델 단계의 모델 줄(서버·모델·사고·관점, 더하고 빼기)과 끝내는 법(`ends`·`rounds`), 프롬프트, 흐름의 `rules`. 단계의 수·순서·이름·누가·갈 곳과 흐름의 이름은
   바꿀 수 없다 — 구조를 바꾸려면 새 흐름을 만든다(`Save as preset` 으로 옮길 수 있다). 고치는 것은 흐름 자신의
   `flow.json` 이고 초안은 읽지도 쓰지도 않는다.
 - 줄을 더하고 빼는 것은 그 단계에 건이 없을 때만이다(`Step 1 (analyze): task #3 is at this step. Add or remove models when
   it has moved on.`) — 이름이 자리 순서라, 가운데 줄을 빼면 이미 보낸 글의 주인이 바뀌고, 남은 참가자가 모두 보낸 뒤라면
   건을 옮길 글이 더 오지 않는다. 앞선 방문에서 생긴 뺀 자리의 방은 Start 뒤의 바퀴가 지운다.
+  끝내는 법도 같다(`… Change how it ends when it has moved on.`) — 이미 낸 결과와 표는 그 끝내는 법으로 읽힌다.
 - 화면 `/f/<이름>/modify`(보드가 그린다 — 서버·모델 목록과 저장이 보드의 것이다): 단계마다 이름·갈 곳(읽기만), 모델 단계는
   `Server · model`·`Thinking`(새 흐름 화면과 같은 조각)·프롬프트, 사람 단계는 `Nothing to change.`, 맨 아래 `Rules`.
   `Review changes` 는 화면 안에 확인을 띄운다 — 단계마다 바뀌는 것(`server a → b`·`model a → b`·`thinking off → on`·
-  `prompt edited`, `rules edited`, 모델이 여럿이면 앞에 참가자 — `B server a → b`·`B angle edited`·`model B added`·`model B
+  `ends by merge → vote`·`rounds 10 → 4`·`prompt edited`, `rules edited`, 모델이 여럿이면 앞에 참가자 — `B server a → b`·`B angle edited`·`model B added`·`model B
   removed`)과 다시 뜰 방(`#<건> <단계>`, 모델이 여럿이면 끝에 참가자). 확인은 아무것도 쓰지 않는다(`POST /api/flows/<이름>/preview`
   → `{problem, restart}`). `Save` 뒤에는 멈춘 흐름 화면으로 돌아와 `Saved. N room(s) will restart with the new settings.
   Press Start to go on.` 을 보인다 — 저장이 흐름을 다시 돌리지 않는다. 거절은 한 문장이고 적던 것은 칸에 남는다.
 - 저장(`POST /f/<이름>/modify`, 사람만 — `Origin` 필수): 받을 때 다시 판정한다 — 돌고 있으면(`state/started`)
-  `The flow is running. Stop it to save these changes.`, 구조가 다르면 그 한 문장, 그다음 `definition.problem`, 건이 있는 단계의 모델 수, 모델 줄마다
+  `The flow is running. Stop it to save these changes.`, 구조가 다르면 그 한 문장, 그다음 `definition.problem`, 건이 있는 단계의 모델 수와 끝내는 법, 모델 줄마다
   서버·모델이 있나(방을 만들 때의 판정). 하나라도 걸리면 409 이고 아무것도 쓰지 않는다. 쓰는 것은 지금의 정의에 고칠 칸만
   옮긴 것이고(그 밖의 열쇠는 그대로), 옆에 쓰고 바꿔 넣는다.
 - 맞추기: 그 흐름의 방(글의 `flow.name`)마다 같은 두 가지를 한다 — 옛 정의와 새 정의를 견주지 않는다.
