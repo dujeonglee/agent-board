@@ -18,6 +18,12 @@
 - API: 새 글의 `clone_files`(대화만 빼고 전부 복제), `GET /api/posts/{id}/files`(그 수와 크기), `POST /api/posts/{id}/release`(흐름의 방을
   보통 글로).
 
+### Changed
+
+- 사람이 하는 복제(`📋 Clone`)도 프로젝트의 `web.json`·`status.json`·`instance.log`·`schedules.json`·`schedule-log.jsonl`·`session.lock` 을
+  복사하고 파일 수와 크기에 센다. 지금까지는 어느 폴더에 있든 말없이 빠졌다. 이제 이 이름들은 방의 상태가 있는 `.agent-cli/` 아래에서만
+  뺀다.
+
 ### 알려진 한계
 
 - 방마다 폴더를 통째로 복사한다. 큰 폴더는 그만큼 시간과 디스크를 쓴다.

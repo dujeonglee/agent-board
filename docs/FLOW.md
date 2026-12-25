@@ -186,7 +186,6 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 파일 안에 적힌 절대 경로(venv 등)는 복사본에서도 고른 글의 폴더를 가리킨다.
 - 고른 글이 일하는 중에 복사하면 쓰다 만 파일이 들어갈 수 있다.
 - 고른 글의 맨 위에 `STEP.md` 가 있으면 방에서는 엔진의 것으로 바뀌고, 결과 글에는 없다.
-- 복제는 이름이 `web.json`·`status.json`·`instance.log`·`schedules.json`·`schedule-log.jsonl`·`session.lock` 인 파일을 어느 깊이에서든 뺀다.
 
 ### 공용 폴더 `shared/`
 
