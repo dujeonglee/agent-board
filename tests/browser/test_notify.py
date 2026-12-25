@@ -325,3 +325,137 @@ def test_a_tab_that_let_its_stream_go_still_learns_by_fetching_the_list(board, p
     before = len(lists)
     page.wait_for_timeout(1500)
     assert len(lists) == before
+
+
+# ── v1.64.1 — 종의 모양 · 짧은 런 · 보고 있는 탭의 토스트 ──
+
+
+def _ask(board, post_id, text: str) -> None:
+    """그 방의 기록에 사람의 요청 한 줄 — 런이 시작할 때 적히는 레코드. 행의 ``last_query_at`` 이 바뀐다."""
+    sid = board.store.get(post_id).session_id
+    sdir = board.cfg.workspace_for(post_id) / ".agent-cli" / "sessions" / sid
+    record = {"role": "user", "kind": "query", "text": text, "ts": f"2026-12-25T{text}"}
+    with (sdir / "history.jsonl").open("a") as f:
+        f.write(json.dumps(record) + "\n")
+
+
+def _asked(page, text: str) -> None:
+    page.wait_for_selector(f".post-last:has-text('{text}')", timeout=8000)
+
+
+def _toast(page) -> str:
+    """지금 떠 있는 토스트의 글 — 없으면 빈 문자열."""
+    return page.evaluate("document.querySelector('#toast.show')?.textContent || ''")
+
+
+def test_the_bell_looks_different_when_it_is_on(board, page):
+    board.seed_post(topic="room")
+    _open(board, page)
+    bell = page.locator("#notify-btn")
+    background = "(el) => getComputedStyle(el).backgroundColor"
+    clear = "rgba(0, 0, 0, 0)"
+    page.mouse.move(0, 400)
+    assert (bell.inner_text(), bell.evaluate(background)) == ("🔔", clear)
+    page.add_init_script("Notification.permission = 'granted';")
+    page.evaluate("localStorage.setItem('agentboard_notify', '1')")
+    page.reload()  # 다시 열어도 켜진 모양이다
+    page.wait_for_selector('#notify-btn[aria-pressed="true"]')
+    assert (bell.inner_text(), bell.evaluate(background)) == ("🔔", clear)
+
+
+def test_a_run_too_short_to_be_seen_working(board, page):
+    page.add_init_script(QUICK_FINISH)
+    pid = board.seed_post(topic="room")
+    _open(board, page)
+    _bell_on(page)
+    page.evaluate(HIDE, True)
+    _ask(board, pid, "10:00")  # 보드가 본 것은 바뀐 요청 시각뿐 — 방은 이미 조용하다
+    _asked(page, "10:00")
+    page.wait_for_timeout(3000)
+    assert page.evaluate("shown") == []
+
+
+def test_a_short_run_on_a_tab_that_let_its_stream_go(board, page):
+    page.add_init_script(QUICK_FINISH)
+    page.add_init_script(
+        "const si = window.setInterval;"
+        "window.setInterval = (f, ms, ...a) => si(f, ms === 15000 ? 500 : ms, ...a);"
+    )
+    pid = board.seed_post(topic="room")
+    _open(board, page)
+    _bell_on(page)
+    page.evaluate(HIDE, True)
+    with page.expect_event(
+        "requestfailed", lambda r: r.url.endswith("/api/events"), timeout=8000
+    ):
+        page.context.new_page().goto(board.url, wait_until="load")
+    _ask(board, pid, "10:00")
+    _asked(page, "10:00")
+    page.wait_for_timeout(3000)
+    assert page.evaluate("shown") == []
+
+
+def test_an_old_request_is_not_a_finished_run(board, page):
+    page.add_init_script(QUICK_FINISH)
+    pid = board.seed_post(topic="room")
+    _ask(board, pid, "10:00")
+    _open(board, page)
+    _bell_on(page)
+    page.evaluate(HIDE, True)
+    _asked(page, "10:00")
+    _set(board, pid, viewers=1)  # 다시 온 같은 행도 사건이 아니다
+    page.wait_for_selector(".viewers:has-text('1')", state="attached")
+    page.wait_for_timeout(3000)
+    assert page.evaluate("shown") == []
+
+
+def test_a_request_during_a_run_finishes_with_it(board, page):
+    page.add_init_script(QUICK_FINISH)
+    pid = board.seed_post(topic="room", status={"busy": True})
+    _open(board, page)
+    _bell_on(page)
+    page.evaluate(HIDE, True)
+    _ask(board, pid, "10:00")  # 런 도중에 들어온 말
+    _asked(page, "10:00")
+    page.wait_for_timeout(3000)
+    assert page.evaluate("shown") == []
+    _set(board, pid)
+    assert _shown(page, 1)[0]["body"] == "Finished"
+    page.wait_for_timeout(3000)
+    assert len(page.evaluate("shown")) == 1
+
+
+def test_a_short_run_that_asks_finishes_after_the_reply(board, page):
+    page.add_init_script(QUICK_FINISH)
+    pid = board.seed_post(topic="room")
+    _open(board, page)
+    _bell_on(page)
+    page.evaluate(HIDE, True)
+    _set(board, pid, awaiting_input=True)
+    _ask(board, pid, "10:00")
+    _asked(page, "10:00")
+    page.wait_for_timeout(3000)
+    assert [n["body"] for n in page.evaluate("shown")] == ["Needs your reply"]
+    _set(board, pid)
+    _title(page, "agent-board")
+    page.wait_for_timeout(3000)
+    assert [n["body"] for n in page.evaluate("shown")] == ["Needs your reply"]
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_tab_in_view_with_focus_shows_a_toast(board, page, on):
+    page.add_init_script(QUICK_FINISH)
+    pid = board.seed_post(topic="room", status={"busy": True})
+    _open(board, page)
+    if on:
+        _bell_on(page)
+    page.evaluate(FOCUS, True)
+    _set(board, pid, awaiting_input=True)
+    _title(page, "(1) agent-board")
+    assert _toast(page) == ""
+    jobs = [{"id": 1, "command": "sleep 600"}]
+    _set(board, pid, jobs={"count": 1, "list": jobs})
+    _title(page, "agent-board")
+    page.wait_for_timeout(2500)
+    assert _toast(page) == ""
+    assert page.evaluate("shown") == []
