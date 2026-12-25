@@ -60,6 +60,8 @@
 - 모델이 둘 이상이면 `ends` 를 적는다. `"merge"`: 모두 보내면 그 글이 전부 다음 단계로 간다. `"vote"`: 모두 결과를 내고 모두
   표를 내기를 되풀이해, 모든 표가 간 결과 하나가 다음 단계로 간다. 둘 다 갈 곳은 하나다(`to` 가 비었거나 한 곳). 모델이 하나면
   `ends` 가 없다.
+- 투표로 끝나는 단계의 줄에는 `angle` 을 둘 수 없다(`Step 1 (design) ends by vote, so its models take no angle.`) — 저마다 다른 기준으로 보면
+  표가 모이지 않는다.
 - `rounds` 는 투표의 바퀴 상한, 정수 1~10, 없으면 10. `ends` 가 `"vote"` 일 때만 적는다. 한 건이 많게는 `rounds × 모델 수 × 2` 번의
   런이다.
 - `to` 는 다른 단계 이름의 목록. 비면 바로 아래 단계 하나, 마지막 단계의 빈 `to` 는 "보낼 곳 없음"(사람이 Accept 로 닫는다).
@@ -128,7 +130,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
   `<단계> has A, B, C`, `<단계> does not end by vote`, 상한 뒤에는 `<단계> had <n> rounds without a unanimous vote; a person picks the
   result`.
 - `flow next` 는 둘째 바퀴부터와 표의 때에 몇째 바퀴인지와 끝내는 명령을 말한다. `view` 의 건은 `round`·`rounds`·`voting`·`pick` 을,
-  `view-case` 는 투표 단계마다의 표 `votes`(건이 떠난 뒤에도 마지막 방문의 것)와 사람이 고를 결과 `picks` 를 갖는다. 이 둘은 투표
+  `view-case` 는 투표 단계마다의 표 `votes`(건이 떠난 뒤에도 마지막 방문의 것 — 거기 있으면 지금의 바퀴 `now`, 사람이 골랐으면 `picked`)를 갖는다. 투표
   단계가 있는 흐름에만 있다.
 - 되돌아오면 첫 바퀴부터 다시 한다. 다른 결과를 원하면 그 단계로 되돌린다.
 - 넘어가는 것은 글이다 — 겨루는 결과물을 공용 폴더에 두면 섞인다. 설계안·계획·검토처럼 글로 된 결과를 고르는 데 쓴다.
@@ -188,7 +190,8 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 만들어) 깨운다. 진행 중인 것이 없으면 모델 단계의 차례인 가장 오래된 건이다.
 **한 번에 건 하나가 진행하고, 서버 하나에서는 방 하나가 일한다** — 모델이 하나인 단계는 방 하나가 일한다. 다른 건은 그
 단계가 끝난 뒤에 시작한다 — 투표의 바퀴 사이에도 그렇다. 투표에서는 참가자마다 방 하나를 결과·표·다음 바퀴마다 다시 깨운다
-(대화가 이어진다). 상한에서 멈춘 건은 사람 단계의 건처럼 다른 건을 막지 않는다(`Waiting for your pick: #<n> <step>`).
+(대화가 이어진다). 상한에서 멈춘 건은 사람 단계의 건처럼 다른 건을 막지 않는다. 바퀴의 문장은 도는 것과 사람을 기다리는 것을 함께 말한다 —
+`A room is working: #2 design B · Waiting for your pick: #1 design · Waiting for you: 1 task(s)`.
 
 **보내지 않고 끝난 방은 다시 깨우지 않는다**(명세 7-4). 인스턴스는 깨운 방(건, 단계, 참가자)마다 깨운 때(깨우기 요청이
 돌아온 때)와 그때의 할 일(`flow next` 의 말)을 메모리에 둔다. 할 일이 바뀌면(표의 때, 다음 바퀴) 앞의 기억은 지워진다.
@@ -223,12 +226,16 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
   멈춤 메모가 붙으면 보인다), `New task`·`Add task`(= `flow new`), 단계마다 열과 `done` 열, `Steps and prompts`(접힘 —
   공용 폴더 경로, 그림, 단계마다 이름·모델·갈 곳·프롬프트, 모델이 여럿이면 줄마다 서버·모델·관점, 읽기만), `Delete flow…`(이름을 다시 적는다).
   모델이 여럿인 단계의 건 밑에는 참가자마다 지금 무엇을 하는지 한 줄 — `A sent · B working · C waiting for omlx`.
-  투표면 앞에 바퀴가 붙는다 — `round 2 of 10 · voting · A voted · B working · C waiting`, 멈췄으면 `round 10 of 10 · waiting for your pick`.
+  투표면 앞에 바퀴가 붙는다 — `round 2 of 10 · voting · A voted · B working · C waiting`. 사람을 기다리는 건에는 칩이 붙는다 —
+  사람 단계면 `waiting for you`, 결과를 골라야 하면 `waiting for your pick`.
 - **건 화면** `/f/<이름>/case/<n>`: `Task`(본문), 결정 칸, `Written so far`(새것이 위 — 의견은 `note at <state>`, 참가자의 글은 `<단계>/<참가자>` 와 지금 정의의 그 관점, 그 밖의
   사건은 `<from> → <to>`). 사람 단계의 차례면 갈 곳마다 `Send to <step>`, 마지막 단계면 `Accept`, 그리고 `Add a note`·
   `Drop the task` — Accept 말고는 사유(칸 하나)가 필요하다. 사람 차례가 아니어도 `Add a note`·`Drop the task` 는 있다.
-  투표 단계를 지난(또는 거기 있는) 건에는 `Votes at <step>` — 결과마다 마지막 득표(`B 3 of 3`)와 몰표면 칩 `Recommended`, 바퀴마다 누가
-  누구에게 냈는지의 표, 마지막 표의 글(`A said:` 뒤에 쓴 그대로). 몰표 없이 멈췄으면 결정 칸에
+  투표 단계를 지난(또는 거기 있는) 건은 맨 위에 투표가 어떻게 되었는지 한 문장이 있다 — `Vote finished in round 3 — Recommended: A (3 of 3).`,
+  `Vote ended without agreement after round 4 — you picked B.`(표가 다 나오기 전에 골랐으면 `Vote was ended in round 2 — you picked B.`),
+  `No agreement after 4 rounds — waiting for your pick.`, 도는 중이면 `Round 2 of 4 — voting.`(결과를 낼 때는 첫 바퀴 `working`, 그 뒤
+  `revising`). 사람 단계의 차례면 이어서 `Waiting for you at <step>.` 투표 단계가 둘 이상이면 문장 앞에 단계 이름. 그리고 `Votes at <step>` — 결과마다 마지막 득표(`B 3 of 3`)와 몰표면 칩 `Recommended`, 바퀴마다 누가
+  누구에게 냈는지의 표, 바퀴마다 결과 한 줄(`Round 1: split 2–1 → round 2`·`Round 2: 3 of 3 for A`·`Round 4: split 2–1 → your pick`), 마지막 표의 글(`A said:` 뒤에 쓴 그대로). 몰표 없이 멈췄으면 결정 칸에
   `No unanimous vote after <n> rounds — pick the result that goes on.` 과 참가자마다 `Pick B`(사유 없이).
   의견을 남기면 그 건 화면으로 돌아온다(건이 그 자리에 있다). 의견이 달린 건은 건 화면 머리와 흐름 화면의 건 옆에 칩 `note`.
 - **그림**은 `definition.picture` 하나(초안 화면·흐름 화면): 다음 단계는 직선, 앞으로 건너뛰기는 위쪽 곡선, 뒤로는 아래쪽 점선.
@@ -256,7 +263,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
   편집 화면이다 — 초안을 프리셋으로 덮어쓰는 길은 없다(다시 고르려면 `Discard` 뒤 `+ New flow`).
 
 - 단계 카드: 번호, 이름, Model|You, ↑ ↓ ✕, `Server · model`(새 방 폼과 같은 출처 — 서버마다 방언이 정해진 모델),
-  `Thinking`, `+ Add model`, 프롬프트, `Sends the task to` 체크. 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·`Angle`·✕ 가 붙고
+  `Thinking`, `+ Add model`, 프롬프트, `Sends the task to` 체크. 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·✕ 와 `Angle`(머지일 때만)이 붙고
   `Ends by: Merge | Vote` 가 보인다. `Vote` 면 `Rounds` 칸과 `Each round runs every model twice.` 더한 줄은 위 줄의 서버·모델·사고를 물려받는다. 마지막 카드는 언제나 `You · always last`. 새 단계는 위 단계의
   첫 줄의 서버·모델·사고를 물려받는다(첫 단계는 기본 서버의 기본 모델).
 - `Create flow`: 검사가 None 일 때만. 흐름 폴더와 `shared/` 를 만들고 정의(`writer` 를 뺀 것)를 `flow.json` 으로 쓰고 `.draft` 를 지운다.
