@@ -14,15 +14,21 @@
   (사람은 본다).
 - 상한까지 표가 모이지 않으면 그 건은 멈추고 `Waiting for your pick: #3 design` — 건 화면의 `Pick B` 로 고르면 그 결과가 간다. 다른
   건은 계속 진행한다. 상한 전에는 명령 `flow pick <model>` 로 끝낼 수 있다(화면에는 버튼이 없다).
-- 건 화면의 `Votes at <step>` — 결과마다 득표와 `Recommended`, 바퀴마다 누가 누구에게 냈는지, 마지막 표의 글. 흐름 화면의 한 줄에는
+- 건 화면의 맨 위에 투표가 어떻게 되었는지 한 문장 — `Vote finished in round 3 — Recommended: A (3 of 3).`, 도는 중이면
+  `Round 2 of 4 — voting.`
+- 건 화면의 `Votes at <step>` — 결과마다 득표와 `Recommended`, 바퀴마다 누가 누구에게 냈는지와 결과 한 줄(`Round 1: split 2–1 →
+  round 2`), 마지막 표의 글. 흐름 화면의 한 줄에는
   바퀴가 붙는다 — `round 2 of 10 · voting · A voted · B working · C waiting`.
 
 ### Changed
 
+- 흐름의 문장은 도는 것과 사람을 기다리는 것을 함께 말한다 — `A room is working: #2 design B · Waiting for you: 1 task(s)`. 전에는
+  방이 일하는 동안 사람을 기다리는 건이 가려졌다. 흐름 화면의 그런 건에는 칩 `waiting for you` 가 붙는다.
 - 흐름 고치기에서 끝내는 법을 바꾸는 것은 모델 수처럼 그 단계에 건이 없을 때만 된다.
 
 ### 알려진 한계
 
+- 투표로 끝나는 단계의 모델에는 `Angle` 을 둘 수 없다 — 저마다 다른 기준으로 보면 표가 모이지 않는다. 관점은 머지에 쓴다.
 - 다음 단계로 가는 것은 글이다(파일은 가지 않는다). 설계안·계획·검토처럼 글로 된 결과를 고르는 데 쓴다.
 
 ## [1.65.0] - 2026-12-25
