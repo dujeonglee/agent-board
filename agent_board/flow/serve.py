@@ -228,6 +228,23 @@ class Instance:
             None if out.returncode == 0 else out.stderr.strip().removeprefix("flow: ")
         )
 
+    def posts(self) -> list[dict] | None:
+        """보드의 글들 — 닿지 못하면 None."""
+        try:
+            return board(self.board, "GET", "/api/posts")
+        except OSError:
+            return None
+
+    def new_task(self, text: str, source: str) -> str | None:
+        """새 일 — ``source`` 는 고른 글의 id(없으면 빈 방에서). 거절이면 그 문장."""
+        if source:
+            posts = self.posts()
+            if posts is None:
+                return "The board is not reachable to look up that post."
+            if source not in [p["post_id"] for p in startable(posts)]:
+                return "That post is gone or is still being cloned. Choose another."
+        return self.human("new", *([source] if source else []), note=text)
+
     def decide(self, n: int, verb: str, note: str = "", to: str = "") -> str | None:
         """사람의 결정 하나(send·accept·drop·note·pick) — 화면의 폼과 `/api/` 가 함께 쓰는 판정. 거절이면 그 문장.
 
@@ -496,14 +513,36 @@ class Instance:
 
 # ── 화면 ────────────────────────────────────────────────────────────────
 
-# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나 열어 본 기록이 있으면 건너뛴다
+# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나, 글을 골랐거나, 열어 본 기록이 있으면 건너뛴다
 REFRESH = """<script>
 setInterval(function () {
-  var typing = Array.prototype.some.call(document.querySelectorAll('textarea'), function (t) {
+  var typing = Array.prototype.some.call(document.querySelectorAll('textarea, select'), function (t) {
     return t.value || t === document.activeElement; });
   if (!typing && !document.querySelector('details[open]')) location.reload();
 }, REFRESH_MS);
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
+
+
+# `Start from` 에서 글을 고르면 방마다 복사될 파일의 수와 크기 — 보드가 센다(`GET /api/posts/<id>/files`)
+SIZE = """<script>
+document.querySelector('select[name=from]').addEventListener('change', async function (e) {
+  var id = e.target.value, line = document.getElementById('from-size');
+  line.textContent = id ? 'Counting files…' : '';
+  if (!id) return;
+  var said = 'Could not count its files.';
+  try {
+    var r = await fetch('/api/posts/' + encodeURIComponent(id) + '/files');
+    if (r.ok) {
+      var f = await r.json(), units = ['B', 'KB', 'MB', 'GB'], size = f.bytes, u = 0;
+      while (size >= 1024 && u < 3) { size /= 1024; u += 1; }
+      said = f.files.toLocaleString('en-US') + (f.files === 1 ? ' file' : ' files') + ' · '
+        + (size < 10 && u ? size.toFixed(1) : Math.round(size)) + ' ' + units[u]
+        + ' — copied for every room of this task';
+    }
+  } catch (_) {}
+  if (e.target.value === id) line.textContent = said;
+});
+</script>"""
 
 
 def crumbs(name: str, base: str, case: int | None = None) -> str:
@@ -581,13 +620,14 @@ def flow_page(
     error: str = "",
     preset: bool = False,
     saved: int | None = None,
+    posts: list[dict] | None = None,
 ) -> str:
     """흐름 화면(시안의 flowscreen) — 머리줄(Start·Stop, Modify), 새 일, 단계마다 열과 done 열, 단계와 프롬프트(읽기만)와
     Save as preset, Delete flow.
 
     ``asking`` 이면 Delete 의 확인 칸(이름을 적는다) — 쓰는 동안 다시 그리지 않는다. ``preset`` 이면 같은 이름의 내
     프리셋이 있어 버튼 글이 ``Replace preset <이름>``. ``saved`` 는 고치기(`/modify`, 보드가 받는다)를 저장하고 돌아온
-    것 — 다시 뜰 방의 수, 멈춰 있는 동안 한 문장으로 보인다."""
+    것 — 다시 뜰 방의 수, 멈춰 있는 동안 한 문장으로 보인다. ``posts`` 는 새 일이 시작할 수 있는 글들."""
     run = "Running" if s["running"] else "Stopped"
     switch = "stop" if s["running"] else "start"
     counts = f"{s['open']} open" + (
@@ -621,9 +661,16 @@ def flow_page(
         if s["running"]
         else "<span class='mute' style='font-size:13px'>The flow is stopped. Tasks wait until you press Start.</span>"
     )
+    options = "".join(
+        f"<option value='{escape(p['post_id'])}'>{escape(first(p['topic'], 60))}</option>"
+        for p in posts or []
+    )
     task = (
         f"<section><h2>New task</h2><form method='post' action='{base}/task'>"
         "<textarea name='task' placeholder='What should this flow do? The first step gets this text.'></textarea>"
+        "<div class='btns' style='margin-top:6px'><label>Start from <select name='from' style='max-width:100%'>"
+        f"<option value=''>Empty room</option>{options}</select></label>"
+        "<span id='from-size' class='mute' style='font-size:13px'></span></div>"
         "<div class='btns' style='margin-top:6px'><button class='primary'>Add task</button>"
         f"{stopped}</div></form></section>"
     )
@@ -689,7 +736,8 @@ def flow_page(
         + steps
         + f"<section style='border-top:1px solid var(--line);padding-top:10px'>{delete}</section>"
     )
-    return page(s["name"], crumbs(s["name"], base), body, "" if asking else REFRESH)
+    script = SIZE + ("" if asking else REFRESH)
+    return page(s["name"], crumbs(s["name"], base), body, script)
 
 
 def saved_sentence(n: int) -> str:
@@ -708,10 +756,12 @@ def case_page(
     reason: str = "",
     *,
     seen: dict,
+    posts: list[dict] | None = None,
 ) -> str:
     """건 화면(시안의 casescreen) — 일(본문), 사람의 결정(차례일 때), 지금까지 쓴 것(새것이 위).
 
-    ``seen`` 은 흐름의 값(:meth:`Instance.state`) — 사람이 볼 방의 링크, 참가자들의 한 줄과 관점.
+    ``seen`` 은 흐름의 값(:meth:`Instance.state`) — 사람이 볼 방의 링크, 참가자들의 한 줄과 관점. ``posts`` 는 보드의 글들
+    (글에서 시작한 건의 세 줄에만 쓴다).
     `Add a note`·`Drop the task` 는 닫히지 않은 건이면 언제나 있다 — `flow note`·`flow drop` 은 어느 상태에서든 된다."""
     n, state = c["n"], c["state"]
     mark = room_link(seen["waiting"].get(str(n)), WAITING) + room_link(
@@ -731,6 +781,7 @@ def case_page(
         f"{escape(chip)}</span>{noted_chip(c)}{mark}</div>"
         f"{outcome_line(c, votes)}"
         f"{entrants_line(seen['entrants'].get(str(n)))}"
+        f"{files_lines(c, name, seen['steps'], posts)}"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
@@ -785,6 +836,37 @@ def case_page(
         + f"<section><h2>Written so far</h2>{written}</section>"
     )
     return page(f"Task {n}", crumbs(name, base, n), body, REFRESH)
+
+
+def startable(posts: list[dict]) -> list[dict]:
+    """새 일이 시작할 수 있는 글 — 흐름의 방과 복제하는 중인 글은 아니다."""
+    return [p for p in posts if not p.get("flow") and not p.get("cloning")]
+
+
+def files_lines(c: dict, name: str, steps: list[dict], posts: list[dict] | None) -> str:
+    """글에서 시작한 건 — 어느 글에서 시작했고, 지금의 폴더가 어느 방이고, Accept 뒤 어느 글이 되었는가. ``posts`` 가 None 이면
+    보드에 닿지 못했다."""
+    files = c.get("files")
+    if not files:
+        return ""
+
+    def link(post: dict, text: str) -> str:
+        return f"<a href='/s/{escape(post['post_id'])}/'>{escape(text)}</a>"
+
+    by_id = {p["post_id"]: p for p in posts or []}
+    source, result = by_id.get(files["source"]), by_id.get(files["result"])
+    gone = files["source"] if posts is None else "a deleted post"
+    lines = [f"Started from: {escape(source['topic'] if source else gone)}"]
+    at = files["at"]
+    if at and not c["closed"]:
+        who = {"name": name, "case": c["n"], **at}
+        room_ = next((p for p in by_id.values() if p.get("flow") == who), None)
+        step = next(s for s in steps if s["name"] == at["step"])
+        text = party(step, at["entrant"])
+        lines.append(f"Files now: {link(room_, text) if room_ else escape(text)}")
+    if result:
+        lines.append(f"Result: {link(result, result['topic'])}")
+    return "".join(f"<div>{line}</div>" for line in lines)
 
 
 def plural(rounds_: int) -> str:
@@ -935,6 +1017,19 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 self.send(403, message_page("Refused", why, inst.name, inst.base))
             return why is not None
 
+        def case(self, view: dict, error: str = "", reason: str = "") -> str:
+            """건 화면 — 보드의 글들은 글에서 시작한 건에만 읽는다."""
+            posts = inst.posts() if view.get("files") else None
+            return case_page(
+                view,
+                inst.base,
+                inst.name,
+                error,
+                reason,
+                seen=inst.state(),
+                posts=posts,
+            )
+
         def do_GET(self) -> None:
             if self.refused():
                 return
@@ -953,8 +1048,12 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     preset = (
                         inst.dir.parent / PRESETS_DIR / f"{inst.name}.json"
                     ).is_file()
+                    posts = startable(inst.posts() or [])
                     self.send(
-                        200, flow_page(state, inst.base, asking, error, preset, saved)
+                        200,
+                        flow_page(
+                            state, inst.base, asking, error, preset, saved, posts
+                        ),
                     )
                 elif path == "/api/state":
                     self.send(200, json.dumps(inst.state()), "application/json")
@@ -963,7 +1062,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     self.send(200, json.dumps(view), "application/json")
                 elif m:
                     view = inst.engine("view-case", case=int(m.group(1)))
-                    body = case_page(view, inst.base, inst.name, seen=inst.state())
+                    body = self.case(view)
                     self.send(200, body)
                 else:
                     self.send(
@@ -994,7 +1093,8 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 inst.stop()
                 self.see_other(f"{inst.base}/")
             elif path == "/task":  # 새 일 — 첫 단계의 차례가 된다(`flow new`)
-                refused = inst.human("new", note=form.get("task", [""])[0])
+                text, source = (form.get(k, [""])[0] for k in ("task", "from"))
+                refused = inst.new_task(text, source)
                 if refused is None:
                     self.see_other(f"{inst.base}/")
                 else:
@@ -1016,10 +1116,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 # 거절 — 건 화면을 그 문장과 쓰던 사유를 그대로 둔 채 다시 그린다
                 try:
                     view = inst.engine("view-case", case=n)
-                    seen = inst.state()
-                    body = case_page(
-                        view, inst.base, inst.name, refused, note, seen=seen
-                    )
+                    body = self.case(view, refused, note)
                 except EngineError:
                     body = message_page("Not done", refused, inst.name, inst.base)
                 self.send(409, body)

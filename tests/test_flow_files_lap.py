@@ -12,6 +12,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import uvicorn
@@ -20,11 +21,12 @@ from test_app import FakeKeepalive
 from test_flow_files import COPY, FLOW, part, start, vote
 from test_flow_merge import Rooms
 from test_flow_modify import _servers
+from test_flow_serve import Serve
 
 from agent_board import clone, instances, knobs_spec
 from agent_board.app import create_app
 from agent_board.config import Config
-from agent_board.flow import serve
+from agent_board.flow import dispatch, serve
 from agent_board.store import Store
 
 PROJECT = {"main.py": "v0", "docs/a.md": "read me", ".env": "A=1"}
@@ -576,3 +578,75 @@ def test_modify_leaves_the_folder_now_and_the_lines_about_files(lab: Lab) -> Non
     headers = {"Origin": "http://localhost"}
     assert c.post("/f/t/modify", json=FLOW, headers=headers).status_code == 200
     assert (lab.board.ws(lab.room("read/A")) / "STEP.md").read_text() == before
+
+
+# ── 화면 ──
+
+
+@pytest.fixture
+def screen(lab: Lab):
+    """흐름 인스턴스의 HTTP — 바퀴는 시험이 돌린다."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), serve.handler_for(lab.inst))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def call(path: str, form: dict | None = None) -> tuple[int, str]:
+        return Serve.call(
+            SimpleNamespace(host="127.0.0.1", port=server.server_address[1]),
+            "GET" if form is None else "POST",
+            path,
+            form,
+        )
+
+    yield call
+    server.shutdown()
+    server.server_close()
+
+
+def test_a_task_is_started_from_an_ordinary_post(lab: Lab, screen, gate) -> None:
+    source = lab.board.post(PROJECT, "A <b> project")
+    code, _ = screen("/task", {"task": "# Fix it", "from": source})
+    assert code == 303
+    assert lab.view_case(1)["files"]["source"] == source
+    lab.lap()  # 흐름의 방 둘이 복사되는 중이다
+    body = {"topic": "Clone", "knobs": {"model": "m"}, "endpoint": "local"}
+    body |= {"clone_from": source, "clone_files": True}
+    clone_id = dispatch.board(lab.board.url, "POST", "/api/posts", body)["post_id"]
+    page = screen("/")[1]
+    options = page[page.index("<select name='from'") : page.index("</select>")]
+    assert options.endswith(
+        "<option value=''>Empty room</option>"
+        f"<option value='{source}'>A &lt;b&gt; project</option>"
+    )
+    for bad in ("nope", clone_id, lab.room("read/A")):
+        code, said = screen("/task", {"task": "# Second", "from": bad})
+        assert code == 409 and "That post is gone or is still being cloned." in said
+    assert screen("/task", {"task": "# Plain", "from": ""})[0] == 303
+    assert "files" not in lab.view_case(2)
+
+
+def test_the_task_screen_says_where_the_files_are(lab: Lab, screen) -> None:
+    source = lab.board.post(PROJECT)
+    n = start(lab, source)
+
+    def lines() -> str:
+        page = screen(f"/case/{n}")[1]
+        return page[page.index("<div>Started from") : page.index("<h2>Task</h2>")]
+
+    assert lines().startswith("<div>Started from: My project</div><section>")
+    lab.read(n)
+    lab.design(n)
+    room = lab.room("design/B")
+    now = f"<div>Files now: <a href='/s/{room}/'>design/B</a></div>"
+    assert now in lines()
+    lab.build(n)
+    kept = lab.room("build/A")
+    assert f"<div>Files now: <a href='/s/{kept}/'>build</a></div>" in lines()
+    lab.human(n, "accept")
+    assert "Files now" not in lines() and "Result" not in lines()
+    lab.lap()
+    assert f"<div>Result: <a href='/s/{kept}/'>Fix it</a></div>" in lines()
+    lab.board.store.delete(source)
+    lab.board.store.delete(kept)
+    assert lines().startswith("<div>Started from: a deleted post</div><section>")
+    plain = lab.new()
+    assert "Started from" not in screen(f"/case/{plain}")[1]
