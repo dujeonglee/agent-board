@@ -7,7 +7,6 @@ the workspace is derived from it (not stored). session_id is nullable, per works
 from __future__ import annotations
 
 import sqlite3
-import sys
 import threading
 import time
 
@@ -326,11 +325,6 @@ class TestSessionIdPerPost:
 class TestStoreAcrossThreads:
     """이벤트 루프·실행기 스레드·복제 스레드가 ``Store`` 하나(연결 하나)를 함께 쓴다."""
 
-    @pytest.mark.xfail(
-        sys.version_info >= (3, 12),
-        reason="한 스레드가 읽는 사이에 다른 스레드의 execute 가 끼면 행이 섞인다",
-        strict=False,
-    )
     def test_reads_stay_whole_while_other_threads_use_the_store(self, store):
         ids = [store.create_post(topic=f"t{i}").post_id for i in range(20)]
         wrong = {"none": 0, "other": 0, "list": 0, "error": 0}
@@ -367,3 +361,48 @@ class TestStoreAcrossThreads:
         for t in threads:
             t.join()
         assert wrong == {"none": 0, "other": 0, "list": 0, "error": 0}
+
+    def test_every_store_call_holds_the_lock(self, store):
+        """연결에 손대는 순간마다(실행·읽기·커밋·닫기) 락이 잡혀 있다 — 모든 Python 버전에서 같은 결과."""
+        store._conn.execute("CREATE TABLE schedules (post_id TEXT)")
+        store._conn.execute("INSERT INTO schedules VALUES ('p')")
+        store._conn.commit()
+        unlocked, touched = [], set()
+
+        class Watch:
+            """연결과 그 커서의 대역 — 불릴 때마다 락을 본다."""
+
+            def __init__(self, real):
+                self._real = real
+
+            def _see(self, name):
+                touched.add(name)
+                if not store._lock.locked():
+                    unlocked.append(name)
+
+            def __getattr__(self, name):
+                def call(*args):
+                    self._see(name)
+                    result = getattr(self._real, name)(*args)
+                    return Watch(result) if name == "execute" else result
+
+                return call
+
+            def __iter__(self):
+                self._see("iter")
+                return iter(self._real.fetchall())
+
+        store._conn = Watch(store._conn)
+        pid = store.create_post(topic="t").post_id
+        store.set_session_id(pid, "S1")
+        store.set_knobs(pid, {"model": "m"})
+        store.set_endpoint(pid, "home")
+        store.set_force_active(pid, True)
+        store.touch_opened(pid)
+        assert store.get(pid).session_id == "S1"
+        assert len(store.list_posts()) == len(store.force_active_posts()) == 1
+        assert len(store.drain_legacy_schedules()) == 1
+        store.delete(pid)
+        store.close()
+        assert touched == {"execute", "fetchone", "fetchall", "iter", "commit", "close"}
+        assert unlocked == []
