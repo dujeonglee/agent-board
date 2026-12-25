@@ -413,6 +413,7 @@
     const on = notifyOn();
     $notify.disabled = !canNotify;
     $notify.setAttribute("aria-pressed", String(on));
+    $notify.textContent = on ? "🔔" : "🔕";
     $notify.title = !canNotify
       ? "Browser notifications need HTTPS or localhost — the tab title still shows how many rooms need you"
       : on

@@ -355,12 +355,13 @@ def test_the_bell_looks_different_when_it_is_on(board, page):
     background = "(el) => getComputedStyle(el).backgroundColor"
     clear = "rgba(0, 0, 0, 0)"
     page.mouse.move(0, 400)
-    assert (bell.inner_text(), bell.evaluate(background)) == ("🔔", clear)
+    assert (bell.inner_text(), bell.evaluate(background)) == ("🔕", clear)
     page.add_init_script("Notification.permission = 'granted';")
     page.evaluate("localStorage.setItem('agentboard_notify', '1')")
     page.reload()  # 다시 열어도 켜진 모양이다
     page.wait_for_selector('#notify-btn[aria-pressed="true"]')
-    assert (bell.inner_text(), bell.evaluate(background)) == ("🔔", clear)
+    assert bell.inner_text() == "🔔"
+    assert bell.evaluate(background) != clear
 
 
 def test_a_run_too_short_to_be_seen_working(board, page):
