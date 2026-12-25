@@ -871,7 +871,9 @@ def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> N
         assert rb.requests.count("POST p1:/api/input") == 1
         # 사람이 그 방에 말을 걸었다 — working 이면 일하는 방이다(한 번에 방 하나)
         rb.created[0]["status"] = "working"
-        serve.wait_for("A room is working: #1 write", 15)
+        serve.wait_for(
+            "A room is working: #1 write · Ended without sending: #2 write", 15
+        )
         rb.created[0]["status"] = "running"
         rb.created[0]["awaiting_input"] = True  # 답을 기다리면 7-2 가 먼저
         serve.wait_for("Waiting for your answer: #1 write", 8)
