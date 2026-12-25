@@ -123,13 +123,6 @@ class TestStore:
         store.delete(p.post_id)
         assert store.get(p.post_id) is None
 
-    def test_force_active_posts(self, store):
-        a = store.create_post(topic="a")
-        store.create_post(topic="b")
-        store.set_force_active(a.post_id, True)
-        ids = [p.post_id for p in store.force_active_posts()]
-        assert ids == [a.post_id]  # only the force-active one (restart recovery)
-
     def test_persists_across_reopen(self, tmp_path):
         path = tmp_path / "board.db"
         s1 = Store(path)
@@ -400,7 +393,7 @@ class TestStoreAcrossThreads:
         store.set_force_active(pid, True)
         store.touch_opened(pid)
         assert store.get(pid).session_id == "S1"
-        assert len(store.list_posts()) == len(store.force_active_posts()) == 1
+        assert len(store.list_posts()) == 1
         assert len(store.drain_legacy_schedules()) == 1
         store.delete(pid)
         store.close()

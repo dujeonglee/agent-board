@@ -42,7 +42,7 @@ class TestLastQuery:
                 {"role": "user", "kind": "observation", "text": "Observation: ok"},
             ],
         )
-        assert sessions.last_query(ws, "S1") == "마지막 질문"
+        assert sessions.last_query_record(ws, "S1")["text"] == "마지막 질문"
 
     def test_prefers_text_over_content(self, tmp_path):
         ws = tmp_path / "ws"
@@ -58,16 +58,16 @@ class TestLastQuery:
                 }
             ],
         )
-        assert sessions.last_query(ws, "S1") == "clean"
+        assert sessions.last_query_record(ws, "S1")["text"] == "clean"
 
     def test_none_when_no_session(self, tmp_path):
-        assert sessions.last_query(tmp_path / "ws", None) is None
-        assert sessions.last_query(tmp_path / "ws", "missing") is None
+        assert sessions.last_query_record(tmp_path / "ws", None) is None
+        assert sessions.last_query_record(tmp_path / "ws", "missing") is None
 
     def test_none_when_no_query_records(self, tmp_path):
         ws = tmp_path / "ws"
         _history(ws, "S1", [{"role": "assistant", "kind": "final", "text": "done"}])
-        assert sessions.last_query(ws, "S1") is None
+        assert sessions.last_query_record(ws, "S1") is None
 
     def test_record_returns_text_and_ts(self, tmp_path):
         ws = tmp_path / "ws"
@@ -191,23 +191,23 @@ class TestStatus:
         return ws
 
     def test_idle_when_never_opened(self, tmp_path):
-        assert sessions.status(tmp_path / "ws", None) == "idle"
+        assert sessions.live_state(tmp_path / "ws", None)["status"] == "idle"
 
     def test_idle_when_no_web_json(self, tmp_path):
         ws = tmp_path / "ws"
         _history(ws, "S1", [_q("x")])  # session exists but not running
-        assert sessions.status(ws, "S1") == "idle"
+        assert sessions.live_state(ws, "S1")["status"] == "idle"
 
     def test_idle_when_pid_dead(self, tmp_path, monkeypatch):
         ws = self._web_json(tmp_path)
         monkeypatch.setattr(sessions.instances, "pid_alive", lambda pid: False)
-        assert sessions.status(ws, "S1") == "idle"
+        assert sessions.live_state(ws, "S1")["status"] == "idle"
 
     def test_idle_when_health_unreachable(self, tmp_path, monkeypatch):
         ws = self._web_json(tmp_path)
         monkeypatch.setattr(sessions.instances, "pid_alive", lambda pid: True)
         monkeypatch.setattr(sessions.instances, "health_info", lambda port: None)
-        assert sessions.status(ws, "S1") == "idle"
+        assert sessions.live_state(ws, "S1")["status"] == "idle"
 
     def test_running_when_alive_and_idle_worker(self, tmp_path, monkeypatch):
         ws = self._web_json(tmp_path)
@@ -215,7 +215,7 @@ class TestStatus:
         monkeypatch.setattr(
             sessions.instances, "health_info", lambda port: {"busy": False}
         )
-        assert sessions.status(ws, "S1") == "running"
+        assert sessions.live_state(ws, "S1")["status"] == "running"
 
     def test_working_when_busy(self, tmp_path, monkeypatch):
         ws = self._web_json(tmp_path)
@@ -223,7 +223,7 @@ class TestStatus:
         monkeypatch.setattr(
             sessions.instances, "health_info", lambda port: {"busy": True}
         )
-        assert sessions.status(ws, "S1") == "working"
+        assert sessions.live_state(ws, "S1")["status"] == "working"
 
     def test_live_state_awaiting_input(self, tmp_path, monkeypatch):
         ws = self._web_json(tmp_path)

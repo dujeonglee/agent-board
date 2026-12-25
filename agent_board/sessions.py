@@ -73,12 +73,6 @@ def last_query_record(workspace: Path, session_id: str | None) -> dict | None:
     return None
 
 
-def last_query(workspace: Path, session_id: str | None) -> str | None:
-    """The most recent user query text for this session, or None."""
-    rec = last_query_record(workspace, session_id)
-    return rec["text"] if rec else None
-
-
 _IDLE = {"status": "idle", "awaiting_input": False, "viewers": 0, "port": None}
 
 
@@ -206,8 +200,3 @@ def _jobs_ok(jb) -> bool:
     if not isinstance(count, int) or isinstance(count, bool):
         return False
     return isinstance(items, list) and all(isinstance(j, dict) for j in items)
-
-
-def status(workspace: Path, session_id: str | None) -> str:
-    """The 3-state status string (see :func:`live_state`)."""
-    return live_state(workspace, session_id)["status"]
