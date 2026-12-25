@@ -234,3 +234,16 @@ def test_a_preset_written_before_1_65_says_why(tmp_path):
         "Step 1 (write) needs at least one model.",
         None,
     )
+
+
+def test_a_preset_keeps_how_a_step_ends(tmp_path):
+    flow = json.loads(json.dumps(FLOW))
+    line = {"endpoint": "local", "model": "m", "thinking": "off"}
+    flow["steps"][0].update(models=[line, line], ends="vote", rounds=4)
+    _flow_folder(tmp_path, flow)
+    c = _client(tmp_path)
+    assert c.post("/f/t/save-preset", headers=ORIGIN).status_code == 303
+    row = _by_name(tmp_path)["t"]
+    assert row["problem"] is None
+    first = row["flow"]["steps"][0]
+    assert (first["ends"], first["rounds"]) == ("vote", 4)

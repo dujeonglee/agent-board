@@ -410,6 +410,21 @@ def test_the_same_rooms_are_woken_for_results_votes_and_rounds(
         serve.close()
 
 
+def test_a_task_between_rounds_goes_before_an_older_one(
+    bench: Voting, board: RoomBoard
+) -> None:
+    """건 2 가 결과를 모두 내 표의 때다(남은 할 일은 셋 다) — 아직 시작하지 않은 건 1 보다 먼저 이어 간다."""
+    old, new = bench.new(), bench.new("# Second")
+    bench.round(new)
+    serve = Serve(bench)
+    try:
+        serve.wait_until(lambda: len(_wakes(board)) == 2, "two wakes", 25)
+        assert _wakes(board) == [f"#{new} design A", f"#{new} design C"]
+        assert bench.state(old) == "design"
+    finally:
+        serve.close()
+
+
 def test_a_room_that_ends_without_voting_is_not_woken_again(
     bench: Voting, board: RoomBoard
 ) -> None:
