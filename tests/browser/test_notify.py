@@ -214,8 +214,37 @@ def test_a_room_that_waits_has_not_finished(board, page):
     page.wait_for_timeout(2500)
     assert page.evaluate("shown") == []
 
+    _set(board, pid, auditing=True)  # 응답은 끝났고 감사가 돈다
+    _label(page, "Checking result")
+    page.wait_for_timeout(2500)
+    assert page.evaluate("shown") == []
+
     _set(board, pid)
     assert _shown(page, 1)[0]["body"] == "Finished"
+
+
+def test_a_browser_that_refuses_to_notify_keeps_the_board_working(board, page):
+    page.add_init_script(  # Android Chrome — 권한은 주지만 만들 때 던진다
+        "window.Notification = class {"
+        " constructor() { throw new TypeError('Illegal constructor'); }"
+        " static requestPermission() {"
+        "  Notification.permission = 'granted'; return Promise.resolve('granted'); }"
+        "};"
+        "Notification.permission = 'default';"
+    )
+    pid = board.seed_post(topic="room")
+    _open(board, page)
+    _bell_on(page)
+    page.evaluate(HIDE, True)
+    _set(board, pid, awaiting_input=True)
+    _title(page, "(1) agent-board")
+    _label(page, "Needs your reply")
+    bell = page.locator("#notify-btn")
+    assert (bell.is_disabled(), bell.get_attribute("aria-pressed")) == (True, "false")
+    assert bell.get_attribute("title").startswith("Browser notifications need HTTPS")
+    _set(board, pid)  # 다음 변화도 그대로 그린다
+    _title(page, "agent-board")
+    _label(page, "Idle")
 
 
 def test_a_room_that_goes_off_has_finished_too(board, page):

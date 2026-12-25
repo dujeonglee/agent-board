@@ -368,8 +368,10 @@
     rows.set(p.post_id, row);
     if (p.awaiting_input && !row.p.awaiting_input) notify(p, "reply", "Needs your reply");
     row.p = p;
-    // 아직 끝나지 않음 = 작업 구간이 돈다(제자리 대기도) 또는 일하거나 기다리는 에이전트가 있다.
-    const unfinished = p.status === "working" || (!!p.agents && (p.agents.working > 0 || p.agents.waiting > 0));
+    // 아직 끝나지 않음 = 카드가 진행 중인 것을 보인다: Responding·Waiting(status), Checking result(auditing),
+    // Agents working·칩의 ⏸(agents).
+    const unfinished =
+      p.status === "working" || !!p.auditing || (!!p.agents && (p.agents.working > 0 || p.agents.waiting > 0));
     if (unfinished) row.worked = true;
     if (unfinished || p.awaiting_input) {
       clearTimeout(row.timer);
@@ -398,7 +400,7 @@
 
   // 🔔 브라우저 알림 — 켠 사용자에게만, 이 탭을 보고 있지 않을 때만. 평문 LAN 주소에서는 브라우저가 허락하지 않는다.
   const $notify = document.getElementById("notify-btn");
-  const canNotify = window.isSecureContext && typeof Notification !== "undefined";
+  let canNotify = window.isSecureContext && typeof Notification !== "undefined";
   const notifyOn = () =>
     canNotify &&
     Notification.permission === "granted" &&
@@ -427,8 +429,13 @@
   // tag 가 같은 알림은 브라우저가 하나로 겹친다 — 보드 탭이 여럿이어도 사건 하나에 하나다.
   function notify(p, kind, body) {
     if (!notifyOn() || (document.visibilityState === "visible" && document.hasFocus())) return;
-    const n = new Notification(p.topic, { body: body, tag: `${p.post_id}:${kind}` });
-    n.onclick = () => window.focus();
+    try {
+      const n = new Notification(p.topic, { body: body, tag: `${p.post_id}:${kind}` });
+      n.onclick = () => window.focus();
+    } catch {
+      canNotify = false; // 권한은 주면서 만들 때 던지는 브라우저(Android Chrome) — 알림을 못 쓰는 곳과 같다
+      showNotify();
+    }
   }
 
   // ── 흐름 (v1.53.0, 실험 기능) — 보드는 흐름의 거울이다: 흐름마다 한 줄(이름·사람을 기다리는 건·상태·
