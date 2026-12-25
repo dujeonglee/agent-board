@@ -1037,6 +1037,9 @@ def create_app(
             raise _admin_http(e) from e
         # 방언(dialect) 바인딩 드롭다운 옵션 (예외 없음 — 미설치면 빈 목록)
         view["dialects"] = await _admin_call(admin.list_dialect_names)
+        view["dialects_without_grammar"] = await _admin_call(
+            admin.list_dialects_without_grammar
+        )
         return view
 
     @app.post("/api/admin/endpoints/{name}/models/detect")

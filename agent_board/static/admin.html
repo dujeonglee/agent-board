@@ -110,6 +110,7 @@
     #entry-form { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 8px 12px; align-items: center; margin: 0; }
     #entry-form > input[type=checkbox] { justify-self: start; }
     .ef-guide { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+    #ef-grammar.unused { opacity: .45; }
     #entry-dlg .adm-actions { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
     #entry-dlg .adm-status { margin-top: 0; }
 
@@ -230,6 +231,7 @@
       <label>max_output_tokens</label><input id="ef-maxout" type="number" min="1">
       <label>supports_thinking</label><input id="ef-thinking" type="checkbox">
       <label>supports_grammar</label><select id="ef-grammar" title="Whether the server enforces a decoding grammar (guided_grammar) — unrecorded locks 📐 as unknown in the instance; running detection (probe) fills it in"><option value="">unrecorded (decided on detection)</option><option value="true">true</option><option value="false">false</option></select>
+      <div id="ef-grammar-note" class="ef-guide" hidden></div>
       <label>supports_vision</label><select id="ef-vision" title="Whether the model can view images — unrecorded means the instance probes once on the first image and writes the verdict here (agent-cli ≥ 10.68.0)"><option value="">unrecorded (decided on first image)</option><option value="true">true</option><option value="false">false</option></select>
       <label>video_input</label><select id="ef-video" title="Whether the model takes video, and the request shape to send it in — not detected, only what you set here. video_url: data URI (verified against oMLX); file: LiteLLM Gemini/Vertex; input_video: llama.cpp (these two are taken from the servers' documentation, not verified against a live server) (agent-cli ≥ 10.180.0)"><option value="">not set (takes no video)</option><option value="video_url">video_url</option><option value="file">file</option><option value="input_video">input_video</option></select>
       <label>separate_media</label><input id="ef-separate" type="checkbox" title="The server cannot take images and video in one request — each request carries only the kind that came last (agent-cli ≥ 10.180.0)">

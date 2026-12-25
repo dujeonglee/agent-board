@@ -499,10 +499,39 @@ class TestDialectBinding:
         assert "xml_fc" in body["dialects"]
         assert "wire_formats" not in body
 
-    def test_models_view_does_not_say_which_dialects_have_no_grammar(self, tmp_path):
+    @staticmethod
+    def _dialects_without_grammar(tmp_path):
         _, _, c = _admin_client(tmp_path)
         body = c.get("/api/admin/endpoints/home/models").json()
-        assert "dialects_without_grammar" not in body
+        return body["dialects_without_grammar"]
+
+    def test_models_view_names_the_dialects_without_grammar(
+        self, tmp_path, monkeypatch
+    ):
+        from agent_cli import dialects
+
+        monkeypatch.setattr(
+            dialects, "has_grammar", lambda name: name != "native_fc", raising=False
+        )
+        assert self._dialects_without_grammar(tmp_path) == ["native_fc"]
+
+    def test_the_installed_agent_cli_says_native_fc_has_no_grammar(self, tmp_path):
+        dialects = pytest.importorskip("agent_cli.dialects")
+        if not hasattr(dialects, "has_grammar"):
+            pytest.skip("agent-cli < 10.193.0")
+        assert self._dialects_without_grammar(tmp_path) == ["native_fc"]
+
+    def test_an_older_agent_cli_names_no_dialect(self, tmp_path, monkeypatch):
+        from agent_cli import dialects
+
+        monkeypatch.delattr(dialects, "has_grammar", raising=False)
+        assert self._dialects_without_grammar(tmp_path) == []
+
+    def test_a_missing_agent_cli_names_no_dialect(self, monkeypatch):
+        import sys
+
+        monkeypatch.setitem(sys.modules, "agent_cli.dialects", None)
+        assert admin.list_dialects_without_grammar() == []
 
     def test_put_entry_with_binding_round_trips(self, tmp_path):
         _, models_json, c = _admin_client(tmp_path)

@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+NOTE = "Not used with native_fc — the server parses tool calls"
 DIM = "() => getComputedStyle(document.querySelector('#ef-grammar')).opacity !== '1'"
 
 
@@ -37,14 +38,48 @@ def _edit(page, model):
     ).click()
 
 
-def test_the_form_and_the_table_say_nothing_about_an_unused_grammar(board, browser):
+def test_a_dialect_without_grammar_dims_the_field_and_keeps_its_value(board, browser):
     page = _open_admin(
-        board, browser, {"m": {"dialect": "native_fc", "supports_grammar": True}}
+        board, browser, {"m": {"dialect": "json_fc", "supports_grammar": True}}
     )
+    note = page.locator("#ef-grammar-note")
+    cell = page.locator("#models-body tr td").nth(5)
+    try:
+        assert cell.inner_text() == "✓"
+        _edit(page, "m")
+        assert not page.evaluate(DIM) and note.is_hidden()
+
+        page.select_option("#ef-wire", "native_fc")
+        assert page.evaluate(DIM)
+        assert note.inner_text() == NOTE
+        assert page.locator("#ef-grammar").input_value() == "true"
+
+        page.select_option("#ef-wire", "json_fc")  # 되돌리면 다시 쓰이는 값이다
+        assert not page.evaluate(DIM) and note.is_hidden()
+
+        page.select_option("#ef-wire", "native_fc")
+        page.click("#entry-save")
+        page.wait_for_function(
+            "document.querySelectorAll('#models-body tr td')[5].textContent === '–'"
+        )
+        assert cell.get_attribute("title") == NOTE
+        saved = json.loads(board.cfg.models_json.read_text())
+        entry = saved["endpoints"]["home"]["models"]["m"]
+        assert (entry["dialect"], entry["supports_grammar"]) == ("native_fc", True)
+
+        _edit(page, "m")  # 열 때부터 흐리다
+        assert page.evaluate(DIM) and note.inner_text() == NOTE
+    finally:
+        page.close()
+
+
+def test_a_model_without_a_dialect_keeps_its_grammar_value(board, browser):
+    """바인딩이 없는 모델은 아직 방언이 없다 — 문법이 있다고도 없다고도 하지 않는다."""
+    page = _open_admin(board, browser, {"m": {"supports_grammar": True}})
     try:
         assert page.locator("#models-body tr td").nth(5).inner_text() == "✓"
         _edit(page, "m")
         assert not page.evaluate(DIM)
-        assert "Not used with" not in page.locator("#entry-dlg").inner_text()
+        assert page.locator("#ef-grammar-note").is_hidden()
     finally:
         page.close()

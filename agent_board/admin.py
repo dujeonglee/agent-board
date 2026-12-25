@@ -664,6 +664,17 @@ def list_dialect_names() -> list[str]:
     return list_names()
 
 
+def list_dialects_without_grammar() -> list[str]:
+    """디코딩 문법이 없는 방언(호출을 서버가 파싱한다)의 이름 — 이 방언에 묶인 모델에는 ``supports_grammar`` 가
+    쓰이지 않는다. ``has_grammar`` 가 없는 agent-cli(< 10.193.0)와 미설치면 빈 목록.
+    """
+    try:
+        from agent_cli.dialects import has_grammar, list_names
+    except ImportError:
+        return []
+    return [name for name in list_names() if not has_grammar(name)]
+
+
 # ── capability 자동 탐지 (agent-cli 재사용) ──────────────────────
 
 
