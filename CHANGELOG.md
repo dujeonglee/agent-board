@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.62.2] - 2026-12-25
+
+> **Posts no longer go missing or get mixed up when the board is busy on Python 3.12 or later.** `board.db` and agent-cli
+> are unchanged.
+
+### Fixed
+
+- The board shares one SQLite connection between its threads. On Python 3.12 or later, a query from one thread could land
+  in the middle of another thread's read, so an existing post read as missing, another post came back in its place, or
+  the call failed with `InterfaceError`. Every `Store` call now finishes its query, read and commit under one lock.
+
 ## [1.62.1] - 2026-12-24
 
 > **같은 초에 연 두 방이 모두 열린다 — 세션 번호는 그 글의 작업 폴더 안에서만 뜻이 있다.** `board.db` 는 보드가 뜰 때
