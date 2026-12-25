@@ -4,11 +4,12 @@
 (function () {
   "use strict";
   const $root = document.getElementById("draft");
-  // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, endpoint, model, thinking, prompt, to}]} 에
+  // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, models: [{endpoint, model, thinking,
+  // angle}], ends, prompt, to}]} 에
   // 초안에만 있는 writer(프롬프트를 쓰는 모델 {endpoint, model, thinking}) 하나 — Create 가 흐름에 옮기지 않는다
   let D = null;
   // 서버·모델 고르기는 흐름 고치기 화면과 함께 쓴다(flow-pick.js) — 기본 서버·모델은 FlowPick.def()
-  const { esc, pickList, options, picker } = window.FlowPick;
+  const { esc, pickList, options, picker, edit } = window.FlowPick;
   let saved = { check: null, picture: "" };
   const prev = new Map(); // 단계 객체 → Write 전의 글(Undo 한 번), 저장하지 않는다
   const writing = new Set(); // 프롬프트를 쓰는 중인 단계 객체
@@ -18,7 +19,7 @@
   let timer = null;
   let saving = Promise.resolve();
   function body() {
-    // 사람 단계에는 서버·모델·사고·프롬프트가 없다
+    // 사람 단계에는 모델 줄·프롬프트가 없다(`ends` 는 모델이 여럿일 때만 있다)
     return {
       name: D.name,
       rules: D.rules,
@@ -26,7 +27,7 @@
       steps: D.steps.map((s) =>
         s.by === "human"
           ? { name: s.name, by: "human", to: s.to }
-          : { name: s.name, by: "model", endpoint: s.endpoint, model: s.model, thinking: s.thinking, prompt: s.prompt, to: s.to }
+          : { name: s.name, by: "model", models: s.models, ends: s.ends, prompt: s.prompt, to: s.to }
       ),
     };
   }
@@ -165,19 +166,17 @@
     });
   }
 
-  // 모델 단계의 서버·모델·사고 — 없으면 위 단계의 것, 첫 단계면 기본
+  // 모델 단계의 모델 줄 — 없으면 위 단계의 첫 줄(관점은 빼고), 첫 단계면 기본
   function inherit(i) {
     const s = D.steps[i];
-    if (s.endpoint && s.model) return;
-    const above = D.steps.slice(0, i).reverse().find((p) => p.by === "model" && p.model);
-    const from = above || { ...window.FlowPick.def(), thinking: "off" };
-    s.endpoint = from.endpoint;
-    s.model = from.model;
-    s.thinking = from.thinking || "off";
+    if (s.models.length) return;
+    const above = D.steps.slice(0, i).reverse().find((p) => p.by === "model" && p.models.length);
+    const from = above ? above.models[0] : { ...window.FlowPick.def(), thinking: "off" };
+    s.models = [{ endpoint: from.endpoint, model: from.model, thinking: from.thinking || "off" }];
   }
 
   function newStep(i) {
-    const s = { name: "", by: "model", endpoint: "", model: "", thinking: "off", prompt: "", to: [] };
+    const s = { name: "", by: "model", models: [], prompt: "", to: [] };
     D.steps.splice(i, 0, s);
     inherit(i);
   }
@@ -185,7 +184,9 @@
   // ── 고침 ──
   document.addEventListener("input", (e) => {
     const t = e.target;
-    if (t.dataset.f) {
+    if (t.dataset.angle !== undefined) {
+      edit(D.steps, t);
+    } else if (t.dataset.f) {
       D[t.dataset.f] = t.value;
     } else if (t.dataset.k) {
       const s = D.steps[+t.dataset.s];
@@ -212,20 +213,13 @@
       const j = s.to.indexOf(t.value);
       if (t.checked && j < 0) s.to.push(t.value);
       if (!t.checked && j >= 0) s.to.splice(j, 1);
-    } else if (t.dataset.pick) {
-      const s = D.steps[+t.dataset.pick];
-      const c = pickList(s)[+t.value];
-      if (c) {
-        s.endpoint = c.endpoint;
-        s.model = c.model;
-      }
+    } else if (t.dataset.pick || t.dataset.think) {
+      edit(D.steps, t);
     } else if (t.dataset.writer !== undefined) {
       const c = pickList(D.writer)[+t.value];
       if (c) D.writer = { ...D.writer, endpoint: c.endpoint, model: c.model };
     } else if (t.dataset.writerThink !== undefined) {
       D.writer.thinking = t.checked ? "on" : "off";
-    } else if (t.dataset.think) {
-      D.steps[+t.dataset.think].thinking = t.checked ? "on" : "off";
     } else if (t.dataset.k === "name") {
       // 이름이 바뀌면 갈 곳 체크만 다시 그린다 — 전체를 다시 그리면 사용자가 옮겨 간 칸의 커서를 빼앗는다
       fixBacks();
@@ -240,7 +234,7 @@
   });
 
   document.addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-act],[data-who],[data-mv],[data-rm],[data-gen],[data-undo]");
+    const t = e.target.closest("[data-act],[data-who],[data-mv],[data-rm],[data-gen],[data-undo],[data-model-add],[data-model-del]");
     if (!t || !$root.contains(t)) return;
     const a = t.dataset.act;
     // 시작 화면의 버튼 — 초안이 아직 없다(D 가 없다)
@@ -257,7 +251,9 @@
       }
       return showPresets();
     }
-    if (t.dataset.who) {
+    if (t.dataset.step) {
+      edit(D.steps, t);
+    } else if (t.dataset.who) {
       const i = +t.dataset.who;
       D.steps[i].by = t.dataset.v;
       if (t.dataset.v === "model") inherit(i);
@@ -353,7 +349,7 @@
       D.steps.forEach((s) => {
         s.to = Array.isArray(s.to) ? s.to : [];
         s.prompt = s.prompt || "";
-        s.thinking = s.thinking || "off";
+        s.models = Array.isArray(s.models) ? s.models : [];
       });
       saved = { check: got.check, picture: got.picture };
       const fresh = !D.writer;
@@ -393,12 +389,12 @@
   function startBlank() {
     D = { name: "", rules: "", writer: { ...window.FlowPick.def(), thinking: "off" }, steps: [] };
     newStep(0);
-    D.steps.push({ name: "decide", by: "human", to: [] });
+    D.steps.push({ name: "decide", by: "human", models: [], to: [] });
     render();
     saveNow();
   }
 
-  // 프리셋에서 — 이름은 프리셋 이름, 모델 단계마다 보드의 기본 서버·모델(빈 초안의 첫 단계와 같은 규칙), 나머지는 그대로
+  // 프리셋에서 — 이름은 프리셋 이름, 모델 줄마다 보드의 기본 서버·모델(빈 초안의 첫 단계와 같은 규칙), 나머지는 그대로
   function startPreset(p) {
     const DEFAULT = window.FlowPick.def();
     D = {
@@ -407,13 +403,12 @@
       writer: { ...DEFAULT, thinking: "off" },
       steps: p.flow.steps.map((s) =>
         s.by === "human"
-          ? { name: s.name, by: "human", to: s.to || [] }
+          ? { name: s.name, by: "human", models: [], to: s.to || [] }
           : {
               name: s.name,
               by: "model",
-              endpoint: DEFAULT.endpoint,
-              model: DEFAULT.model,
-              thinking: s.thinking || "off",
+              models: s.models.map((m) => ({ ...m, ...DEFAULT, thinking: m.thinking || "off" })),
+              ends: s.ends,
               prompt: s.prompt || "",
               to: s.to || [],
             }
