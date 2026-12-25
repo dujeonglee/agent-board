@@ -168,6 +168,11 @@ def _dir_size(d: Path) -> int:
     return total
 
 
+def work_paths(workspace: Path) -> list[str]:
+    """작업 폴더에서 대화(`.agent-cli`)만 뺀 전부 — 맨 위의 이름들. 폴더가 없으면 OSError."""
+    return sorted(p.name for p in workspace.iterdir() if p.name != ".agent-cli")
+
+
 def plan_paths(src_ws: Path, paths: list[str]) -> tuple[int, int]:
     """복사될 ``(파일 수, 바이트 합)`` — :func:`clone_paths` 와 **같은 규칙**으로 센다
     (v1.42.0): 사이드카 이름(``_SIDECAR_EXCLUDE``)은 어느 깊이에서든 뺀다, 없는 rel 은

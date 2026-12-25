@@ -221,6 +221,15 @@ class Store:
             )
             self._conn.commit()
 
+    def release(self, post_id: str, topic: str, knobs: dict) -> None:
+        """흐름의 방을 보통 글로 — 소속을 떼고 제목과 노브를 바꾼다."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE posts SET flow = NULL, topic = ?, knobs = ? WHERE post_id = ?",
+                (topic, json.dumps(dict(knobs)), post_id),
+            )
+            self._conn.commit()
+
     def set_force_active(self, post_id: str, enabled: bool) -> None:
         with self._lock:
             self._conn.execute(

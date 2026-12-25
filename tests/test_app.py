@@ -1890,3 +1890,107 @@ class TestPortField:
         self._live(cfg, store, post_id, 50123)
         (row,) = c.get("/api/posts").json()
         assert (row["status"], row["port"]) == ("running", 50123)
+
+
+BUILD_ROOM = {"name": "t", "step": "build", "entrant": "A", "case": 3}
+
+
+class TestWorkingFolder:
+    """v1.67.0: 흐름이 쓰는 셋 — 대화만 뺀 복제, 그 수와 크기, 흐름의 방을 보통 글로."""
+
+    @staticmethod
+    def _source(cfg, store):
+        post = store.create_post(topic="source")
+        ws = cfg.workspace_for(post.post_id)
+        (ws / "src").mkdir(parents=True)
+        (ws / "src" / "main.py").write_text("print('hi')")
+        (ws / ".env").write_text("A=1")
+        talk = ws / ".agent-cli" / "sessions" / "1"
+        talk.mkdir(parents=True)
+        (talk / "history.jsonl").write_text("{}\n")
+        return post.post_id
+
+    @staticmethod
+    def _names(ws):
+        return sorted(p.relative_to(ws).as_posix() for p in ws.rglob("*"))
+
+    def _clone(self, c, **body):
+        body = {"topic": "x", "knobs": {"model": "m"}, **body}
+        return c.post("/api/posts", json=body)
+
+    def test_clone_files_copies_everything_but_the_conversation(self, tmp_path):
+        cfg, store, c = _client(tmp_path)
+        src = self._source(cfg, store)
+        assert c.get(f"/api/posts/{src}/files").json() == {"files": 2, "bytes": 14}
+        flow = {**BUILD_ROOM, "since": 7}
+        r = self._clone(c, clone_from=src, clone_files=True, flow=flow)
+        assert r.status_code == 200 and r.json()["flow"] == flow
+        new = r.json()["post_id"]
+        snap = _wait_clone(c, new)
+        assert (snap["state"], snap["files_total"], snap["bytes_total"]) == (
+            "done",
+            2,
+            14,
+        )
+        assert self._names(cfg.workspace_for(new)) == [".env", "src", "src/main.py"]
+        assert store.get(new).session_id is None
+
+    def test_an_empty_folder_is_copied_too_and_a_missing_one_fails(self, tmp_path):
+        cfg, store, c = _client(tmp_path)
+        src = store.create_post(topic="empty").post_id
+        cfg.workspace_for(src).mkdir(parents=True)
+        new = self._clone(c, clone_from=src, clone_files=True).json()["post_id"]
+        assert _wait_clone(c, new)["state"] == "done"
+        cfg.workspace_for(src).rmdir()
+        assert c.get(f"/api/posts/{src}/files").status_code == 404
+        new = self._clone(c, clone_from=src, clone_files=True).json()["post_id"]
+        assert _wait_clone(c, new)["state"] == "failed"
+        assert store.get(new) is None
+
+    def test_clone_files_needs_a_source_and_no_paths(self, tmp_path):
+        cfg, store, c = _client(tmp_path)
+        src = self._source(cfg, store)
+        assert self._clone(c, clone_files=True).status_code == 400
+        both = {"clone_from": src, "clone_files": True, "clone_paths": ["src"]}
+        assert self._clone(c, **both).status_code == 400
+        assert c.get("/api/posts/nope/files").status_code == 404
+
+    def test_a_room_without_since_keeps_its_four_keys(self, tmp_path):
+        _cfg, _store, c = _client(tmp_path)
+        assert self._clone(c, flow=BUILD_ROOM).json()["flow"] == BUILD_ROOM
+
+    def test_release_makes_a_room_of_a_flow_an_ordinary_post(
+        self, tmp_path, monkeypatch
+    ):
+        cfg, store, c = _client(tmp_path)
+        knobs = {"model": "m", "auto_approve": True}
+        room = store.create_post(topic="t #3 build", knobs=knobs, flow=BUILD_ROOM)
+        store.set_session_id(room.post_id, "1")
+        ws = cfg.workspace_for(room.post_id)
+        (ws / ".agent-cli").mkdir(parents=True)
+        (ws / "tmp").mkdir()
+        for name in ("STEP.md", "main.py", "tmp/n.md", ".agent-cli/x"):
+            (ws / name).write_text("x")
+        stopped = []
+
+        def stop_instance(workspace, session_id, *, wait_s=0.0):
+            stopped.append((session_id, store.get(room.post_id).flow))
+
+        monkeypatch.setattr("agent_board.instances.stop_instance", stop_instance)
+        url = f"/api/posts/{room.post_id}/release"
+        r = c.post(url, json={"topic": "Fix it"})
+        assert r.status_code == 200 and "flow" not in r.json()
+        post = store.get(room.post_id)
+        assert (post.topic, post.flow, post.session_id) == ("Fix it", None, "1")
+        assert post.knobs == {"model": "m", "auto_approve": False}
+        assert stopped == [("1", BUILD_ROOM)]  # 방을 내린 뒤에 소속을 뗀다
+        assert self._names(ws) == [
+            ".agent-cli",
+            ".agent-cli/x",
+            "main.py",
+            "tmp",
+            "tmp/n.md",
+        ]
+        assert c.post(url, json={"topic": "x"}).status_code == 409
+        r = c.post("/api/posts/nope/release", json={"topic": "x"})
+        assert r.status_code == 404
