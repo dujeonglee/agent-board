@@ -7,6 +7,8 @@ the workspace is derived from it (not stored). session_id is nullable, per works
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 
 import pytest
 
@@ -318,3 +320,89 @@ class TestSessionIdPerPost:
         after = list(conn.iterdump())
         conn.close()
         assert after == before  # 열 더하기·model_id 옮기기까지 모두 되돌아간다
+
+
+class TestStoreAcrossThreads:
+    """이벤트 루프·실행기 스레드·복제 스레드가 ``Store`` 하나(연결 하나)를 함께 쓴다."""
+
+    def test_reads_stay_whole_while_other_threads_use_the_store(self, store):
+        ids = [store.create_post(topic=f"t{i}").post_id for i in range(20)]
+        wrong = {"none": 0, "other": 0, "list": 0, "error": 0}
+        end = time.monotonic() + 1.5
+
+        def get(post_id):
+            post = store.get(post_id)
+            if post is None:
+                wrong["none"] += 1
+            elif post.post_id != post_id:
+                wrong["other"] += 1
+
+        def get_and_write(post_id):
+            get(post_id)
+            store.set_session_id(post_id, "S1")
+
+        def list_all(_):
+            if len(store.list_posts()) != len(ids):
+                wrong["list"] += 1
+
+        def repeat(call, post_id):
+            while time.monotonic() < end:
+                try:
+                    call(post_id)
+                except Exception:
+                    wrong["error"] += 1
+
+        threads = [
+            threading.Thread(target=repeat, args=args)
+            for args in ((get, ids[0]), (get_and_write, ids[1]), (list_all, None))
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert wrong == {"none": 0, "other": 0, "list": 0, "error": 0}
+
+    def test_every_store_call_holds_the_lock(self, store):
+        """연결에 손대는 순간마다(실행·읽기·커밋·닫기) 락이 잡혀 있다 — 모든 Python 버전에서 같은 결과."""
+        store._conn.execute("CREATE TABLE schedules (post_id TEXT)")
+        store._conn.execute("INSERT INTO schedules VALUES ('p')")
+        store._conn.commit()
+        unlocked, touched = [], set()
+
+        class Watch:
+            """연결과 그 커서의 대역 — 불릴 때마다 락을 본다."""
+
+            def __init__(self, real):
+                self._real = real
+
+            def _see(self, name):
+                touched.add(name)
+                if not store._lock.locked():
+                    unlocked.append(name)
+
+            def __getattr__(self, name):
+                def call(*args):
+                    self._see(name)
+                    result = getattr(self._real, name)(*args)
+                    return Watch(result) if name == "execute" else result
+
+                return call
+
+            def __iter__(self):
+                self._see("iter")
+                return iter(self._real.fetchall())
+
+        store._conn = Watch(store._conn)
+        pid = store.create_post(topic="t").post_id
+        store.set_session_id(pid, "S1")
+        store.set_knobs(pid, {"model": "m"})
+        store.set_endpoint(pid, "home")
+        store.set_force_active(pid, True)
+        store.touch_opened(pid)
+        assert store.get(pid).session_id == "S1"
+        assert len(store.list_posts()) == len(store.force_active_posts()) == 1
+        assert len(store.drain_legacy_schedules()) == 1
+        store.delete(pid)
+        store.close()
+        assert touched == {"execute", "fetchone", "fetchall", "iter", "commit", "close"}
+        assert unlocked == []
