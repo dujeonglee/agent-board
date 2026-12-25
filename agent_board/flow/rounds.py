@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from agent_board.flow.definition import VOTE, entrants, from_party, limit
+from agent_board.flow.definition import HUMAN, VOTE, entrants, from_party, limit
 
 NOTE, PART, BALLOT = "note", "part", "vote"  # 건을 움직이지 않는 사건의 종류
 
@@ -23,6 +23,16 @@ def kind(event: dict) -> str:
 def voted_for(event: dict) -> str:
     """표 하나가 누구에게 갔는가 — 엔진이 사건의 이름 끝에 적은 참가자."""
     return event["name"].split(" ")[2]
+
+
+PICKED = "Picked: "  # 사람이 고른 `send` 사건의 글의 첫머리 — 뒤에 참가자의 이름
+
+
+def picked(event: dict) -> str | None:
+    """방문을 끝낸 사건이 사람의 `pick` 이면 고른 참가자 — 첫 줄은 엔진이 적은 것이다."""
+    if event["by"] != HUMAN or kind(event) != "send":
+        return None
+    return event["note"].splitlines()[0].removeprefix(PICKED).rstrip(".")
 
 
 def moved(event: dict) -> bool:
@@ -74,6 +84,44 @@ def rounds(stay: list[dict]) -> list[Round]:
         elif kind(e) == BALLOT:
             out[-1].votes[from_party(e["by"])[1]] = e
     return out
+
+
+# ── 글의 작업 폴더에서 시작한 건 — "지금의 폴더" 하나를 갖고, 방은 그 복사본에서 시작한다 ──
+
+
+def since(order: list[str], step: str, events: list[dict]) -> int:
+    """건이 ``step`` 에 마지막으로 **앞으로** 들어온 사건의 id — 없으면 0(첫 단계의 시작, 뒤로만 온 단계).
+
+    그 단계의 방이 어느 복사본인가다: 앞으로 들어오면 값이 바뀌고(새 방), 뒤로 오거나 한 방문의 바퀴 사이에서는 그대로다
+    (있던 방). ``order`` 는 정의의 단계 이름들."""
+    at = order.index(step)
+    for e in reversed(events):
+        if e["to_state"] == step and order.index(e["from_state"]) < at:
+            return e["id"]
+    return 0
+
+
+def _sender(stay: list[dict]) -> str | None:
+    """방문을 끝낸 `send` 가 파일을 넘기는 참가자 — 머지와 사람 단계는 글만 넘긴다(None).
+
+    정의를 보지 않고 사건만으로 가른다 — 흐름 고치기가 단계의 모델 수나 끝내는 법을 바꿔도 지난 방문의 뜻은 그대로다."""
+    end = stay[-1]
+    if kind(end) != "send":
+        return None
+    if any(kind(e) == PART for e in stay):
+        return picked(end) or rounds(stay)[-1].agreed()
+    return None if end["by"] == HUMAN else from_party(end["by"])[1]
+
+
+def files_at(order: list[str], events: list[dict]) -> tuple[str, str, int] | None:
+    """지금의 폴더인 방 — (단계, 참가자, 그때의 :func:`since`). 아직 파일을 넘긴 단계가 없으면 None(고른 글)."""
+    for stay in reversed(visits(events)[:-1]):
+        who = _sender(stay)
+        if who:
+            end = stay[-1]
+            before = [e for e in events if e["id"] < end["id"]]
+            return end["from_state"], who, since(order, end["from_state"], before)
+    return None
 
 
 @dataclass

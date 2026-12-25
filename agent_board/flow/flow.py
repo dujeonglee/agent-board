@@ -4,7 +4,7 @@
 **단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다. 곳이 하나면 그곳, 여럿이면 보내는 쪽이 적는다.**
 
 - 건의 상태 = 단계 이름 또는 `closed`. 새 건은 첫 단계의 차례다.
-- 명령: `new FILE`(사람만, 새 건), `send [<step>] FILE`(그 단계의 차례인 쪽 — 모델 단계의 방 또는 사람 단계의 사람),
+- 명령: `new [<post>] FILE`(사람만, 새 건 — 글을 주면 방은 그 글의 작업 폴더의 복사본에서 시작한다), `send [<step>] FILE`(그 단계의 차례인 쪽 — 모델 단계의 방 또는 사람 단계의 사람),
   `accept`(사람만, 마지막 단계에서, 건을 닫는다), `drop FILE`(사람만, 어느 상태에서든, 건을 닫는다),
   `note FILE`(사람만, 닫히지 않은 건에 의견 하나 — 건은 그 자리에 있다).
 - 사건 하나 = 명령 하나: `"<상태> send|accept|drop|note"`, 누가(단계 이름 또는 `human`), 어디서 어디로, 글.
@@ -48,11 +48,15 @@ from agent_board.flow.rounds import (
     BALLOT,
     NOTE,
     PART,
+    PICKED,
     Round,
     Turn,
+    files_at,
     kind,
     moved,
+    picked,
     rounds,
+    since,
     turn,
     visit,
     visits,
@@ -72,6 +76,21 @@ COMMON = HERE / "common.md"  # 모든 방의 STEP.md 에 붙는 공통 글
 SEVERAL = {  # 모델이 여럿인 단계의 방에만 더 붙는 글 — 끝내는 법마다
     MERGE: HERE / "several.md",
     VOTE: HERE / "vote.md",
+}
+
+
+# `common.md` 의 두 문장(방의 폴더가 무엇인가, 무엇이 다음 단계로 가나) — 글에서 시작한 건은 파일도 넘어가므로 다르다.
+FOLDER = "This room's folder is yours alone, and it is removed when the task closes."
+FOLDER_COPY = (
+    "This room's folder holds a copy of the task's files, and it is yours alone. "
+    "Work on the files here."
+)
+PASSES = "Other than that, only what you send with `flow send` passes between steps."
+PASSES_COPY = {  # 단계의 끝내는 법(모델이 하나면 "") → 문장
+    "": "When you send, the next step starts from a copy of this folder as you leave it.",
+    VOTE: "The step after this one starts from a copy of the folder of the result that is chosen.",
+    MERGE: "Changes you make here stay here: other than the shared folder, "
+    "only what you send with `flow send` passes on.",
 }
 
 
@@ -97,6 +116,7 @@ if _why:
 STEPS = FLOW["steps"]
 STEP = {s["name"]: s for s in STEPS}
 INDEX = {s["name"]: i for i, s in enumerate(STEPS)}
+ORDER = list(INDEX)
 LAST = STEPS[-1]["name"]
 SHARED = (
     DIR / SHARED_DIR
@@ -235,14 +255,16 @@ def record_share(case: dict, note: str, voted: str = "") -> None:
 
 
 def cmd_new(args: list[str]) -> None:
-    """A new task (human only): FILE's text is its body, its first line the title. Prints its number."""
+    """A new task (human only): FILE's text is its body, its first line the title. Prints its number.
+    With a post's id, the task's rooms start from copies of that post's folder."""
     if ACTOR != HUMAN:
         die("only a person starts a task (FLOW_STEP=human)")
-    if len(args) != 1:
-        die("usage: flow new FILE")
-    body = body_of(args[0])
+    if len(args) not in (1, 2):
+        die("usage: flow new [<post>] FILE")
+    *post, file = args
+    body = body_of(file)
     title = body.splitlines()[0].lstrip("#").strip()
-    print(LEDGER.new_case(STEPS[0]["name"], title, body))
+    print(LEDGER.new_case(STEPS[0]["name"], title, body, *post))
 
 
 def case_on_turn() -> dict:
@@ -305,16 +327,6 @@ def one_of(state: str, who: str) -> None:
         die(f"{state} has {', '.join(names)}")
 
 
-PICKED = "Picked: "  # 사람이 고른 `send` 사건의 글의 첫머리 — 뒤에 참가자의 이름
-
-
-def picked(event: dict) -> str | None:
-    """방문을 끝낸 사건이 사람의 `pick` 이면 고른 참가자 — 첫 줄은 엔진이 적은 것이다."""
-    if event["by"] != HUMAN or kind(event) != "send":
-        return None
-    return event["note"].splitlines()[0].removeprefix(PICKED).rstrip(".")
-
-
 def cmd_pick(args: list[str]) -> None:
     """End a vote step with one model's latest result (human only) — the task goes on with it."""
     case = case_now()
@@ -349,7 +361,25 @@ def cmd_accept(args: list[str]) -> None:
         die(
             f"case #{case['n']} is at {case['state']}; only the last step ({LAST}) accepts"
         )
-    record(case, "accept", CLOSED, "Accepted.")
+    n, state = case["n"], case["state"]
+    with writing(case):
+        # 지금의 폴더인 방이 있으면 결과로 남긴다 — 보통 글로 바꾸는 것은 인스턴스의 바퀴다(`flow result`)
+        if LEDGER.files(n) and files_at(ORDER, LEDGER.events(n)):
+            LEDGER.set_result(n, "")
+        LEDGER.add(n, ACTOR, f"{state} accept", state, CLOSED, "Accepted.")
+    print(f"case #{n}: {state} accept — now {CLOSED}")
+
+
+def cmd_result(args: list[str]) -> None:
+    """The post an accepted task's files became (the flow's instance reports it); no POST: the room was gone."""
+    case = case_now()
+    if ACTOR != HUMAN:
+        die("only the flow's instance reports a result (FLOW_STEP=human)")
+    if len(args) > 1:
+        die("usage: flow result [<post>]")
+    if case["n"] not in LEDGER.unkept():
+        die(f"case #{case['n']} has no result to report")
+    LEDGER.set_result(case["n"], args[0] if args else None)
 
 
 def cmd_drop(args: list[str]) -> None:
@@ -377,6 +407,18 @@ def cmd_note(args: list[str]) -> None:
 
 
 # ── 읽기 ───────────────────────────────────────────────────────────────
+
+
+def files_of(n: int, events: list[dict]) -> dict | None:
+    """글에서 시작한 건의 파일 — 고른 글, 지금의 폴더인 방(아직 고른 글이면 None), 결과인 글. 빈 방에서 시작했으면 None."""
+    row = LEDGER.files(n)
+    if row is None:
+        return None
+    at = files_at(ORDER, events)
+    return {
+        **row,
+        "at": at and dict(zip(("step", "entrant", "since"), at, strict=True)),
+    }
 
 
 def noted(events: list[dict]) -> bool:
@@ -478,7 +520,8 @@ def cmd_step_text(_args) -> None:
     if not MODELS:
         die("step-text is for a model step's room (FLOW_STEP)")
     several = len(MODELS) > 1
-    ends = STEP[ACTOR].get("ends")
+    ends = STEP[ACTOR].get("ends", "")
+    copied = CASE is not None and LEDGER.files(CASE) is not None
     places = goes(ACTOR)
     head = "the task then goes to"
     if ends == VOTE:
@@ -499,7 +542,11 @@ def cmd_step_text(_args) -> None:
         *([f"## Your angle\n\n{angle}"] if angle else []),
         f"## Your commands\n\n| command | {head} |\n|---|---|\n{rows}",
         Template(COMMON.read_text(encoding="utf-8"))
-        .substitute(shared=str(SHARED))
+        .substitute(
+            shared=str(SHARED),
+            folder=FOLDER_COPY if copied else FOLDER,
+            passes=PASSES_COPY[ends] if copied else PASSES,
+        )
         .strip(),
         *([several_text(ends)] if several else []),
     ]
@@ -528,6 +575,11 @@ def cmd_view(_args) -> None:
         # 의견 칩은 열린 건에만 — 닫힌 건(done)은 쌓이기만 하니 그 사건을 읽지 않는다
         events = LEDGER.events(c["n"])
         out = {**brief(c), "noted": noted(events)}
+        files = files_of(c["n"], events)
+        if files:
+            # 단계마다 지금 맞는 방의 `since` — 그 밖의 방은 바퀴가 지운다
+            fresh = {s: since(ORDER, s, events) for s in ORDER}
+            out["files"] = {**files, "since": fresh}
         if len(step.get("models", [])) > 1:
             now = turn(step, events)
             # 지금 낼 것을 낸 참가자들, 남은 참가자에게 `next` 가 하는 말
@@ -563,6 +615,13 @@ def cmd_view(_args) -> None:
             s["by"] == HUMAN or c.get("pick", False) for s in steps for c in s["cases"]
         ),
     }
+    unkept = LEDGER.unkept()
+    if unkept:  # Accept 했고 그 방을 아직 보통 글로 바꾸지 않은 건
+        view["accepted"] = [
+            {**brief(c), "files": files_of(c["n"], LEDGER.events(c["n"]))}
+            for c in cases
+            if c["n"] in unkept
+        ]
     print(json.dumps(view))
 
 
@@ -610,6 +669,9 @@ def cmd_view_case(_args) -> None:
         "accept": human and state == LAST,
         "closed": state == CLOSED,
     }
+    files = files_of(case["n"], events)
+    if files:
+        view["files"] = files
     ballots = [s for s in STEPS if s.get("ends") == VOTE]
     if ballots:
         found = [votes_of(s, state, events) for s in ballots]
@@ -635,6 +697,7 @@ VERBS = {
     "accept": cmd_accept,
     "drop": cmd_drop,
     "note": cmd_note,
+    "result": cmd_result,
 }
 
 
@@ -653,7 +716,7 @@ def main() -> None:
     for name, (_f, _n, use) in READERS.items():
         print(f"  flow {name} {use}".rstrip(), file=sys.stderr)
     print(
-        "  flow new FILE | send [<step>] FILE | vote <model> FILE | pick <model> | accept | drop FILE | note FILE",
+        "  flow new [<post>] FILE | send [<step>] FILE | vote <model> FILE | pick <model> | accept | drop FILE | note FILE",
         file=sys.stderr,
     )
     print(
