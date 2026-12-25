@@ -2,9 +2,10 @@
 `python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>` — 보드가 띄운다.
 
 한 프로세스가 둘을 함께 돈다.
-- 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고, 방이 일하는 중이면 기다리고,
-  아니면 모델 단계의 차례인 가장 오래된 건(`flow todo` 의 첫 줄)의 방을 (없으면 만들어) 깨운다. 한 번에 방
-  하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
+- 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
+  단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 아직 보내지 않았고 그 서버에서 일하는 방이 없는
+  것을 서버마다 하나씩 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
+  한 번에 방 하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`, 새 일 `POST /task`,
   사람의 결정 `POST /case/<n>/send|accept|drop|note`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
   바깥의 검토자는 JSON 으로: `GET /api/case/<n>`, `POST /api/case/<n>/send|note` — 판정은 폼과 같은 `decide` 하나,
@@ -37,7 +38,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from agent_board import osdep
-from agent_board.flow.definition import FLOW_FILE, HUMAN, is_note, picture
+from agent_board.flow.definition import (
+    FLOW_FILE,
+    HUMAN,
+    entrants,
+    from_party,
+    is_note,
+    is_part,
+    party,
+    picture,
+    room_title,
+)
 from agent_board.flow.dispatch import (
     WAKE,
     Refused,
@@ -66,8 +77,22 @@ REFRESH_SECONDS = 5
 WAKE_GRACE_SECONDS = 10
 
 
+Key = tuple[int, str, str]  # (건, 단계, 참가자) — 흐름의 방 하나
+
+
 class EngineError(Exception):
     """엔진이 거절했거나 실패했다 — 글은 엔진의 문장."""
+
+
+def key_of(room_: dict) -> Key:
+    return room_["case"], room_["step"], room_["entrant"]
+
+
+def label(key: Key, models: dict[str, dict]) -> str:
+    """바퀴의 문장과 방의 제목에 쓰는 이름(:func:`definition.room_title`)."""
+    n, step, entrant = key
+    who = {"case": n, "step": step, "entrant": entrant}
+    return room_title(who, {"models": models[step]})
 
 
 class Instance:
@@ -79,9 +104,9 @@ class Instance:
         self.sentence = "Starting"
         self.stop_note = ""  # Stop 이 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
         self.wake = threading.Event()
-        # 이 인스턴스가 깨운 (건, 단계) → 깨운 때(monotonic). 메모리에만 — 인스턴스가 다시 뜨면 한 번 더 깨운다.
-        # 건이 그 단계를 떠나면 지우고, Start 는 모두 지운다(명세 7-4)
-        self.woke: dict[tuple[int, str], float] = {}
+        # 이 인스턴스가 깨운 방 → 깨운 때(monotonic). 메모리에만 — 인스턴스가 다시 뜨면 한 번 더 깨운다.
+        # 그 참가자가 보냈거나 건이 그 단계를 떠나면 지우고, Start 는 모두 지운다(명세 7-4)
+        self.woke: dict[Key, float] = {}
         self.woke_lock = (
             threading.Lock()
         )  # 바퀴(지움·더함)와 Start(모두 지움)가 함께 고친다
@@ -97,57 +122,63 @@ class Instance:
             raise EngineError(out.stderr.strip().removeprefix("flow: "))
         return json.loads(out.stdout)
 
-    def marks(self, here: list[dict], at: dict[int, str]) -> tuple[dict, dict]:
-        """사람이 볼 방 둘 — (답을 기다리는 방, 보내지 않고 끝난 방), 각각 건 번호 → 글 id. ``at`` 은 열린 건의 단계.
+    def look(self, here: list[dict], view: dict) -> dict:
+        """열린 건의 방들이 사람에게 어떻게 보이는가 — ``waiting``(답을 기다리는 방)·``ended``(보내지 않고 끝난 방)는 건 번호
+        (문자열) → 그 방의 글 id(여럿이면 첫 참가자의 것), ``entrants`` 는 모델이 여럿인 단계의 건 번호 → 참가자마다 지금
+        무엇을 하는가의 한 줄.
 
-        답을 기다리는 방(7-2)이 먼저다 — 한 건에 둘이 함께 오지 않는다. 끝난 방(7-4)은 이 인스턴스가 깨웠고, 유예가
-        지났고, working 이 아니고, 건이 아직 그 단계에 있는 방이다."""
+        답을 기다리는 방(7-2)이 먼저다. 끝난 방(7-4)은 이 인스턴스가 깨웠고, 유예가 지났고, working 이 아니고, 아직 보내지
+        않은 방이다."""
         now = time.monotonic()
         with self.woke_lock:
             woke = dict(self.woke)
-        waiting, ended = {}, {}
-        for r in here:
-            n, step = r["case"], r["step"]
-            if at.get(n) != step:
-                continue
-            if r.get("awaiting_input"):
-                waiting[n] = r["post_id"]
-            elif (
-                r["status"] != "working"
-                and (n, step) in woke
-                and now - woke[(n, step)] >= WAKE_GRACE_SECONDS
-            ):
-                ended[n] = r["post_id"]
-        return waiting, ended
-
-    def mark_of(self, n: int, step: str) -> str:
-        """건 화면의 표시 — 그 건의 방이 답을 기다리거나 보내지 않고 끝났으면 그 방으로 가는 링크(없으면 "")."""
-        try:
-            here = rooms(self.board, self.name)
-        except OSError:
-            return ""
-        waiting, ended = self.marks(here, {n: step})
-        return room_link(waiting.get(n), WAITING) + room_link(ended.get(n), ENDED)
+        room_at = {key_of(r): r for r in here}
+        waiting, ended, said = {}, {}, {}
+        for col in view["steps"]:
+            models = entrants(col)
+            for c in col["cases"]:
+                n, doing = c["n"], {}
+                for e in models:
+                    key = (n, col["name"], e)
+                    r, at = room_at.get(key), woke.get(key)
+                    if e in c.get("sent", []):
+                        doing[e] = "sent"
+                    elif r and r.get("awaiting_input"):
+                        doing[e] = WAITING
+                        waiting.setdefault(str(n), r["post_id"])
+                    elif (r and r["status"] == "working") or (
+                        at is not None and now - at < WAKE_GRACE_SECONDS
+                    ):
+                        doing[e] = "working"
+                    elif r and at is not None:
+                        doing[e] = ENDED
+                        ended.setdefault(str(n), r["post_id"])
+                if len(models) < 2:
+                    continue
+                busy = {models[e]["endpoint"] for e in doing if doing[e] == "working"}
+                for e, m in models.items():
+                    server = m["endpoint"]
+                    doing.setdefault(
+                        e, f"waiting for {server}" if server in busy else "waiting"
+                    )
+                said[str(n)] = " · ".join(f"{e} {doing[e]}" for e in models)
+        return {"waiting": waiting, "ended": ended, "entrants": said}
 
     def state(self) -> dict:
-        """화면과 `/api/state` 가 함께 쓰는 값 — 엔진의 view 에 배차의 한 문장과, 사람이 볼 방(답을 기다리는 방·
-        보내지 않고 끝난 방)을 더한다. 방 목록을 먼저 읽고 view 를 뒤에 읽는다 — 방이 보내고 끝난 순간에 옛 단계로
+        """화면과 `/api/state` 가 함께 쓰는 값 — 엔진의 view 에 배차의 한 문장과, 방들의 모습(:meth:`look`)을 더한다. 방 목록을 먼저 읽고 view 를 뒤에 읽는다 — 방이 보내고 끝난 순간에 옛 단계로
         보지 않게.
 
-        그 방들의 건은 `need_you` 에 센다(모델 단계의 건이라 사람 단계의 건과 겹치지 않는다).
-        ``waiting``·``ended`` 는 건 번호(문자열) → 그 방의 글 id."""
+        답을 기다리거나 보내지 않고 끝난 방의 건은 `need_you` 에 센다(모델 단계의 건이라 사람 단계의 건과 겹치지 않는다)."""
         try:
             here = rooms(self.board, self.name)
         except OSError:
             here = []
         view = self.engine("view")
-        at = {c["n"]: col["name"] for col in view["steps"] for c in col["cases"]}
-        waiting, ended = self.marks(here, at)
+        seen = self.look(here, view)
         return {
             **view,
-            "need_you": view["need_you"] + len(waiting) + len(ended),
-            "waiting": {str(n): p for n, p in waiting.items()},
-            "ended": {str(n): p for n, p in ended.items()},
+            **seen,
+            "need_you": view["need_you"] + len({*seen["waiting"], *seen["ended"]}),
             "sentence": self.sentence,
         }
 
@@ -221,73 +252,91 @@ class Instance:
         view = self.engine("view")
         if not view["running"]:
             return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
+        # 단계 → 그 참가자들(사람 단계는 없음)
+        models = {col["name"]: entrants(col) for col in view["steps"]}
         open_cases = {c["n"] for col in view["steps"] for c in col["cases"]}
-        here = rooms(self.board, self.name)
-        for r in here:
-            if r["case"] not in open_cases:
+        here = {}
+        for r in rooms(self.board, self.name):
+            # 방은 열린 건의, 지금 정의에 있는 참가자에게만 있다 — 고치기로 모델 줄이 빠졌으면 그 방도 지운다
+            if r["case"] in open_cases and r["entrant"] in models.get(r["step"], {}):
+                here[key_of(r)] = r
+            else:
                 board(self.board, "DELETE", f"/api/posts/{r['post_id']}")
-        here = [r for r in here if r["case"] in open_cases]
-        # 답을 기다리는 방은 깨우지 않고, 그동안 다른 건도 진행하지 않는다 — 그 방의 status 가 무엇이든
-        asking = [r for r in here if r.get("awaiting_input")]
+        # 답을 기다리는 방은 깨우지 않고, 그동안 아무 방도 새로 깨우지 않는다 — 그 방의 status 가 무엇이든
+        asking = [k for k, r in here.items() if r.get("awaiting_input")]
         if asking:
-            return f"Waiting for your answer: #{asking[0]['case']} {asking[0]['step']}"
-        working = [r for r in here if r["status"] == "working"]
-        if working:
-            return f"A room is working: #{working[0]['case']} {working[0]['step']}"
-        # 모델 단계의 차례인 건 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛 단계로 보지 않게)
-        todo = [
-            row.split(" ", 2)[:2]
-            for row in command(self.name, "todo").stdout.splitlines()
-        ]
-        due = {(int(n), s) for n, s in todo}
+            return f"Waiting for your answer: {label(asking[0], models)}"
+        # 모델 단계의 차례인 건의, 아직 보내지 않은 참가자 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛 단계로
+        # 보지 않게). 오래된 건부터
+        due: list[Key] = []
+        for row in command(self.name, "todo").stdout.splitlines():
+            n, who = row.split(" ", 2)[:2]
+            due.append((int(n), *from_party(who)))
         now = time.monotonic()
         with self.woke_lock:
-            # 건이 그 단계를 떠났으면 기억을 지운다
+            # 보냈거나 건이 그 단계를 떠났으면 기억을 지운다
             self.woke = {k: at for k, at in self.woke.items() if k in due}
             woke = dict(self.woke)
-        # 유예 안의 깨운 방은 working 이 아니어도 일하는 중이다 — 다시 깨우지 않고 다른 건도 시작하지 않는다
-        fresh = [k for k, at in woke.items() if now - at < WAKE_GRACE_SECONDS]
-        if fresh:
-            return f"A room is working: #{fresh[0][0]} {fresh[0][1]}"
-        # 유예가 지난 깨운 방은 보내지 않고 끝났다 — 다시 깨우지 않는다(사람이 말을 걸거나 Stop → Start). 다른 건은 간다
-        ready = [(n, s) for n, s in todo if (int(n), s) not in woke]
-        if not ready:
-            if woke:
-                n, s = min(woke)
-                return f"Ended without sending: #{n} {s}"
-            if view["need_you"]:
-                return f"Waiting for you: {view['need_you']} task(s)"
-            return "Nothing to do — add a task"
-        case, step = ready[0]
-        found = next(
-            (r for r in here if str(r["case"]) == case and r["step"] == step), None
-        )
-        # 거절하면 그 까닭을 그대로 — "닿지 않는다" 는 정말 닿지 못했을 때만(loop)
+        # 일하는 방 — 유예 안의 깨운 방은 working 이 아니어도 일하는 중이다
+        busy = [k for k, r in here.items() if r["status"] == "working"]
+        busy += [
+            k
+            for k, at in woke.items()
+            if now - at < WAKE_GRACE_SECONDS and k not in busy
+        ]
+        # 유예가 지난 깨운 방은 보내지 않고 끝났다 — 다시 깨우지 않는다(사람이 말을 걸거나 Stop → Start). 나머지는 간다
+        ready = [k for k in due if k not in woke and k not in busy]
+        # 한 번에 건 하나 — 일하는 방의 건·단계, 없으면 참가자 일부만 남은 건·단계, 없으면 가장 오래된 건
+        begun = [
+            k for k in ready if sum(r[:2] == k[:2] for r in ready) < len(models[k[1]])
+        ]
+        now_at = (busy or begun or ready)[:1]
+        current = now_at[0][:2] if now_at else None
+        # 서버마다 하나씩
+        servers = {models[s][e]["endpoint"] for _n, s, e in busy}
+        said = []
+        for key in ready:
+            server = models[key[1]][key[2]]["endpoint"]
+            if key[:2] == current and server not in servers:
+                servers.add(server)
+                said.append(self.wake_room(key, here.get(key), label(key, models)))
+        if said:
+            return "; ".join(said)
+        if busy:
+            return f"A room is working: {label(busy[0], models)}"
+        if woke:
+            return f"Ended without sending: {label(min(woke), models)}"
+        if view["need_you"]:
+            return f"Waiting for you: {view['need_you']} task(s)"
+        return "Nothing to do — add a task"
+
+    def wake_room(self, key: Key, found: dict | None, title: str) -> str:
+        """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
+        "닿지 않는다" 는 정말 닿지 못했을 때만(loop)."""
+        case, step, entrant = key
         if found is None:
             try:
-                port = new_room(self.board, self.name, step, int(case))
+                port = new_room(self.board, self.name, step, entrant, case, title)
             except (RoomError, Refused) as e:
-                return f"Could not create the room for #{case} {step}: {e}"
+                return f"Could not create the room for {title}: {e}"
         elif found["status"] != "running":  # 내려가 있다 — 띄우고 다음 바퀴에 깨운다
             try:
                 board(self.board, "POST", f"/api/posts/{found['post_id']}/open")
             except Refused as e:
-                return f"Could not open the room for #{case} {step}: {e}"
-            return f"Opening the room for #{case} {step}"
+                return f"Could not open the room for {title}: {e}"
+            return f"Opening the room for {title}"
         else:
             port = found["port"]  # running 이면 보드가 그 포트를 싣는다(web.json)
         try:
             room(port, "POST", "/api/input", {"kind": "chat", "content": WAKE})
         except Refused as e:
-            return f"Could not wake #{case} {step}: {e}"
+            return f"Could not wake {title}: {e}"
         except OSError:
             # 방이 그 사이 내려갔다 — 다음 바퀴가 보드의 status 로 보고 다시 띄운다
-            return f"Could not wake #{case} {step}: the room did not answer"
+            return f"Could not wake {title}: the room did not answer"
         with self.woke_lock:
-            self.woke[(int(case), step)] = (
-                time.monotonic()
-            )  # 깨운 때 = 깨우기 요청이 돌아온 때
-        return f"Woke #{case} {step}"
+            self.woke[key] = time.monotonic()  # 깨운 때 = 깨우기 요청이 돌아온 때
+        return f"Woke {title}"
 
     def loop(self, end: Callable[[], None]) -> None:
         """배차 바퀴 — 데몬 스레드에서 돈다. ``end`` 는 메인 스레드의 서버를 멈추는 함수(``server.shutdown``)."""
@@ -359,6 +408,34 @@ def room_link(post_id: str | None, text: str) -> str:
     return f" <a class='chip you' href='/s/{escape(post_id)}/'>{text}</a>"
 
 
+def entrants_line(text: str | None) -> str:
+    """모델이 여럿인 단계의 건 — 참가자마다 지금 무엇을 하는가의 한 줄(`A sent · B working · C waiting for omlx`)."""
+    if not text:
+        return ""
+    return f"<div class='mute' style='font-size:12px'>{escape(text)}</div>"
+
+
+def done_by(step: dict) -> str:
+    """`Steps and prompts` 의 단계 옆 — 누가 하는가. 모델이 하나면 서버·모델, 여럿이면 수와 끝내는 법."""
+    if step["by"] == HUMAN:
+        return "you"
+    if len(step["models"]) > 1:
+        return f"{len(step['models'])} models · {step['ends']}"
+    (m,) = step["models"]
+    return f"{m['endpoint']} · {m['model']}"
+
+
+def models_list(step: dict) -> str:
+    """모델이 여럿인 단계의 참가자 줄들 — 이름, 서버·모델, 관점."""
+    if len(step["models"]) < 2:
+        return ""
+    return "".join(
+        f"<div style='font-size:13px'><b>{e}</b> <span class='mute'>{escape(m['endpoint'])} · "
+        f"{escape(m['model'])}</span>{escape(' — ' + m['angle']) if m.get('angle') else ''}</div>"
+        for e, m in entrants(step).items()
+    )
+
+
 def flow_page(
     s: dict,
     base: str,
@@ -420,6 +497,7 @@ def flow_page(
                 + noted_chip(c)
                 + room_link(s["waiting"].get(str(c["n"])), WAITING)
                 + room_link(s["ended"].get(str(c["n"])), ENDED)
+                + entrants_line(s["entrants"].get(str(c["n"])))
                 + "</li>"
                 for c in cases
             )
@@ -437,8 +515,8 @@ def flow_page(
     cols += f"<div class='col'><h2>done</h2><ul>{items(s['done'])}</ul></div>"
     notes = "".join(
         f"<div class='note'><b>{i}. {escape(st['name'])}</b> <span class='mute'>"
-        f"{'you' if st['by'] == HUMAN else escape(st['endpoint'] + ' · ' + st['model'])} · sends to "
-        f"{escape(', '.join(st['to']) or 'the end')}</span>"
+        f"{escape(done_by(st))} · sends to {escape(', '.join(st['to']) or 'the end')}</span>"
+        + models_list(st)
         + (f"<pre>{escape(st['prompt'])}</pre>" if st["prompt"] else "")
         + "</div>"
         for i, st in enumerate(s["steps"], 1)
@@ -489,16 +567,27 @@ def case_page(
     name: str,
     error: str = "",
     reason: str = "",
-    mark: str = "",
+    *,
+    seen: dict,
 ) -> str:
     """건 화면(시안의 casescreen) — 일(본문), 사람의 결정(차례일 때), 지금까지 쓴 것(새것이 위).
 
+    ``seen`` 은 흐름의 값(:meth:`Instance.state`) — 사람이 볼 방의 링크, 참가자들의 한 줄과 관점.
     `Add a note`·`Drop the task` 는 닫히지 않은 건이면 언제나 있다 — `flow note`·`flow drop` 은 어느 상태에서든 된다."""
     n, state = c["n"], c["state"]
+    mark = room_link(seen["waiting"].get(str(n)), WAITING) + room_link(
+        seen["ended"].get(str(n)), ENDED
+    )
+    angles = {
+        party(s, e): m.get("angle", "")
+        for s in seen["steps"]
+        for e, m in entrants(s).items()
+    }
     chip = "done" if c["closed"] else state
     head = (
         f"<div class='bar'><h1>Task {n}</h1><span class='chip{' you' if c['human'] else ''}'>"
-        f"{escape(chip)}</span>{noted_chip(c)}{'' if c['closed'] else mark}</div>"
+        f"{escape(chip)}</span>{noted_chip(c)}{mark}</div>"
+        f"{entrants_line(seen['entrants'].get(str(n)))}"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
@@ -531,7 +620,7 @@ def case_page(
         )
     written = (
         "".join(
-            f"<div class='note'>{written_head(e)}<pre>{escape(e['note'])}</pre></div>"
+            f"<div class='note'>{written_head(e, angles)}<pre>{escape(e['note'])}</pre></div>"
             for e in reversed(c["events"])
         )
         or "<p class='mute'>Nothing yet.</p>"
@@ -540,8 +629,11 @@ def case_page(
     return page(f"Task {n}", crumbs(name, base, n), body, REFRESH)
 
 
-def written_head(e: dict) -> str:
-    """`Written so far` 의 사건 머리 — 의견은 그 자리(`note at <state>`), 그 밖에는 떠난 곳 → 간 곳."""
+def written_head(e: dict, angles: dict[str, str]) -> str:
+    """`Written so far` 의 사건 머리 — 의견은 그 자리(`note at <state>`), 참가자의 글은 그 이름과 관점, 그 밖에는 떠난 곳
+    → 간 곳."""
+    if is_part(e):
+        return f"<b>{escape(e['by'])}</b> <span class='mute'>{escape(angles.get(e['by'], ''))}</span>"
     if is_note(e):
         return f"<b>note</b> <span class='mute'>at {escape(e['to_state'])}</span>"
     return f"<b>{escape(e['from_state'])}</b> <span class='mute'>→ {escape(e['to_state'])}</span>"
@@ -617,8 +709,8 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     self.send(200, json.dumps(view), "application/json")
                 elif m:
                     view = inst.engine("view-case", case=int(m.group(1)))
-                    mark = inst.mark_of(view["n"], view["state"])
-                    self.send(200, case_page(view, inst.base, inst.name, mark=mark))
+                    body = case_page(view, inst.base, inst.name, seen=inst.state())
+                    self.send(200, body)
                 else:
                     self.send(
                         404, message_page("Not found", path, inst.name, inst.base)
@@ -670,8 +762,10 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 # 거절 — 건 화면을 그 문장과 쓰던 사유를 그대로 둔 채 다시 그린다
                 try:
                     view = inst.engine("view-case", case=n)
-                    mark = inst.mark_of(n, view["state"])
-                    body = case_page(view, inst.base, inst.name, refused, note, mark)
+                    seen = inst.state()
+                    body = case_page(
+                        view, inst.base, inst.name, refused, note, seen=seen
+                    )
                 except EngineError:
                     body = message_page("Not done", refused, inst.name, inst.base)
                 self.send(409, body)

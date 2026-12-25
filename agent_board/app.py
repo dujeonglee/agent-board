@@ -45,7 +45,7 @@ from agent_board import (
 from agent_board import clone as clone_mod
 from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
-from agent_board.flow.definition import MODEL, picture
+from agent_board.flow.definition import MODEL, entrants, picture, room_title
 from agent_board.flow.look import page
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
@@ -232,10 +232,11 @@ def build_log_config(log_file: str | Path) -> dict:
 
 
 class FlowRef(BaseModel):
-    """흐름의 방의 소속(실험 기능) — 흐름 이름·단계·건 번호."""
+    """흐름의 방의 소속(실험 기능) — 흐름 이름·단계·참가자(그 단계의 몇째 모델인가, `A`·`B`…)·건 번호."""
 
     name: str
     step: str
+    entrant: str
     case: int
 
 
@@ -745,28 +746,27 @@ def create_app(
         return None if why is None else why["message"]
 
     def _flow_rooms(name: str, flow: dict) -> list[tuple]:
-        """그 흐름의 방과 그 단계 — 글의 `flow.name` 이 이 흐름이고 단계가 모델 단계인 것만, 건 번호·단계 순서대로."""
-        steps = {s["name"]: (i, s) for i, s in enumerate(flow["steps"])}
+        """그 흐름의 방과 그 모델 줄 — 글의 `flow.name` 이 이 흐름이고 정의에 있는 참가자의 것만, 건 번호·단계·참가자 순서대로."""
+        lines = {
+            (s["name"], e): (i, e, m)
+            for i, s in enumerate(flow["steps"])
+            if s["by"] == MODEL
+            for e, m in entrants(s).items()
+        }
         found = []
         for post in store.list_posts():
-            at = steps.get((post.flow or {}).get("step"))
-            if (
-                post.flow
-                and post.flow.get("name") == name
-                and at
-                and at[1]["by"] == MODEL
-            ):
-                found.append((post.flow["case"], at[0], post, at[1]))
-        return [
-            (post, step) for _c, _i, post, step in sorted(found, key=lambda x: x[:2])
-        ]
+            if post.flow and post.flow.get("name") == name:
+                at = lines.get((post.flow["step"], post.flow.get("entrant")))
+                if at:
+                    found.append((post.flow["case"], *at[:2], post, at[2]))
+        return [(x[3], x[4]) for x in sorted(found, key=lambda x: x[:3])]
 
     def _restart(name: str, flow: dict) -> list[tuple]:
-        """새 정의에서 다시 뜰 방 — 저장된 서버·모델·사고가 그 단계의 값과 다른 것."""
+        """새 정의에서 다시 뜰 방 — 저장된 서버·모델·사고가 그 모델 줄의 값과 다른 것."""
         return [
-            (post, step)
-            for post, step in _flow_rooms(name, flow)
-            if flow_modify.differs(post_endpoint(config, post), post.knobs, step)
+            (post, line)
+            for post, line in _flow_rooms(name, flow)
+            if flow_modify.differs(post_endpoint(config, post), post.knobs, line)
         ]
 
     def _need_flow(name: str) -> None:
@@ -798,7 +798,7 @@ def create_app(
     @app.post("/api/flows/{name}/preview")
     async def flow_modify_preview(name: str, flow: dict):
         """저장 전 확인 — 쓰지 않는다. ``{problem, restart}``: 저장의 판정과 같은 한 문장(되면 null), 다시 뜰 방
-        ``["#<건> <단계>"]``(저장과 같은 판정)."""
+        ``["#<건> <단계>"]``(모델이 여럿인 단계는 끝에 참가자 — 저장과 같은 판정)."""
         _need_flow(name)
         try:
             fixed = await asyncio.to_thread(
@@ -806,10 +806,11 @@ def create_app(
             )
         except flow_modify.ModifyProblem as e:
             return {"problem": str(e), "restart": []}
-        rooms = _restart(name, fixed)
+        steps = {s["name"]: s for s in fixed["steps"]}
+        rooms = [p.flow for p, _line in _restart(name, fixed)]
         return {
             "problem": None,
-            "restart": [f"#{p.flow['case']} {s['name']}" for p, s in rooms],
+            "restart": [room_title(r, steps[r["step"]]) for r in rooms],
         }
 
     @app.post("/f/{name}/modify")
@@ -827,24 +828,23 @@ def create_app(
         except flow_modify.ModifyProblem as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
         await asyncio.to_thread(flow_modify.save, config, name, fixed)
-        texts: dict[str, str] = {}
+        texts: dict[tuple[str, str], str] = {}
         restarted = 0
-        for post, step in _flow_rooms(name, fixed):
+        for post, line in _flow_rooms(name, fixed):
             ws = config.workspace_for(post.post_id)
             if ws.is_dir():
-                if step["name"] not in texts:
-                    texts[step["name"]] = await asyncio.to_thread(
-                        flow_modify.step_text, config, name, step["name"]
+                who = (post.flow["step"], post.flow["entrant"])
+                if who not in texts:
+                    texts[who] = await asyncio.to_thread(
+                        flow_modify.step_text, config, name, *who
                     )
-                (ws / "STEP.md").write_text(
-                    texts[step["name"]], encoding="utf-8", newline="\n"
-                )
-            if flow_modify.differs(post_endpoint(config, post), post.knobs, step):
+                (ws / "STEP.md").write_text(texts[who], encoding="utf-8", newline="\n")
+            if flow_modify.differs(post_endpoint(config, post), post.knobs, line):
                 await asyncio.to_thread(
                     instances.stop_instance, ws, post.session_id, wait_s=8.0
                 )
                 router.remove_route(post.post_id)
-                endpoint, model, thinking = flow_modify.settings(step)
+                endpoint, model, thinking = flow_modify.settings(line)
                 store.set_knobs(
                     post.post_id, {**post.knobs, "model": model, "thinking": thinking}
                 )
@@ -1166,11 +1166,7 @@ def create_app(
             topic=body.topic,
             knobs=knobs,
             endpoint=endpoint,
-            flow=(
-                {"name": body.flow.name, "step": body.flow.step, "case": body.flow.case}
-                if body.flow
-                else None
-            ),
+            flow=body.flow.model_dump() if body.flow else None,
             # the id is also the workspace directory name — never reuse one
             # an orphaned directory (half-finished delete) already holds.
             dir_taken=lambda pid: config.workspace_for(pid).exists(),

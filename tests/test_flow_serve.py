@@ -569,7 +569,7 @@ class WorkingBoard(RoomBoard):
                 {
                     "post_id": "p9",
                     "topic": "t #1 write",
-                    "flow": {"name": "t", "step": "write", "case": 1},
+                    "flow": {"name": "t", "step": "write", "entrant": "A", "case": 1},
                 },
                 "working",
             )
@@ -741,7 +741,12 @@ class AskingBoard(RoomBoard):
                     {
                         "post_id": "p7",
                         "topic": "t #1 write",
-                        "flow": {"name": "t", "step": "write", "case": 1},
+                        "flow": {
+                            "name": "t",
+                            "step": "write",
+                            "entrant": "A",
+                            "case": 1,
+                        },
                     }
                 ),
                 "awaiting_input": True,

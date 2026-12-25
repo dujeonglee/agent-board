@@ -440,7 +440,7 @@ class TestSpawnEnvironment:
     def test_a_flow_room_gets_its_name_step_case_and_the_flow_command(
         self, tmp_path, monkeypatch
     ):
-        flow = {"name": "agent-cli", "step": "review", "case": 3}
+        flow = {"name": "agent-cli", "step": "review", "entrant": "A", "case": 3}
         env = self._spawn_env(tmp_path, monkeypatch, Post("p1", "t", flow=flow))
         cfg = _cfg(tmp_path)
         assert env["FLOW_NAME"] == "agent-cli"

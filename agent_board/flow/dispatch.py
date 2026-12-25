@@ -1,11 +1,12 @@
 """dispatch — 흐름 인스턴스(serve.py)가 보드·방·엔진에 말하는 길.
 
 - 보드(`board`): 보드의 일만 — 방 목록(`GET /api/posts`), 방 만들기(`new_room`)·띄우기·지우기. 흐름의 방은 글에
-  기록한 소속(`flow` = 이름·단계·건 번호)으로 찾는다 — 제목(`<이름> #<건> <단계>`)은 사람이 읽는 표시일 뿐이다.
+  기록한 소속(`flow` = 이름·단계·참가자·건 번호)으로 찾는다 — 제목(`<이름> #<건> <단계>`, 모델이 여럿인 단계는 끝에
+  참가자)은 사람이 읽는 표시일 뿐이다.
 - 방(`room`): 방의 loopback 포트(글의 `port`)로 직접 — 준비 확인(health)·깨우기(input)·멈춤(stop). 방은
   `--trust-local` 이라 loopback 요청에 토큰이 없다. 게이트웨이(board-proxy·caddy)는 브라우저의 길이라 거치지 않는다
   — 두 게이트웨이에서 같은 코드다.
-- 엔진: `python -m agent_board.flow` 를 하위 프로세스로 부른다(엔진은 흐름·단계·건 번호를 환경 값에서 읽는다).
+- 엔진: `python -m agent_board.flow` 를 하위 프로세스로 부른다(엔진은 흐름·단계·참가자·건 번호를 환경 값에서 읽는다).
 """
 
 from __future__ import annotations
@@ -20,7 +21,14 @@ import urllib.request
 from pathlib import Path
 
 from agent_board import osdep
-from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, SHARED_DIR, STEP_ENV
+from agent_board.flow_env import (
+    CASE_ENV,
+    ENTRANT_ENV,
+    FLOWS_ENV,
+    NAME_ENV,
+    SHARED_DIR,
+    STEP_ENV,
+)
 
 WAKE = "Read STEP.md and run one cycle."
 READY_S = 30  # 새 방이 뜨기를 기다리는 상한
@@ -77,12 +85,13 @@ def _ask(base: str, method: str, path: str, body: dict | None):
 
 
 def rooms(url: str, name: str) -> list[dict]:
-    """이 흐름의 방 — 글의 `flow` 소속에서 `case`·`step` 을 꺼내 붙인다."""
+    """이 흐름의 방 — 글의 `flow` 소속에서 `case`·`step`·`entrant` 를 꺼내 붙인다."""
     found = []
     for post in board(url, "GET", "/api/posts"):
         flow = post.get("flow")
         if flow and flow["name"] == name:
-            found.append({**post, "case": flow["case"], "step": flow["step"]})
+            who = {k: flow.get(k) for k in ("case", "step", "entrant")}
+            found.append({**post, **who})
     return found
 
 
@@ -90,13 +99,15 @@ def command(
     name: str,
     *args: str,
     step: str = "",
+    entrant: str = "",
     case: int | None = None,
 ) -> subprocess.CompletedProcess:
-    """엔진 명령 하나(`python -m agent_board.flow <args>`) — 흐름의 폴더에서, 흐름·단계·건 번호는 환경 값으로."""
+    """엔진 명령 하나(`python -m agent_board.flow <args>`) — 흐름의 폴더에서, 흐름·단계·참가자·건 번호는 환경 값으로."""
     env = {
         **os.environ,
         NAME_ENV: name,
         STEP_ENV: step,
+        ENTRANT_ENV: entrant,
         CASE_ENV: "" if case is None else str(case),
     }
     return subprocess.run(
@@ -110,12 +121,14 @@ def command(
     )
 
 
-def new_room(url: str, name: str, step: str, case: int) -> int:
-    """흐름의 방 하나를 만들고 준비해 띄운다 → 그 방의 포트. 서버·모델·사고는 그 단계의 값(`flow room-settings`).
+def new_room(
+    url: str, name: str, step: str, entrant: str, case: int, title: str
+) -> int:
+    """흐름의 방 하나를 만들고 준비해 띄운다 → 그 방의 포트. 서버·모델·사고는 그 참가자의 값(`flow room-settings`).
 
     준비: 방 폴더에 `STEP.md`(`flow step-text`)와 `tmp/`, 흐름의 공용 폴더(없으면). 띄운 뒤 글 목록에 그 글의 `port` 가
     생기고 그 방의 health 가 busy false 일 때까지 기다린다. 못 하면 `RoomError`."""
-    settings = command(name, "room-settings", step=step)
+    settings = command(name, "room-settings", step=step, entrant=entrant)
     if settings.returncode != 0:
         raise RoomError(settings.stderr.strip().removeprefix("flow: "))
     endpoint, model, thinking = settings.stdout.split()
@@ -124,10 +137,10 @@ def new_room(url: str, name: str, step: str, case: int) -> int:
         "POST",
         "/api/posts",
         {
-            "topic": f"{name} #{case} {step}",
+            "topic": f"{name} {title}",
             "knobs": {"model": model, "auto_approve": True, "thinking": thinking},
             "endpoint": endpoint,
-            "flow": {"name": name, "step": step, "case": case},
+            "flow": {"name": name, "step": step, "entrant": entrant, "case": case},
         },
     )
     post_id, ws = post["post_id"], Path(post["workspace"])
@@ -135,7 +148,7 @@ def new_room(url: str, name: str, step: str, case: int) -> int:
     (flow_dir(name) / SHARED_DIR).mkdir(
         exist_ok=True
     )  # 흐름의 공용 폴더 — 흐름이 생길 때 만들지만, 없으면 여기서
-    text = command(name, "step-text", step=step)
+    text = command(name, "step-text", step=step, entrant=entrant)
     if text.returncode != 0:
         raise RoomError(text.stderr.strip().removeprefix("flow: "))
     (ws / "STEP.md").write_text(text.stdout, encoding="utf-8", newline="\n")
