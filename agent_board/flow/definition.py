@@ -99,7 +99,9 @@ def _models_problem(step: dict) -> str | None:
         if type(step["rounds"]) is not int or not 1 <= step["rounds"] <= ROUNDS:
             return f"needs rounds from 1 to {ROUNDS}."
     if several and isinstance(step.get("to"), list) and len(step["to"]) > 1:
-        does = "merges what its models send" if ends == MERGE else "passes on one result"
+        does = (
+            "merges what its models send" if ends == MERGE else "passes on one result"
+        )
         return f"{does}, so it sends to one step."
     return None
 
@@ -129,32 +131,6 @@ def room_title(room: dict, step: dict) -> str:
     """방의 이름 — `#<건> <단계>`, 모델이 여럿인 단계면 끝에 참가자. ``room`` 은 글에 기록한 소속(`flow`)."""
     name = f"#{room['case']} {room['step']}"
     return name if len(step["models"]) == 1 else f"{name} {room['entrant']}"
-
-
-def is_note(event: dict) -> bool:
-    """의견 사건인가 — 장부의 사건 이름이 `"<상태> note"` 다(단계 이름에는 빈칸이 없다)."""
-    return event["name"].rsplit(" ", 1)[-1] == "note"
-
-
-def is_part(event: dict) -> bool:
-    """여러 모델의 단계에서 참가자 하나가 보낸 글인가 — `"<상태> part"`."""
-    return event["name"].rsplit(" ", 1)[-1] == "part"
-
-
-def visit(events: list[dict]) -> list[dict]:
-    """이번 방문의 사건 — 건을 지금 단계로 데려온(마지막으로 움직인) 사건 뒤의 것(의견과 참가자의 글)."""
-    moves = [i for i, e in enumerate(events) if moved(e)]
-    return events[moves[-1] + 1 :] if moves else events
-
-
-def moved(event: dict) -> bool:
-    """건을 움직인 사건인가 — 의견과 참가자의 글은 떠난 곳과 간 곳이 같다."""
-    return event["from_state"] != event["to_state"]
-
-
-def sent(events: list[dict]) -> set[str]:
-    """이번 방문에 글을 보낸 참가자들의 이름(:func:`party`)."""
-    return {e["by"] for e in visit(events) if is_part(e)}
 
 
 def destinations(steps: list[dict], i: int) -> list[str]:

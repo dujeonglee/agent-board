@@ -43,8 +43,6 @@ from agent_board.flow.definition import (
     HUMAN,
     entrants,
     from_party,
-    is_note,
-    is_part,
     party,
     picture,
     room_title,
@@ -61,6 +59,7 @@ from agent_board.flow.dispatch import (
     rooms,
 )
 from agent_board.flow.look import page
+from agent_board.flow.rounds import NOTE, PART, kind
 from agent_board.flow_env import PRESETS_DIR
 from agent_board.request_origin import (
     ALLOWED_HOSTS_ENV,
@@ -632,9 +631,9 @@ def case_page(
 def written_head(e: dict, angles: dict[str, str]) -> str:
     """`Written so far` 의 사건 머리 — 의견은 그 자리(`note at <state>`), 참가자의 글은 그 이름과 관점, 그 밖에는 떠난 곳
     → 간 곳."""
-    if is_part(e):
+    if kind(e) == PART:
         return f"<b>{escape(e['by'])}</b> <span class='mute'>{escape(angles.get(e['by'], ''))}</span>"
-    if is_note(e):
+    if kind(e) == NOTE:
         return f"<b>note</b> <span class='mute'>at {escape(e['to_state'])}</span>"
     return f"<b>{escape(e['from_state'])}</b> <span class='mute'>→ {escape(e['to_state'])}</span>"
 

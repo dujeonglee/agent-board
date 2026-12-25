@@ -8,9 +8,11 @@
   `accept`(사람만, 마지막 단계에서, 건을 닫는다), `drop FILE`(사람만, 어느 상태에서든, 건을 닫는다),
   `note FILE`(사람만, 닫히지 않은 건에 의견 하나 — 건은 그 자리에 있다).
 - 사건 하나 = 명령 하나: `"<상태> send|accept|drop|note"`, 누가(단계 이름 또는 `human`), 어디서 어디로, 글.
-- 모델이 여럿인 단계(`ends: "merge"`)에서는 참가자의 `send` 가 `"<상태> part"` 를 적고(누가 = `<단계>/<참가자>`), 이번
-  방문에 모두 보냈으면 같은 트랜잭션에서 `"<상태> send"` 를 적어 건을 옮긴다. 다 모이기 전에는 서로의 글이 `show` 에 없다.
-- 의견과 참가자의 글은 떠난 곳과 간 곳이 같다.
+- 모델이 여럿인 단계에서는 참가자의 `send` 가 `"<상태> part"` 를 적는다(누가 = `<단계>/<참가자>`). 머지(`ends: "merge"`)는
+  모두 보내면 끝난다. 투표(`"vote"`)는 모두 보낸 뒤 `vote <참가자> FILE` 로 저마다 표(`"<상태> vote <참가자>"`)를 내고, 모든
+  표가 하나에 갔으면 끝난다 — 아니면 다음 바퀴다(`rounds`). 끝나면 마지막 글과 같은 트랜잭션에서 `"<상태> send"` 를 적어 건을
+  옮긴다. 이번에 낼 것이 다 모이기 전에는 서로의 것이 `show` 에 없다. 사람은 `pick <참가자>` 로 결과 하나를 골라 끝낼 수 있다.
+- 의견과 참가자의 결과·표는 떠난 곳과 간 곳이 같다.
 - 건은 `send`·`accept`·`drop` 으로만 움직인다. 방의 답을 읽어 처리하는 길은 없다.
 
 흐름 이름·단계·참가자·건 번호는 환경 값(`FLOW_NAME`·`FLOW_STEP`·`FLOW_ENTRANT`·`FLOW_CASE`)에서만 읽는다 — 보드가 흐름의 방을 띄울 때
@@ -22,6 +24,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from string import Template
 
@@ -30,18 +34,30 @@ from agent_board.flow.definition import (
     CLOSED,
     FLOW_FILE,
     HUMAN,
+    MERGE,
     MODEL,
+    VOTE,
     destinations,
     entrants,
-    is_note,
-    is_part,
-    moved,
+    limit,
     party,
     problem,
-    sent,
-    visit,
 )
 from agent_board.flow.ledger import Ledger, Moved
+from agent_board.flow.rounds import (
+    BALLOT,
+    NOTE,
+    PART,
+    Round,
+    Turn,
+    kind,
+    moved,
+    rounds,
+    turn,
+    visit,
+    visits,
+    voted_for,
+)
 from agent_board.flow_env import (
     CASE_ENV,
     ENTRANT_ENV,
@@ -53,7 +69,10 @@ from agent_board.flow_env import (
 
 HERE = Path(__file__).resolve().parent
 COMMON = HERE / "common.md"  # 모든 방의 STEP.md 에 붙는 공통 글
-SEVERAL = HERE / "several.md"  # 모델이 여럿인 단계의 방에만 더 붙는 글
+SEVERAL = {  # 모델이 여럿인 단계의 방에만 더 붙는 글 — 끝내는 법마다
+    MERGE: HERE / "several.md",
+    VOTE: HERE / "vote.md",
+}
 
 
 def die(msg: str) -> None:
@@ -137,37 +156,82 @@ def case_now() -> dict:
     return case
 
 
+@contextmanager
+def writing(case: dict) -> Iterator[None]:
+    """건이 지금 단계에 있는 동안의 쓰기 — 그 사이 다른 프로세스가 옮겼으면 아무것도 적지 않고 거절한다."""
+    try:
+        with LEDGER.at(case["n"], case["state"]):
+            yield
+    except Moved as e:
+        die(f"case #{case['n']} became {e} meanwhile; nothing was recorded")
+
+
 def record(case: dict, cmd: str, to: str, note: str) -> None:
     n, state = case["n"], case["state"]
-    try:
-        with LEDGER.at(n, state):
-            LEDGER.add(n, ACTOR, f"{state} {cmd}", state, to, note)
-    except Moved as e:
-        die(f"case #{n} became {e} meanwhile; nothing was recorded")
+    with writing(case):
+        LEDGER.add(n, ACTOR, f"{state} {cmd}", state, to, note)
     print(f"case #{n}: {state} {cmd} — now {to}")
 
 
-def record_part(case: dict, to: str, note: str) -> None:
-    """참가자 하나의 글 — 이번 방문에 모두 보냈으면 같은 트랜잭션에서 건을 ``to`` 로 옮긴다(둘이 함께 마지막 글을 보내도
-    `send` 는 한 번이다)."""
+def refusal(case: dict, now: Turn, voting: bool) -> str | None:
+    """참가자가 지금 결과(``voting`` 이면 표)를 낼 수 없는 까닭 — 낼 수 있으면 None."""
+    state = case["state"]
+    votes = STEP[state]["ends"] == VOTE
+    if now.stuck:
+        return f"{state} had {now.n} rounds without a unanimous vote; a person picks the result"
+    if voting and not now.voting:
+        waiting = ", ".join(now.todo)
+        return f"voting opens when every model has sent (waiting for {waiting})"
+    if now.voting and not voting:
+        return (
+            f"every model has sent for round {now.n}; vote with: flow vote <model> FILE"
+        )
+    if ENTRANT not in now.done:
+        return None
+    if voting:
+        return f"this room has already voted in round {now.n}"
+    if votes:
+        return f"this room has already sent for round {now.n}"
+    return f"this room has already sent for case #{case['n']} at {state}"
+
+
+def concluded(step: dict, so_far: list[Round]) -> str | None:
+    """마지막 바퀴가 단계를 끝냈으면 `send` 사건의 글 — 머지는 모두의 결과가, 투표는 몰표가 끝낸다."""
+    last, total = so_far[-1], len(MODELS)
+    if step["ends"] == MERGE:
+        return f"Merged {total} parts." if len(last.parts) == total else None
+    who = last.agreed()
+    if who is None:
+        return None
+    won = f"Recommended: {who} — {total} of {total}, round {len(so_far)}."
+    return f"{won}\n\n{last.parts[who]['note']}"
+
+
+def record_share(case: dict, note: str, voted: str = "") -> None:
+    """참가자 하나의 결과, 또는 ``voted`` 에게 낸 표. 그것으로 단계가 끝나면 같은 트랜잭션에서 건을 갈 곳으로 옮긴다 — 둘이
+    함께 마지막 것을 내도 `send` 는 한 번이다."""
     n, state = case["n"], case["state"]
-    already = f"this room has already sent for case #{n} at {state}"
-    try:
-        with LEDGER.at(n, state):
-            have = sent(LEDGER.events(n))
-            if WHO in have:
-                die(already)
-            LEDGER.add(n, WHO, f"{state} part", state, state, note)
-            last = len(have) + 1 == len(MODELS)
-            if last:
-                said = f"Merged {len(MODELS)} parts."
-                LEDGER.add(n, state, f"{state} send", state, to, said)
-    except Moved as e:
-        die(f"case #{n} became {e} meanwhile; nothing was recorded")
-    if last:
+    step, (to,) = STEP[state], goes(state)
+    what = f"{BALLOT} {voted}" if voted else PART
+    with writing(case):
+        why = refusal(case, turn(step, LEDGER.events(n)), bool(voted))
+        if why:
+            die(why)
+        LEDGER.add(n, WHO, f"{state} {what}", state, state, note)
+        events = LEDGER.events(n)
+        said = concluded(step, rounds(visit(events)))
+        if said:
+            LEDGER.add(n, state, f"{state} send", state, to, said)
+    if said:
         print(f"case #{n}: {state} send — now {to}")
+    elif WHO in {e["by"] for e in turn(step, events).done.values()}:
+        print(f"case #{n}: {state} {what} — waiting for the other models")
+    elif voted:
+        print(f"case #{n}: {state} {what} — the votes are split. Stop.")
     else:
-        print(f"case #{n}: {state} part — waiting for the other models")
+        print(
+            f"case #{n}: {state} {what} — every model has sent; votes are next. Stop."
+        )
 
 
 def cmd_new(args: list[str]) -> None:
@@ -181,16 +245,23 @@ def cmd_new(args: list[str]) -> None:
     print(LEDGER.new_case(STEPS[0]["name"], title, body))
 
 
-def cmd_send(args: list[str]) -> None:
-    """Send this case on to one of the step's destinations, with what was done or why."""
+def case_on_turn() -> dict:
+    """지금의 건 — 이 방(또는 사람)의 차례가 아니면 거절한다."""
     case = case_now()
     state = case["state"]
     who = whose(state)
     if who is None:
         die(f"case #{case['n']} is closed")
     if ACTOR != who:
-        turn = "the person's turn" if who == HUMAN else f"the {state} room's turn"
-        die(f"case #{case['n']} is at {state}, {turn}; this is {ACTOR or 'nobody'}")
+        at = "the person's turn" if who == HUMAN else f"the {state} room's turn"
+        die(f"case #{case['n']} is at {state}, {at}; this is {ACTOR or 'nobody'}")
+    return case
+
+
+def cmd_send(args: list[str]) -> None:
+    """Send this case on to one of the step's destinations, with what was done or why."""
+    case = case_on_turn()
+    state = case["state"]
     places = goes(state)
     if not places:
         die(f"{state} is the last step: accept the task or drop it")
@@ -207,9 +278,54 @@ def cmd_send(args: list[str]) -> None:
         )
     note = body_of(file)
     if len(MODELS) > 1:
-        record_part(case, to, note)
+        record_share(case, note)
     else:
         record(case, "send", to, note)
+
+
+def cmd_vote(args: list[str]) -> None:
+    """Vote for one model's result at a step that ends by vote, with the strengths, the weaknesses and why."""
+    case = case_on_turn()
+    votes_at(case["state"])
+    if len(args) != 2:
+        die("usage: flow vote <model> FILE")
+    who, file = args
+    one_of(case["state"], who)
+    record_share(case, body_of(file), who)
+
+
+def votes_at(state: str) -> None:
+    if STEP[state].get("ends") != VOTE:
+        die(f"{state} does not end by vote")
+
+
+def one_of(state: str, who: str) -> None:
+    names = entrants(STEP[state])
+    if who not in names:
+        die(f"{state} has {', '.join(names)}")
+
+
+def cmd_pick(args: list[str]) -> None:
+    """End a vote step with one model's latest result (human only) — the task goes on with it."""
+    case = case_now()
+    n, state = case["n"], case["state"]
+    if ACTOR != HUMAN:
+        die("only a person picks a result (FLOW_STEP=human)")
+    if len(args) != 1:
+        die("usage: flow pick <model>")
+    if state == CLOSED:
+        die(f"case #{n} is closed")
+    votes_at(state)
+    (who,), (to,) = args, goes(state)
+    one_of(state, who)
+    with writing(case):
+        so_far = rounds(visit(LEDGER.events(n)))
+        results = [r.parts[who]["note"] for r in so_far if who in r.parts]
+        if not results:
+            die(f"{who} has not sent a result yet")
+        note = f"Picked: {who}.\n\n{results[-1]}"
+        LEDGER.add(n, ACTOR, f"{state} send", state, to, note)
+    print(f"case #{n}: {state} send — now {to}")
 
 
 def cmd_accept(args: list[str]) -> None:
@@ -255,18 +371,25 @@ def cmd_note(args: list[str]) -> None:
 
 def noted(events: list[dict]) -> bool:
     """건이 지금 단계에 온 뒤에 의견이 하나라도 있는가."""
-    return any(is_note(e) for e in visit(events))
+    return any(kind(e) == NOTE for e in visit(events))
 
 
 def line_for(case: dict, events: list[dict]) -> str:
-    """`next` 의 한 줄 — 어느 단계, 건, 처음인지, 끝내는 명령."""
+    """`next` 의 한 줄 — 어느 단계, 건, 처음인지, (투표면 몇째 바퀴인지,) 끝내는 명령."""
     state = case["state"]
     k = sum(1 for e in events if e["from_state"] == state and moved(e))
     when = "first time" if not k else f"back here after {k} earlier time(s)"
-    return (
-        f"STEP {state} — case #{case['n']} {case['title']}; {when}. "
-        f"Read it with: flow show. Finish with: {usage(state)}"
-    )
+    head = f"STEP {state} — case #{case['n']} {case['title']}; {when}"
+    now = turn(STEP[state], events)
+    at = f"; round {now.n} of {limit(STEP[state])} — "
+    if now.voting:
+        return f"{head}{at}read every result with: flow show, then vote with: flow vote <model> FILE"
+    if now.n > 1:
+        return (
+            f"{head}{at}read the votes with: flow show, fix what was pointed out "
+            f"and send again with: {usage(state)}"
+        )
+    return f"{head}. Read it with: flow show. Finish with: {usage(state)}"
 
 
 def cmd_next(_args) -> None:
@@ -278,11 +401,15 @@ def cmd_next(_args) -> None:
         )
         return
     events = LEDGER.events(case["n"])
-    if WHO in sent(events):
-        print(
-            f"NOTHING — case #{case['n']} is {case['state']}; this room has sent, "
-            "waiting for the other models. Stop."
-        )
+    now = turn(STEP[case["state"]], events)
+    why = None
+    if now.stuck:
+        why = "waiting for a person to pick the result"
+    elif ENTRANT in now.done:
+        did = "voted" if now.voting else "sent"
+        why = f"this room has {did}, waiting for the other models"
+    if why:
+        print(f"NOTHING — case #{case['n']} is {case['state']}; {why}. Stop.")
         return
     print(line_for(case, events))
 
@@ -291,12 +418,11 @@ def cmd_show(_args) -> None:
     """The task and everything written so far (who, from where to where, what)."""
     case = case_now()
     events = LEDGER.events(case["n"])
-    # 다 모이기 전에는 다른 참가자의 글을 방에 보이지 않는다(사람은 본다) — 한 줄기로 쏠리지 않게
-    hidden = (
-        []
-        if ACTOR == HUMAN
-        else [e["id"] for e in visit(events) if is_part(e) and e["by"] != WHO]
-    )
+    # 이번에 낼 것(결과, 또는 표)이 다 모이기 전에는 남이 낸 것을 방에 보이지 않는다(사람은 본다) — 한 줄기로 쏠리지 않게
+    hidden = []
+    if ACTOR != HUMAN and whose(case["state"]) in STEP:
+        done = turn(STEP[case["state"]], events).done.values()
+        hidden = [e["id"] for e in done if e["by"] != WHO]
     print(f"# case #{case['n']} {case['title']}\nnow at: {case['state']}\n")
     print(f"## The task\n{case['body']}")
     for e in events:
@@ -317,19 +443,23 @@ def cmd_status(args) -> None:
 
 def cmd_todo(_args) -> None:
     """Open cases at a model step, oldest first: CASE STEP <what next says>.
-    At a step with several models, one line for each that has not sent: STEP is STEP/A, STEP/B…"""
+    At a step with several models, one line for each that has something to send or vote on now: STEP is STEP/A, STEP/B…"""
     for c in LEDGER.cases():
         if whose(c["state"]) in STEP:
             step = STEP[c["state"]]
             events = LEDGER.events(c["n"])
-            for name in (party(step, e) for e in entrants(step)):
-                if name not in sent(events):
-                    print(f"{c['n']} {name} {line_for(c, events)}")
+            for e in turn(step, events).todo:
+                print(f"{c['n']} {party(step, e)} {line_for(c, events)}")
 
 
 def line() -> dict:
     """이 방의 모델 줄(`models` 의 하나)."""
     return MODELS[ENTRANT] if ENTRANT else next(iter(MODELS.values()))
+
+
+def several_text(ends: str) -> str:
+    text = Template(SEVERAL[ends].read_text(encoding="utf-8"))
+    return text.substitute(entrant=ENTRANT).strip()
 
 
 def cmd_step_text(_args) -> None:
@@ -338,8 +468,17 @@ def cmd_step_text(_args) -> None:
     if not MODELS:
         die("step-text is for a model step's room (FLOW_STEP)")
     several = len(MODELS) > 1
+    ends = STEP[ACTOR].get("ends")
     places = goes(ACTOR)
-    if len(places) == 1:
+    head = "the task then goes to"
+    if ends == VOTE:
+        head = "what it is"
+        rows = (
+            "| `flow send FILE` | your result for this round |\n"
+            "| `flow vote <model> FILE` | your vote for one result, after every model has sent; "
+            f"when every vote is for the same one, it goes on to {places[0]} |"
+        )
+    elif len(places) == 1:
         when = ", when every model has sent" if several else ""
         rows = f"| `flow send FILE` | {places[0]}{when} |"
     else:
@@ -348,11 +487,11 @@ def cmd_step_text(_args) -> None:
     parts = [
         STEP[ACTOR]["prompt"].strip(),
         *([f"## Your angle\n\n{angle}"] if angle else []),
-        "## Your commands\n\n| command | the task then goes to |\n|---|---|\n" + rows,
+        f"## Your commands\n\n| command | {head} |\n|---|---|\n{rows}",
         Template(COMMON.read_text(encoding="utf-8"))
         .substitute(shared=str(SHARED))
         .strip(),
-        *([SEVERAL.read_text(encoding="utf-8").strip()] if several else []),
+        *([several_text(ends)] if several else []),
     ]
     if str(FLOW.get("rules", "")).strip():
         parts.append("## Rules for every step\n\n" + FLOW["rules"].strip())
@@ -379,31 +518,62 @@ def cmd_view(_args) -> None:
         # 의견 칩은 열린 건에만 — 닫힌 건(done)은 쌓이기만 하니 그 사건을 읽지 않는다
         events = LEDGER.events(c["n"])
         out = {**brief(c), "noted": noted(events)}
-        if len(step.get("models", [])) > 1:  # 이번 방문에 보낸 참가자들
-            out["sent"] = [e for e in entrants(step) if party(step, e) in sent(events)]
+        if len(step.get("models", [])) > 1:
+            now = turn(step, events)
+            # 지금 낼 것을 낸 참가자들, 남은 참가자에게 `next` 가 하는 말
+            out["sent"] = [e for e in entrants(step) if e in now.done]
+            out["next"] = line_for(c, events)
+            if step["ends"] == VOTE:
+                out.update(round=now.n, rounds=limit(step), voting=now.voting)
+                out["pick"] = now.stuck  # 상한까지 몰표가 없다 — 사람이 고른다
         return out
+
+    steps = [
+        {
+            "name": s["name"],
+            "by": s["by"],
+            "models": s.get("models", []),
+            "ends": s.get("ends", ""),
+            "prompt": s.get("prompt", ""),
+            "to": goes(s["name"]),
+            "cases": [open_brief(c, s) for c in open_ if c["state"] == s["name"]],
+        }
+        for s in STEPS
+    ]
 
     view = {
         "name": NAME,
         "running": (DIR / "state" / "started").is_file(),
         "shared": str(SHARED),
-        "steps": [
-            {
-                "name": s["name"],
-                "by": s["by"],
-                "models": s.get("models", []),
-                "ends": s.get("ends", ""),
-                "prompt": s.get("prompt", ""),
-                "to": goes(s["name"]),
-                "cases": [open_brief(c, s) for c in open_ if c["state"] == s["name"]],
-            }
-            for s in STEPS
-        ],
+        "steps": steps,
         "done": [brief(c) for c in cases if c["state"] == CLOSED],
         "open": len(open_),
-        "need_you": sum(1 for c in open_ if whose(c["state"]) == HUMAN),
+        # 사람 단계의 건과, 사람이 결과를 골라야 하는 건
+        "need_you": sum(
+            s["by"] == HUMAN or c.get("pick", False) for s in steps for c in s["cases"]
+        ),
     }
     print(json.dumps(view))
+
+
+def votes_of(step: dict, state: str, events: list[dict]) -> dict | None:
+    """투표 단계 ``step`` 의 바퀴들 — 건이 거기 있으면 이번 방문, 떠났으면 마지막 방문. 아직 낸 결과가 없으면 None."""
+    stays = visits(events)
+    here = [s for s in stays[:-1] if s[-1]["from_state"] == step["name"]]
+    stay = stays[-1] if state == step["name"] else (here or [[]])[-1]
+    so_far = rounds(stay)
+    if not so_far[0].parts:
+        return None
+    voted = [r for r in so_far if r.votes]
+    return {
+        "step": step["name"],
+        "results": sorted({who for r in so_far for who in r.parts}),
+        "rounds": [{who: voted_for(e) for who, e in r.votes.items()} for r in so_far],
+        # 마지막으로 표가 나온 바퀴 — 결과마다의 표의 수, 표의 글, 몰표를 받은 결과
+        "tally": voted[-1].tally() if voted else {},
+        "said": {w: e["note"] for w, e in voted[-1].votes.items()} if voted else {},
+        "recommended": voted[-1].agreed() if voted else None,
+    }
 
 
 def cmd_view_case(_args) -> None:
@@ -421,6 +591,14 @@ def cmd_view_case(_args) -> None:
         "accept": human and state == LAST,
         "closed": state == CLOSED,
     }
+    ballots = [s for s in STEPS if s.get("ends") == VOTE]
+    if ballots:
+        found = [votes_of(s, state, events) for s in ballots]
+        view["votes"] = [v for v in found if v]
+        step = STEP.get(state, {})
+        stuck = step.get("ends") == VOTE and turn(step, events).stuck
+        # 상한까지 몰표가 없어 사람이 고를 결과들 — 아니면 비어 있다
+        view["picks"] = list(entrants(step)) if stuck else []
     print(json.dumps(view))
 
 
@@ -437,6 +615,8 @@ READERS = {
 VERBS = {
     "new": cmd_new,
     "send": cmd_send,
+    "vote": cmd_vote,
+    "pick": cmd_pick,
     "accept": cmd_accept,
     "drop": cmd_drop,
     "note": cmd_note,
@@ -458,7 +638,7 @@ def main() -> None:
     for name, (_f, _n, use) in READERS.items():
         print(f"  flow {name} {use}".rstrip(), file=sys.stderr)
     print(
-        "  flow new FILE | send [<step>] FILE | accept | drop FILE | note FILE",
+        "  flow new FILE | send [<step>] FILE | vote <model> FILE | pick <model> | accept | drop FILE | note FILE",
         file=sys.stderr,
     )
     print(

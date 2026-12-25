@@ -1,0 +1,102 @@
+"""rounds — 장부의 사건을 읽는 규칙. 부수효과가 없다(엔진과 인스턴스의 화면이 함께 쓴다).
+
+사건의 이름은 `"<상태> <종류>"` 다(단계 이름에는 빈칸이 없다). 표만 뒤에 누구에게 냈는지가 붙는다 — `"<상태> vote B"`.
+
+모델이 여럿인 단계는 **바퀴**를 돈다: 모두가 결과(`part`)를 낸다 → 모두가 표(`vote`)를 낸다. 머지는 바퀴가 하나이고 표가
+없는 것이다. 지금이 몇째 바퀴이고 무엇을 낼 때인지는 언제나 이번 방문의 사건에서 센다(:func:`turn`) — 따로 적어 두지 않는다.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from agent_board.flow.definition import VOTE, entrants, from_party, limit
+
+NOTE, PART, BALLOT = "note", "part", "vote"  # 건을 움직이지 않는 사건의 종류
+
+
+def kind(event: dict) -> str:
+    """사건의 종류 — `send`·`accept`·`drop`·`note`·`part`·`vote`."""
+    return event["name"].split(" ")[1]
+
+
+def voted_for(event: dict) -> str:
+    """표 하나가 누구에게 갔는가 — 엔진이 사건의 이름 끝에 적은 참가자."""
+    return event["name"].split(" ")[2]
+
+
+def moved(event: dict) -> bool:
+    """건을 움직인 사건인가 — 의견과 참가자의 결과·표는 떠난 곳과 간 곳이 같다."""
+    return event["from_state"] != event["to_state"]
+
+
+def visits(events: list[dict]) -> list[list[dict]]:
+    """건이 단계마다 머문 동안의 사건들 — 떠나게 한 사건이 그 묶음의 끝이다. 마지막 묶음이 지금의 방문(비어 있을 수 있다)."""
+    out: list[list[dict]] = [[]]
+    for e in events:
+        out[-1].append(e)
+        if moved(e):
+            out.append([])
+    return out
+
+
+def visit(events: list[dict]) -> list[dict]:
+    """이번 방문의 사건 — 건을 지금 단계로 데려온 사건 뒤의 것(의견과 참가자의 결과·표)."""
+    return visits(events)[-1]
+
+
+@dataclass
+class Round:
+    """바퀴 하나 — 참가자의 이름 → 그가 낸 사건."""
+
+    parts: dict[str, dict] = field(default_factory=dict)
+    votes: dict[str, dict] = field(default_factory=dict)
+
+    def tally(self) -> dict[str, int]:
+        """결과마다 받은 표의 수."""
+        got = [voted_for(e) for e in self.votes.values()]
+        return {who: got.count(who) for who in self.parts}
+
+    def agreed(self) -> str | None:
+        """모든 표가 간 하나(몰표) — 아직 다 내지 않았거나 갈렸으면 None."""
+        full = [who for who, n in self.tally().items() if n == len(self.parts)]
+        return full[0] if full else None
+
+
+def rounds(stay: list[dict]) -> list[Round]:
+    """방문 하나의 바퀴들(하나 이상) — 표가 나온 뒤의 결과는 다음 바퀴의 것이다."""
+    out = [Round()]
+    for e in stay:
+        if kind(e) == PART:
+            if out[-1].votes:
+                out.append(Round())
+            out[-1].parts[from_party(e["by"])[1]] = e
+        elif kind(e) == BALLOT:
+            out[-1].votes[from_party(e["by"])[1]] = e
+    return out
+
+
+@dataclass
+class Turn:
+    """모델 단계의 지금 — ``n`` 째 바퀴, 표를 낼 때인가, 이번에 낸 참가자 → 그 사건, 아직 낼 참가자, 상한까지 몰표가 없어
+    사람을 기다리는가."""
+
+    n: int
+    voting: bool
+    done: dict[str, dict]
+    todo: list[str]
+    stuck: bool
+
+
+def turn(step: dict, events: list[dict]) -> Turn:
+    """건이 모델 단계 ``step`` 에 있을 때 누가 무엇을 낼 차례인가 — 모델이 하나인 단계는 그 하나가 낼 차례다."""
+    names = list(entrants(step))
+    so_far = rounds(visit(events))
+    n, now = len(so_far), so_far[-1]
+    voting = step.get("ends") == VOTE and len(now.parts) == len(names)
+    if voting and len(now.votes) == len(names):  # 몰표였으면 건이 떠났다 — 다음 바퀴
+        n, now, voting = n + 1, Round(), False
+    if n > limit(step):
+        return Turn(n - 1, False, {}, [], True)
+    done = now.votes if voting else now.parts
+    return Turn(n, voting, done, [e for e in names if e not in done], False)
