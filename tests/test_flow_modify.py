@@ -565,3 +565,40 @@ def test_each_room_follows_its_own_model_line(board, bench, stops):
     assert "## Your angle\n\nbugs\n" in md(a)
     assert "## Your angle\n\ntests\n" in md(b)
     assert md(gone) == "old"  # 건드리지 않는다 — Start 뒤의 바퀴가 지운다
+
+
+# ── 끝내는 법 (v1.66.0) ──
+
+
+def test_how_a_step_ends_stays_while_a_task_is_there(board, bench):
+    """모델의 수와 같다 — 이미 낸 결과와 표는 그 끝내는 법으로 읽힌다. `rounds` 를 안 적은 것과 10 은 같은 값이다."""
+    _cfg, _store, c = board
+    merge = _several({}, {"model": "m2"})
+    vote = copy.deepcopy(merge)
+    vote["steps"][0].update(ends="vote", rounds=4)
+    bench.write_flow(merge)
+    n = bench.new()
+    said = (
+        f"Step 1 (write): task #{n} is at this step. "
+        "Change how it ends when it has moved on."
+    )
+    r = c.post("/f/t/modify", json=vote, headers=ORIGIN)
+    assert (r.status_code, r.json()["detail"]) == (409, said)
+    assert _on_disk(bench) == merge
+    bench.human(n, "drop", note="no")
+    assert c.post("/f/t/modify", json=vote, headers=ORIGIN).status_code == 200
+    assert _on_disk(bench) == vote
+    bench.new()
+    fewer = copy.deepcopy(vote)
+    fewer["steps"][0]["rounds"] = 3
+    r = c.post("/f/t/modify", json=fewer, headers=ORIGIN)
+    assert r.json()["detail"].endswith("Change how it ends when it has moved on.")
+    bad = copy.deepcopy(vote)
+    bad["steps"][0]["rounds"] = 0
+    r = c.post("/f/t/modify", json=bad, headers=ORIGIN)
+    assert r.json()["detail"] == "Step 1 (write) needs rounds from 1 to 10."
+    del vote["steps"][0]["rounds"]
+    bench.write_flow(vote)
+    ten = copy.deepcopy(vote)
+    ten["steps"][0]["rounds"] = 10
+    assert c.post("/f/t/modify", json=ten, headers=ORIGIN).status_code == 200

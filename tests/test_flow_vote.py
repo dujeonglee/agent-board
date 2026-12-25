@@ -5,11 +5,13 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 
 import pytest
 from test_flow_merge import FLOW as MERGING
-from test_flow_merge import Rooms
+from test_flow_merge import Rooms, _wakes
+from test_flow_serve import RoomBoard, Serve
 
 from agent_board.flow.definition import picture, problem
 
@@ -328,3 +330,169 @@ def test_the_votes_stay_on_the_case_after_it_has_gone_on(bench: Voting) -> None:
     assert (votes["recommended"], votes["tally"]) == ("C", {"A": 0, "B": 0, "C": 3})
     bench.human(n, "accept")
     assert bench.view_case(n)["votes"] == [votes]
+
+
+# ── 배차 바퀴 ──
+
+
+@pytest.fixture
+def board(bench: Voting):
+    rb = RoomBoard(bench.tmp / "ws")
+    bench.board_url = rb.url
+    (bench.dir / "state").mkdir()
+    (bench.dir / "state" / "started").touch()
+    yield rb
+    rb.close()
+
+
+def _busy(rb: RoomBoard, *working: str) -> None:
+    """방들의 status — ``working`` 의 참가자만 일하는 중."""
+    for post in rb.created:
+        on = post["flow"]["entrant"] in working and post["flow"]["step"] == "design"
+        post["status"] = "working" if on else "running"
+
+
+def test_the_same_rooms_are_woken_for_results_votes_and_rounds(
+    bench: Voting, board: RoomBoard
+) -> None:
+    """결과의 때와 표의 때, 다음 바퀴에 같은 방을 다시 깨운다 — 같은 서버(A·B)는 차례로. 시작한 건은 바퀴 사이에도 놓지
+    않는다."""
+    n, second = bench.new(), bench.new("# Second")
+    serve = Serve(bench)
+
+    def woken(count: int) -> list[str]:
+        serve.wait_until(lambda: len(_wakes(board)) >= count, f"{count} wakes", 25)
+        return [w.removeprefix("#1 design ") for w in _wakes(board)]
+
+    def said() -> str:
+        return serve.state()["entrants"]["1"]
+
+    try:
+        assert woken(2) == ["A", "C"]
+        _busy(board, "A", "C")
+        assert said() == ("round 1 of 2 · A working · B waiting for omlx · C working")
+        bench.part("design/A", n, "result of A")
+        _busy(board, "C")
+        assert woken(3)[2:] == ["B"]
+        _busy(board, "B", "C")
+        bench.part("design/C", n, "result of C")
+        _busy(board, "B")
+        assert said() == "round 1 of 2 · A sent · B working · C sent"
+        # 마지막 결과를 낸 B 에게 곧바로 다음 일이 생긴다 — 방이 아직 일하는 동안은 깨우지 않는다
+        bench.part("design/B", n, "result of B")
+        assert said() == (
+            "round 1 of 2 · voting · A waiting for omlx · B working · C waiting"
+        )
+        assert woken(4)[3:] == ["C"]
+        _busy(board)
+        assert woken(5)[4:] == ["A"]
+        bench.vote("A", n, "A")
+        bench.vote("C", n, "C")
+        assert said().startswith("round 1 of 2 · voting · A voted · B ")
+        assert woken(6)[5:] == ["B"]
+        assert serve.state()["ended"] == {}
+        bench.vote("B", n, "B")
+        # 표가 갈렸다 — 둘째 바퀴. 건 2 는 아직 시작하지 않는다
+        assert sorted(woken(8)[6:]) == ["A", "C"]
+        assert said().startswith("round 2 of 2 · A working · B ")
+        assert len(board.created) == 3  # 방은 참가자마다 하나다
+        for e in "ABC":
+            bench.part(f"design/{e}", n, f"better {e}")
+        for e in "ABC":
+            bench.vote(e, n, e)
+        serve.wait_until(lambda: said().endswith("waiting for your pick"), "the stop")
+        assert said() == "round 2 of 2 · waiting for your pick"
+        # 멈춘 건은 다른 건을 막지 않는다
+        serve.wait_until(lambda: f"#{second} design A" in _wakes(board), "task 2", 25)
+        s = serve.state()
+        assert (s["need_you"], s["ended"], s["waiting"]) == (1, {}, {})
+    finally:
+        serve.close()
+
+
+def test_a_room_that_ends_without_voting_is_not_woken_again(
+    bench: Voting, board: RoomBoard
+) -> None:
+    n = bench.new()
+    bench.round(n, "A")
+    serve = Serve(bench)
+    try:
+        serve.wait_until(lambda: len(_wakes(board)) == 2, "two wakes", 25)
+        serve.wait_for("Ended without sending: #1 design B", 30)
+        assert sorted(_wakes(board)) == ["#1 design B", "#1 design C"]
+        assert serve.state()["need_you"] == 1
+    finally:
+        serve.close()
+
+
+def test_the_person_picks_on_the_task_screen(bench: Voting, board: RoomBoard) -> None:
+    n = bench.new()
+    bench.round(n, "ABC")
+    bench.round(n, "ABB")
+    serve = Serve(bench)
+    try:
+        serve.wait_for("Waiting for your pick: #1 design")
+        assert "1 open · 1 need you" in serve.get("/")
+        page = serve.get(f"/case/{n}")
+        assert (
+            "No unanimous vote after 2 rounds — pick the result that goes on." in page
+        )
+        for who in "ABC":
+            pick = f"formaction='/f/t/case/1/pick' name='to' value='{who}'>Pick {who}<"
+            assert pick in page
+        assert "Recommended" not in page
+        assert "B</b> 2 of 3" in page and "A</b> 1 of 3" in page
+        code, said = serve.call("POST", f"/case/{n}/pick", {"to": "D"})
+        assert code == 409 and "design has A, B, C" in said
+        assert serve.call("POST", f"/case/{n}/pick", {"to": "B"})[0] == 303
+        assert bench.state(n) == "build"
+        assert "Pick B" not in serve.get(f"/case/{n}")
+    finally:
+        serve.close()
+
+
+def test_picking_stops_the_rooms_that_were_working(
+    bench: Voting, board: RoomBoard
+) -> None:
+    n = bench.new()
+    serve = Serve(bench)
+    try:
+        serve.wait_until(lambda: len(_wakes(board)) == 2, "two wakes", 25)
+        _busy(board, "C")
+        bench.part("design/A", n, "result of A")
+        assert serve.call("POST", f"/case/{n}/pick", {"to": "A"})[0] == 303
+        assert "POST p2:/api/stop" in board.requests
+        assert "POST p1:/api/stop" not in board.requests
+    finally:
+        serve.close()
+
+
+def test_the_task_screen_shows_the_votes_and_the_recommendation(bench: Voting) -> None:
+    n = bench.new()
+    bench.round(n, "ABC")
+    bench.round(n)
+    for e in "ABC":
+        bench.vote(e, n, "C", f"{e}: C is <small>.")
+    bench.as_("build/A", n, "send", "you", bench.note(bench.tmp / "f", "built"))
+    serve = Serve(bench)
+    try:
+        page = serve.get(f"/case/{n}")
+        votes = page[page.index("<h2>Votes at design</h2>") :]
+        votes = votes[: votes.index("</section>")]
+        assert "C</b> 3 of 3 <span class='chip run'>Recommended</span>" in votes
+        assert votes.count("Recommended") == 1 and "A</b> 0 of 3" in votes
+        assert "<th>Round 1</th><th>Round 2</th>" in votes
+        assert "<tr><th>B</th><td>B</td><td>C</td></tr>" in votes
+        assert "A said:</b>" in votes and "A: C is &lt;small&gt;." in votes
+        assert (
+            "A likes A" not in votes
+        )  # 근거는 마지막 바퀴의 표 — 앞의 것은 아래에 있다
+        assert "A likes A" in page
+        assert "<b>design/A</b> <span class='mute'>votes for C</span>" in page
+        assert bench.view_case(n) == serve_case(serve, n)
+    finally:
+        serve.close()
+
+
+def serve_case(serve: Serve, n: int) -> dict:
+    return json.loads(serve.get(f"/api/case/{n}"))

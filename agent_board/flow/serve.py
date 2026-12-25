@@ -59,7 +59,7 @@ from agent_board.flow.dispatch import (
     rooms,
 )
 from agent_board.flow.look import page
-from agent_board.flow.rounds import NOTE, PART, kind
+from agent_board.flow.rounds import BALLOT, NOTE, PART, kind, voted_for
 from agent_board.flow_env import PRESETS_DIR
 from agent_board.request_origin import (
     ALLOWED_HOSTS_ENV,
@@ -610,8 +610,9 @@ def case_page(
         for e, m in entrants(s).items()
     }
     chip = "done" if c["closed"] else state
+    picks = c.get("picks", [])
     head = (
-        f"<div class='bar'><h1>Task {n}</h1><span class='chip{' you' if c['human'] else ''}'>"
+        f"<div class='bar'><h1>Task {n}</h1><span class='chip{' you' if c['human'] or picks else ''}'>"
         f"{escape(chip)}</span>{noted_chip(c)}{mark}</div>"
         f"{entrants_line(seen['entrants'].get(str(n)))}"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
@@ -619,7 +620,10 @@ def case_page(
     if c["closed"]:
         decision = "<section><p class='mute'>This task is done.</p></section>"
     else:
-        buttons = ""
+        buttons = "".join(
+            f"<button formaction='{base}/case/{n}/pick' name='to' value='{who}'>Pick {who}</button>"
+            for who in picks
+        )
         if c["accept"]:
             buttons += f"<button class='primary' formaction='{base}/case/{n}/accept'>Accept</button>"
         buttons += "".join(
@@ -639,6 +643,13 @@ def case_page(
             if c["human"]
             else f"<p class='mute' style='margin:0'>Not your turn — this task is at <b>{escape(state)}</b>.</p>"
         )
+        if picks:
+            why = "Reason (needed for every button but Pick)"
+            after = len(next(v for v in c["votes"] if v["step"] == state)["rounds"])
+            turn = (
+                f"<p style='margin:0'>No unanimous vote after {after} round{'s' if after > 1 else ''} — "
+                "pick the result that goes on.</p>"
+            )
         decision = (
             f"<section><h2>Your decision</h2>{turn}<form class='decide' method='post'>"
             f"<textarea name='note' placeholder='{why}'>{escape(reason)}</textarea>"
@@ -651,15 +662,54 @@ def case_page(
         )
         or "<p class='mute'>Nothing yet.</p>"
     )
-    body = head + decision + f"<section><h2>Written so far</h2>{written}</section>"
+    votes = "".join(votes_section(v) for v in c.get("votes", []))
+    body = (
+        head + decision + votes + f"<section><h2>Written so far</h2>{written}</section>"
+    )
     return page(f"Task {n}", crumbs(name, base, n), body, REFRESH)
 
 
+def votes_section(v: dict) -> str:
+    """투표 단계 하나의 표 — 결과마다 마지막 득표(몰표면 `Recommended`), 바퀴마다 누가 누구에게, 그리고 근거: 마지막 표의
+    글을 쓴 그대로."""
+    names = v["results"]
+    if v["tally"]:
+        tally = " · ".join(
+            f"<b>{who}</b> {got} of {len(names)}"
+            + (
+                " <span class='chip run'>Recommended</span>"
+                if who == v["recommended"]
+                else ""
+            )
+            for who, got in v["tally"].items()
+        )
+    else:
+        tally = "<span class='mute'>No votes yet.</span>"
+    heads = "".join(f"<th>Round {i}</th>" for i in range(1, len(v["rounds"]) + 1))
+    rows = "".join(
+        f"<tr><th>{who}</th>"
+        + "".join(f"<td>{r.get(who, '—')}</td>" for r in v["rounds"])
+        + "</tr>"
+        for who in names
+    )
+    said = "".join(
+        f"<div class='note'><b>{who} said:</b><pre>{escape(text)}</pre></div>"
+        for who, text in v["said"].items()
+    )
+    return (
+        f"<section><h2>Votes at {escape(v['step'])}</h2><p style='margin:0'>{tally}</p>"
+        "<div style='overflow-x:auto'><table class='votes'><thead><tr><th>Model</th>"
+        f"{heads}</tr></thead><tbody>{rows}</tbody></table></div>{said}</section>"
+    )
+
+
 def written_head(e: dict, angles: dict[str, str]) -> str:
-    """`Written so far` 의 사건 머리 — 의견은 그 자리(`note at <state>`), 참가자의 글은 그 이름과 관점, 그 밖에는 떠난 곳
+    """`Written so far` 의 사건 머리 — 의견은 그 자리(`note at <state>`), 참가자의 결과는 그 이름과 관점, 표는 누구에게, 그 밖에는 떠난 곳
     → 간 곳."""
     if kind(e) == PART:
         return f"<b>{escape(e['by'])}</b> <span class='mute'>{escape(angles.get(e['by'], ''))}</span>"
+    if kind(e) == BALLOT:
+        return f"<b>{escape(e['by'])}</b> <span class='mute'>votes for {voted_for(e)}</span>"
     if kind(e) == NOTE:
         return f"<b>note</b> <span class='mute'>at {escape(e['to_state'])}</span>"
     return f"<b>{escape(e['from_state'])}</b> <span class='mute'>→ {escape(e['to_state'])}</span>"
