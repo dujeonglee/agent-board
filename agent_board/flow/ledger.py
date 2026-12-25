@@ -4,6 +4,8 @@
 - `events`: 덧붙이기만 한다 — 고치거나 지우지 않는다. 사건 하나 = 명령 하나(`"<상태> send|accept|drop|note"`),
   누가(`by`: 단계 이름, 모델이 여럿인 단계의 참가자면 `<단계>/<참가자>`, 또는 `human`), 어디서 어디로, 글. 건의 상태는
   사건을 적을 때만 바뀐다. 여럿인 단계는 참가자마다 `"<상태> part"`(투표면 `"<상태> vote <누구에게>"` 도), 끝나면 `"<상태> send"` 하나다.
+- `files`: 글의 작업 폴더에서 시작한 건에만 한 줄 — 고른 글의 id(`source`)와, Accept 뒤 보통 글이 된 방의 id(`result`:
+  NULL 이면 없다, `''` 이면 바꿀 방이 아직 남았다). 지금의 폴더는 적지 않는다 — 사건에서 계산한다(`rounds.files_at`).
 
 여러 프로세스(방의 `flow`, 인스턴스, 사람)가 같은 파일을 쓴다. 쓰기는 한 트랜잭션(`at`)에서 "지금 상태가 기대한
 것인지" 를 보고 사건(`add`)과 상태를 함께 적는다.
@@ -37,6 +39,11 @@ CREATE TABLE IF NOT EXISTS events (
   to_state TEXT NOT NULL,
   note TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS files (
+  case_n INTEGER PRIMARY KEY REFERENCES cases(n),
+  source TEXT NOT NULL,
+  result TEXT
+);
 """
 
 
@@ -55,12 +62,34 @@ class Ledger:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
 
-    def new_case(self, state: str, title: str, body: str) -> int:
-        cur = self.db.execute(
+    def new_case(self, state: str, title: str, body: str, source: str = "") -> int:
+        """새 건. ``source`` 는 고른 글의 id — 없으면 빈 방에서 시작한다."""
+        self.db.execute("BEGIN IMMEDIATE")
+        n = self.db.execute(
             "INSERT INTO cases (state, title, body, created_at) VALUES (?, ?, ?, ?)",
             (state, title, body, _now()),
-        )
-        return cur.lastrowid
+        ).lastrowid
+        if source:
+            self.db.execute(
+                "INSERT INTO files (case_n, source) VALUES (?, ?)", (n, source)
+            )
+        self.db.execute("COMMIT")
+        return n
+
+    def files(self, n: int) -> dict | None:
+        """글에서 시작한 건이면 ``{source, result}``."""
+        row = self.db.execute(
+            "SELECT source, result FROM files WHERE case_n = ?", (n,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def set_result(self, n: int, result: str | None) -> None:
+        self.db.execute("UPDATE files SET result = ? WHERE case_n = ?", (result, n))
+
+    def unkept(self) -> list[int]:
+        """Accept 했고 그 방을 아직 보통 글로 바꾸지 않은 건들."""
+        rows = self.db.execute("SELECT case_n FROM files WHERE result = '' ORDER BY 1")
+        return [r[0] for r in rows]
 
     def case(self, n: int) -> dict | None:
         row = self.db.execute("SELECT * FROM cases WHERE n = ?", (n,)).fetchone()

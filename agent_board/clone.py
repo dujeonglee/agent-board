@@ -34,7 +34,7 @@ Progress = Callable[[int, int, "str | None"], None]
 #: 이보다 큰 파일은 조각으로 복사하며 바를 움직인다 — 한 파일이 커도 멈춰 보이지 않게.
 CHUNK = 4 * 1024 * 1024
 
-# 복사에서 항상 제외 — 인스턴스 라이브 상태 사이드카. stale pid/port/token
+# `.agent-cli/` 아래에서 복사하지 않는 이름 — 인스턴스 라이브 상태 사이드카. stale pid/port/token
 # 이 새 방을 죽은 인스턴스로 오판하게 만든다(live_state/pid_alive).
 # 예약(schedules.json·이력)과 세션 잠금은 원본 세션의 것이다 — 복제본이
 # 물려받으면 두 방이 같은 예약을 각자 발화한다 (v1.34.0).
@@ -46,6 +46,11 @@ _SIDECAR_EXCLUDE = {
     "schedule-log.jsonl",
     "session.lock",
 }
+
+
+def _is_sidecar(src_ws: Path, p: Path) -> bool:
+    """방의 사이드카인가 — 맨 위 `.agent-cli/` 아래의 그 이름들만. 그 밖의 같은 이름은 프로젝트의 파일이다."""
+    return p.name in _SIDECAR_EXCLUDE and p.relative_to(src_ws).parts[0] == ".agent-cli"
 
 
 def _safe_join(root: Path, rel: str) -> Path:
@@ -168,9 +173,14 @@ def _dir_size(d: Path) -> int:
     return total
 
 
+def work_paths(workspace: Path) -> list[str]:
+    """작업 폴더에서 대화(`.agent-cli`)만 뺀 전부 — 맨 위의 이름들. 폴더가 없으면 OSError."""
+    return sorted(p.name for p in workspace.iterdir() if p.name != ".agent-cli")
+
+
 def plan_paths(src_ws: Path, paths: list[str]) -> tuple[int, int]:
     """복사될 ``(파일 수, 바이트 합)`` — :func:`clone_paths` 와 **같은 규칙**으로 센다
-    (v1.42.0): 사이드카 이름(``_SIDECAR_EXCLUDE``)은 어느 깊이에서든 뺀다, 없는 rel 은
+    (v1.42.0): 방의 사이드카(:func:`_is_sidecar`)는 뺀다, 없는 rel 은
     건너뛴다, 못 읽는 항목은 세지 않는다(복사 쪽이 그때 실패를 낸다). traversal 이면
     ValueError.
 
@@ -196,9 +206,9 @@ def plan_paths(src_ws: Path, paths: list[str]) -> tuple[int, int]:
         except OSError:
             return
         for e in entries:
-            if e.name in _SIDECAR_EXCLUDE:
-                continue
             p = Path(e.path)
+            if _is_sidecar(src_ws, p):
+                continue
             if osdep.is_link(p):  # 링크는 세지 않고 따라가지 않는다 (위)
                 continue
             if p.is_dir():
@@ -214,7 +224,7 @@ def plan_paths(src_ws: Path, paths: list[str]) -> tuple[int, int]:
             continue
         if s.is_dir():
             walk(s)
-        elif s.name not in _SIDECAR_EXCLUDE:
+        elif not _is_sidecar(src_ws, s):
             add_file(s)
     return files, total
 
@@ -295,13 +305,17 @@ def clone_paths(
             progress(done["files"], done["bytes"], rel)
 
         copy_fn = _copy_with_progress(src_ws, report)
+
+    def sidecars(folder: str, names: list[str]) -> set[str]:
+        return {n for n in names if _is_sidecar(src_ws, Path(folder, n))}
+
     for rel in paths:
         s = _lexical_join(src_ws, rel)
         d = _lexical_join(dst_ws, rel)
         if osdep.is_link(s):
             # 직접 고른 항목이 링크(파일이든 디렉터리든) — `is_dir()` 보다 먼저 본다
             # (링크 dir 은 is_dir() 이 참). 깨진 링크도 링크로 (v1.43.0, B-11).
-            if s.name in _SIDECAR_EXCLUDE:
+            if _is_sidecar(src_ws, s):
                 continue
             d.parent.mkdir(parents=True, exist_ok=True)
             _copy_link(s, d)
@@ -317,11 +331,11 @@ def clone_paths(
             osdep.copy_tree(
                 s,
                 d,
-                ignore=shutil.ignore_patterns(*_SIDECAR_EXCLUDE),
+                ignore=sidecars,
                 copy_function=copy_fn,
             )
         else:
-            if s.name in _SIDECAR_EXCLUDE:
+            if _is_sidecar(src_ws, s):
                 continue
             copy_fn(s, d)
 

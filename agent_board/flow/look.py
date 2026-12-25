@@ -54,7 +54,7 @@ pre { margin:6px 0; background:var(--code); border:1px solid var(--line); border
 textarea { width:100%; min-height:58px; font:inherit; color:var(--fg); background:var(--panel);
   border:1px solid var(--line); border-radius:6px; padding:6px; }
 .btns { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-input[type=text] { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line);
+input[type=text], select[name=from] { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line);
   border-radius:6px; padding:3px 6px; }
 .err { color:var(--bad); font-size:13px; }
 .note { border-left:3px solid var(--line); padding:2px 0 2px 10px; margin:8px 0; }

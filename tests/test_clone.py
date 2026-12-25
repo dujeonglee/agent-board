@@ -620,3 +620,64 @@ class TestSymlinksAreKeptAsLinks:
             encoding="utf-8"
         ) == f"see {dst.resolve()}/a"
         assert (dst / ".agent-cli" / "notes.txt").is_symlink()
+
+
+class TestSidecarNamesInTheProject:
+    """사이드카와 이름이 같은 프로젝트 파일은 복사된다 — 그 이름들은 `.agent-cli/` 아래에서만 뺀다 (v1.67.0).
+    계획(:func:`clone.plan_paths`)과 복사는 같은 규칙이다."""
+
+    def _tree(self, src):
+        """사이드카의 이름 여섯이 네 자리에 — 맨 위, `app/`, `.agent-cli/`, 세션 폴더."""
+        session = _mk_session(src, "1111111111")
+        (src / "app").mkdir()
+        (src / "app" / "main.py").write_text("x", encoding="utf-8")
+        for folder in (src, src / "app", src / ".agent-cli", session):
+            for name in clone._SIDECAR_EXCLUDE:
+                (folder / name).write_text("{}", encoding="utf-8")
+
+    def _clone(self, tmp_path, paths):
+        """``(복사된 파일들, 계획한 파일 수·바이트, 복사가 알린 마지막 파일 수·바이트)``"""
+        src, dst = tmp_path / "src", tmp_path / "dst"
+        src.mkdir()
+        dst.mkdir()
+        self._tree(src)
+        last = [(0, 0)]
+        plan = clone.plan_paths(src, paths)
+        clone.clone_paths(
+            src,
+            dst,
+            paths,
+            new_session_id="2222222222",
+            progress=lambda files, size, _rel: last.append((files, size)),
+        )
+        copied = {p.relative_to(dst).as_posix() for p in dst.rglob("*") if p.is_file()}
+        return copied, plan, last[-1]
+
+    def test_a_folder_and_files_picked_by_name(self, tmp_path):
+        names = sorted(clone._SIDECAR_EXCLUDE)
+        copied, plan, done = self._clone(tmp_path, ["app", *names])
+        assert copied == {"app/main.py", *names, *(f"app/{n}" for n in names)}
+        assert plan == done == (13, 25)
+
+    def test_a_file_picked_inside_a_folder(self, tmp_path):
+        copied, plan, done = self._clone(tmp_path, ["app/web.json"])
+        assert copied == {"app/web.json"}
+        assert plan == done == (1, 2)
+
+    def test_the_rooms_own_are_left_out(self, tmp_path):
+        kept = {"session.jsonl", "history.jsonl", "agents.json"}
+        copied, plan, done = self._clone(
+            tmp_path, [".agent-cli", ".agent-cli/instance.log"]
+        )
+        assert copied == {f".agent-cli/sessions/2222222222/{n}" for n in kept}
+        assert plan == done and plan[0] == 3
+
+    def test_a_link_with_such_a_name_is_copied_as_a_link(self, tmp_path):
+        src, dst = tmp_path / "src", tmp_path / "dst"
+        (src / "app").mkdir(parents=True)
+        dst.mkdir()
+        for link in (src / "status.json", src / "app" / "web.json"):
+            link.symlink_to("real.json")
+        clone.clone_paths(src, dst, ["app", "status.json"], new_session_id="2")
+        assert osdep.is_link(dst / "status.json")
+        assert osdep.is_link(dst / "app" / "web.json")

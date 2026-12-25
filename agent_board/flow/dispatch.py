@@ -1,6 +1,6 @@
 """dispatch — 흐름 인스턴스(serve.py)가 보드·방·엔진에 말하는 길.
 
-- 보드(`board`): 보드의 일만 — 방 목록(`GET /api/posts`), 방 만들기(`new_room`)·띄우기·지우기. 흐름의 방은 글에
+- 보드(`board`): 보드의 일만 — 방 목록(`GET /api/posts`), 방 만들기(`make_room`)·띄우기(`prepare_room`)·지우기. 흐름의 방은 글에
   기록한 소속(`flow` = 이름·단계·참가자·건 번호)으로 찾는다 — 제목(`<이름> #<건> <단계>`, 모델이 여럿인 단계는 끝에
   참가자)은 사람이 읽는 표시일 뿐이다.
 - 방(`room`): 방의 loopback 포트(글의 `port`)로 직접 — 준비 확인(health)·깨우기(input)·멈춤(stop). 방은
@@ -90,7 +90,7 @@ def rooms(url: str, name: str) -> list[dict]:
     for post in board(url, "GET", "/api/posts"):
         flow = post.get("flow")
         if flow and flow["name"] == name:
-            who = {k: flow.get(k) for k in ("case", "step", "entrant")}
+            who = {k: flow.get(k) for k in ("case", "step", "entrant", "since")}
             found.append({**post, **who})
     return found
 
@@ -121,18 +121,30 @@ def command(
     )
 
 
-def new_room(
-    url: str, name: str, step: str, entrant: str, case: int, title: str
-) -> int:
-    """흐름의 방 하나를 만들고 준비해 띄운다 → 그 방의 포트. 서버·모델·사고는 그 참가자의 값(`flow room-settings`).
+def make_room(
+    url: str,
+    name: str,
+    step: str,
+    entrant: str,
+    case: int,
+    title: str,
+    source: str = "",
+    since: int | None = None,
+) -> dict:
+    """흐름의 방 하나를 만든다 → 그 글. 서버·모델·사고는 그 참가자의 값(`flow room-settings`).
 
-    준비: 방 폴더에 `STEP.md`(`flow step-text`)와 `tmp/`, 흐름의 공용 폴더(없으면). 띄운 뒤 글 목록에 그 글의 `port` 가
-    생기고 그 방의 health 가 busy false 일 때까지 기다린다. 못 하면 `RoomError`."""
+    ``source`` 는 지금의 폴더인 글 — 있으면 그 파일을(대화만 빼고) 복사하는 작업이 보드에서 돌고, 끝나기 전에는 띄울 수
+    없다. 없으면 빈 폴더다."""
     settings = command(name, "room-settings", step=step, entrant=entrant)
     if settings.returncode != 0:
         raise RoomError(settings.stderr.strip().removeprefix("flow: "))
     endpoint, model, thinking = settings.stdout.split()
-    post = board(
+    flow = {"name": name, "step": step, "entrant": entrant, "case": case}
+    copied = {}
+    if source:
+        flow["since"] = since
+        copied = {"clone_from": source, "clone_files": True}
+    return board(
         url,
         "POST",
         "/api/posts",
@@ -140,17 +152,28 @@ def new_room(
             "topic": f"{name} {title}",
             "knobs": {"model": model, "auto_approve": True, "thinking": thinking},
             "endpoint": endpoint,
-            "flow": {"name": name, "step": step, "entrant": entrant, "case": case},
+            "flow": flow,
+            **copied,
         },
     )
+
+
+def prepare_room(
+    url: str, name: str, post: dict, step: str, entrant: str, case: int
+) -> int:
+    """만든 방을 준비해 띄운다 → 그 방의 포트.
+
+    준비: 방 폴더에 `STEP.md`(`flow step-text`)와 `tmp/`, 흐름의 공용 폴더(없으면). 띄운 뒤 글 목록에 그 글의 `port` 가
+    생기고 그 방의 health 가 busy false 일 때까지 기다린다. 못 하면 `RoomError`."""
     post_id, ws = post["post_id"], Path(post["workspace"])
     (ws / "tmp").mkdir(parents=True, exist_ok=True)
     (flow_dir(name) / SHARED_DIR).mkdir(
         exist_ok=True
     )  # 흐름의 공용 폴더 — 흐름이 생길 때 만들지만, 없으면 여기서
-    text = command(name, "step-text", step=step, entrant=entrant)
+    text = command(name, "step-text", step=step, entrant=entrant, case=case)
     if text.returncode != 0:
         raise RoomError(text.stderr.strip().removeprefix("flow: "))
+    (ws / "STEP.md").unlink(missing_ok=True)  # 복사해 온 것이 링크면 그 너머에 쓴다
     (ws / "STEP.md").write_text(text.stdout, encoding="utf-8", newline="\n")
     board(url, "POST", f"/api/posts/{post_id}/open")
     deadline = time.monotonic() + READY_S

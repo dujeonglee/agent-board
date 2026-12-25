@@ -7,7 +7,7 @@
 
 ## Where files live
 
-- This room's folder is yours alone, and it is removed when the task closes.
+- $folder
 - $shared is the flow's shared folder (also in `$$FLOW_SHARED`). Every step and every task of this flow uses it,
   and it stays when a task closes. Put there what another step, or a later task, should find; read what they left.
-- Other than that, only what you send with `flow send` passes between steps.
+- $passes

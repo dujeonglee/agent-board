@@ -2,7 +2,7 @@
 `python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>` — 보드가 띄운다.
 
 한 프로세스가 둘을 함께 돈다.
-- 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
+- 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): Accept 한 건의 파일이 든 방을 보통 글로 바꾸고, 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
   단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 지금 낼 것이 남았고(결과, 또는 표) 그 서버에서 일하는 방이 없는
   것을 서버마다 하나씩 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
   한 번에 방 하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
@@ -55,7 +55,8 @@ from agent_board.flow.dispatch import (
     board,
     command,
     flow_dir,
-    new_room,
+    make_room,
+    prepare_room,
     room,
     rooms,
 )
@@ -88,6 +89,17 @@ def key_of(room_: dict) -> Key:
     return room_["case"], room_["step"], room_["entrant"]
 
 
+def is_at(room_: dict, files: dict) -> bool:
+    """그 방이 건의 지금의 폴더인가."""
+    at = files["at"]
+    return at is not None and all(room_[k] == at[k] for k in at)
+
+
+def is_fresh(room_: dict, files: dict | None) -> bool:
+    """건이 지금 그 단계에서 쓰는 방인가 — 글에서 시작한 건은 앞으로 들어올 때마다 새 방이다(`rounds.since`)."""
+    return files is None or room_["since"] == files["since"].get(room_["step"])
+
+
 def label(key: Key, models: dict[str, dict]) -> str:
     """바퀴의 문장과 방의 제목에 쓰는 이름(:func:`definition.room_title`)."""
     n, step, entrant = key
@@ -111,6 +123,9 @@ class Instance:
         self.woke_lock = (
             threading.Lock()
         )  # 바퀴(지움·더함)와 Start(모두 지움)가 함께 고친다
+        # 복사해 만들고 있는 방(건·단계·참가자·since) → 그 글. 복사가 실패하면 보드가 그 글을 지우므로, 까닭은 이
+        # id 로 묻는다. 메모리에만 — Start 가 지운다(다시 해 본다)
+        self.copying: dict[tuple, str] = {}
         # 요청 출처 규칙 — 보드와 같은 판정, 같은 설정(`AGENT_BOARD_ALLOWED_HOSTS`)
         self.allowed = allowed_hosts(
             names_from_env(os.environ.get(ALLOWED_HOSTS_ENV, ""))
@@ -133,7 +148,8 @@ class Instance:
         now = time.monotonic()
         with self.woke_lock:
             woke = dict(self.woke)
-        room_at = {key_of(r): r for r in here}
+        files = {c["n"]: c.get("files") for col in view["steps"] for c in col["cases"]}
+        room_at = {key_of(r): r for r in here if is_fresh(r, files.get(r["case"]))}
         waiting, ended, said = {}, {}, {}
         for col in view["steps"]:
             models = entrants(col)
@@ -212,6 +228,23 @@ class Instance:
             None if out.returncode == 0 else out.stderr.strip().removeprefix("flow: ")
         )
 
+    def posts(self) -> list[dict] | None:
+        """보드의 글들 — 닿지 못하면 None."""
+        try:
+            return board(self.board, "GET", "/api/posts")
+        except OSError:
+            return None
+
+    def new_task(self, text: str, source: str) -> str | None:
+        """새 일 — ``source`` 는 고른 글의 id(없으면 빈 방에서). 거절이면 그 문장."""
+        if source:
+            posts = self.posts()
+            if posts is None:
+                return "The board is not reachable to look up that post."
+            if source not in [p["post_id"] for p in startable(posts)]:
+                return "That post is gone or is still being cloned. Choose another."
+        return self.human("new", *([source] if source else []), note=text)
+
     def decide(self, n: int, verb: str, note: str = "", to: str = "") -> str | None:
         """사람의 결정 하나(send·accept·drop·note·pick) — 화면의 폼과 `/api/` 가 함께 쓰는 판정. 거절이면 그 문장.
 
@@ -235,6 +268,7 @@ class Instance:
             self.stop_note = ""
             with self.woke_lock:
                 self.woke = {}  # Start 는 다시 깨우는 길이다
+                self.copying = {}
         else:
             started.unlink(missing_ok=True)
         self.wake.set()
@@ -269,6 +303,7 @@ class Instance:
     def lap(self) -> str:
         """한 바퀴 → 그 문장: 지금 도는 것과 사람을 기다리는 것을 함께(` · `)."""
         view = self.engine("view")
+        self.keep_results(view)
         if not view["running"]:
             return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
         cases = [c for col in view["steps"] for c in col["cases"]]
@@ -281,28 +316,57 @@ class Instance:
         ]
         return " · ".join(said) or "Nothing to do — add a task"
 
+    def keep_results(self, view: dict) -> None:
+        """Accept 한 건의, 지금의 폴더인 방을 보통 글로 바꾼다(제목 = 일의 제목). 멈춰 있어도 한다.
+
+        방을 지우는 :meth:`dispatch` 와 같은 스레드에서 같은 ``view`` 로, 그 앞에서 한다 — 못 하면 이번 바퀴는 여기서
+        끝나므로 그 방이 지워지지 않는다."""
+        for case in view.get("accepted", []):
+            here = [r for r in rooms(self.board, self.name) if r["case"] == case["n"]]
+            kept = [r["post_id"] for r in here if is_at(r, case["files"])]
+            for post_id in kept:
+                path = f"/api/posts/{post_id}/release"
+                board(self.board, "POST", path, {"topic": case["title"]})
+            refused = self.human("result", *kept, case=case["n"])
+            if refused:
+                raise EngineError(refused)
+
     def dispatch(self, view: dict) -> list[str]:
         """방을 지우고 깨운다 → 문장들: 한 일이나 도는 것, 내지 않고 끝난 방(없으면 빈 목록)."""
         # 단계 → 그 참가자들(사람 단계는 없음)
         models = {col["name"]: entrants(col) for col in view["steps"]}
-        open_cases = {c["n"] for col in view["steps"] for c in col["cases"]}
+        files = {c["n"]: c.get("files") for col in view["steps"] for c in col["cases"]}
         here = {}
+        # 글에서 시작한 건 → 새 방이 복사할 글: 지금의 폴더인 방, 없으면 고른 글
+        source = {n: f["source"] for n, f in files.items() if f and not f["at"]}
         for r in rooms(self.board, self.name):
-            # 방은 열린 건의, 지금 정의에 있는 참가자에게만 있다 — 고치기로 모델 줄이 빠졌으면 그 방도 지운다
-            if r["case"] in open_cases and r["entrant"] in models.get(r["step"], {}):
+            # 방은 열린 건의, 지금 정의에 있는 참가자에게만 있다 — 고치기로 모델 줄이 빠졌으면 그 방도 지운다. 옛
+            # 방(`is_fresh` 가 아닌 것)도 지우되, 지금의 폴더인 동안은 남긴다
+            of = files.get(r["case"])
+            now = of is not None and is_at(r, of)
+            if now:
+                source[r["case"]] = r["post_id"]
+            if (
+                r["case"] in files
+                and r["entrant"] in models.get(r["step"], {})
+                and is_fresh(r, of)
+            ):
                 here[key_of(r)] = r
-            else:
+            elif not now:
                 board(self.board, "DELETE", f"/api/posts/{r['post_id']}")
         # 답을 기다리는 방은 깨우지 않고, 그동안 아무 방도 새로 깨우지 않는다 — 그 방의 status 가 무엇이든
         asking = [k for k, r in here.items() if r.get("awaiting_input")]
         if asking:
             return [f"Waiting for your answer: {label(asking[0], models)}"]
         # 모델 단계의 차례인 건의, 지금 낼 것이 남은 참가자 → 할 일 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛
-        # 단계로 보지 않게). 오래된 건부터
+        # 단계로 보지 않게). 오래된 건부터. 그 사이 다른 단계로 간 건은 다음 바퀴에 — 지금의 폴더도 바뀌었다
+        now_in = {c["n"]: col["name"] for col in view["steps"] for c in col["cases"]}
         due: dict[Key, str] = {}
         for row in command(self.name, "todo").stdout.splitlines():
             n, who, job = row.split(" ", 2)
-            due[(int(n), *from_party(who))] = job
+            step, entrant = from_party(who)
+            if now_in.get(int(n)) == step:
+                due[(int(n), step, entrant)] = job
         now = time.monotonic()
         with self.woke_lock:
             # 그 일을 마쳤거나 건이 그 단계를 떠났으면 기억을 지운다
@@ -336,7 +400,9 @@ class Instance:
             if key[:2] == current and server not in servers:
                 servers.add(server)
                 title = label(key, models)
-                said.append(self.wake_room(key, here.get(key), title, due[key]))
+                of = files[key[0]]
+                copy = of and (source.get(key[0]), of["since"][key[1]])
+                said.append(self.wake_room(key, here.get(key), title, due[key], copy))
         if busy and not said:
             said = [f"A room is working: {label(busy[0], models)}"]
         ended = [k for k in woke if k not in busy]
@@ -345,13 +411,57 @@ class Instance:
             *([f"Ended without sending: {label(min(ended), models)}"] if ended else []),
         ]
 
-    def wake_room(self, key: Key, found: dict | None, title: str, job: str) -> str:
-        """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
-        "닿지 않는다" 는 정말 닿지 못했을 때만(loop)."""
+    def copied_room(
+        self, key: Key, found: dict | None, title: str, source: str | None, since: int
+    ) -> dict | None:
+        """글에서 시작한 건의 방 — 복사가 끝났으면 그 글, 아직이면 None(없으면 만들기 시작한다). 못 하면 `RoomError`."""
         case, step, entrant = key
-        if found is None:
+        made = (*key, since)
+        post_id = found["post_id"] if found else self.copying.get(made)
+        try:
+            job = post_id and board(self.board, "GET", f"/api/posts/{post_id}/clone")
+        except Refused:
+            job = None  # 보드가 그 작업을 모른다(다시 떴거나 오래됐다) — 다 복사됐는지 알 수 없다
+        if job and job["state"] == "failed":
+            raise RoomError(job["error"])
+        if job and job["state"] == "running":
+            return None
+        if job and found:
+            return found
+        if found:
+            board(self.board, "DELETE", f"/api/posts/{post_id}")
+        if source is None:
+            raise RoomError("the room that held the task's files is gone")
+        post = make_room(
+            self.board, self.name, step, entrant, case, title, source, since
+        )
+        self.copying[made] = post["post_id"]
+        return None
+
+    def wake_room(
+        self,
+        key: Key,
+        found: dict | None,
+        title: str,
+        job: str,
+        copy: tuple[str | None, int] | None,
+    ) -> str:
+        """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
+        "닿지 않는다" 는 정말 닿지 못했을 때만(loop). ``copy`` 는 글에서 시작한 건의 (복사할 글, 그 방의 since)."""
+        case, step, entrant = key
+        # 대화의 폴더가 없으면 한 번도 띄우지 않은 방이다(대화는 복사하지 않는다)
+        new = found is None or (
+            copy and not (Path(found["workspace"]) / ".agent-cli").is_dir()
+        )
+        if new:
             try:
-                port = new_room(self.board, self.name, step, entrant, case, title)
+                if copy:
+                    post = self.copied_room(key, found, title, *copy)
+                    if post is None:
+                        return f"Copying files for {title}"
+                else:
+                    post = make_room(self.board, self.name, step, entrant, case, title)
+                port = prepare_room(self.board, self.name, post, step, entrant, case)
             except (RoomError, Refused) as e:
                 return f"Could not create the room for {title}: {e}"
         elif found["status"] != "running":  # 내려가 있다 — 띄우고 다음 바퀴에 깨운다
@@ -403,14 +513,36 @@ class Instance:
 
 # ── 화면 ────────────────────────────────────────────────────────────────
 
-# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나 열어 본 기록이 있으면 건너뛴다
+# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나, 글을 골랐거나, 열어 본 기록이 있으면 건너뛴다
 REFRESH = """<script>
 setInterval(function () {
-  var typing = Array.prototype.some.call(document.querySelectorAll('textarea'), function (t) {
+  var typing = Array.prototype.some.call(document.querySelectorAll('textarea, select'), function (t) {
     return t.value || t === document.activeElement; });
   if (!typing && !document.querySelector('details[open]')) location.reload();
 }, REFRESH_MS);
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
+
+
+# `Start from` 에서 글을 고르면 방마다 복사될 파일의 수와 크기 — 보드가 센다(`GET /api/posts/<id>/files`)
+SIZE = """<script>
+document.querySelector('select[name=from]').addEventListener('change', async function (e) {
+  var id = e.target.value, line = document.getElementById('from-size');
+  line.textContent = id ? 'Counting files…' : '';
+  if (!id) return;
+  var said = 'Could not count its files.';
+  try {
+    var r = await fetch('/api/posts/' + encodeURIComponent(id) + '/files');
+    if (r.ok) {
+      var f = await r.json(), units = ['B', 'KB', 'MB', 'GB'], size = f.bytes, u = 0;
+      while (size >= 1024 && u < 3) { size /= 1024; u += 1; }
+      said = f.files.toLocaleString('en-US') + (f.files === 1 ? ' file' : ' files') + ' · '
+        + (size < 10 && u ? size.toFixed(1) : Math.round(size)) + ' ' + units[u]
+        + ' — copied for every room of this task';
+    }
+  } catch (_) {}
+  if (e.target.value === id) line.textContent = said;
+});
+</script>"""
 
 
 def crumbs(name: str, base: str, case: int | None = None) -> str:
@@ -488,13 +620,14 @@ def flow_page(
     error: str = "",
     preset: bool = False,
     saved: int | None = None,
+    posts: list[dict] | None = None,
 ) -> str:
     """흐름 화면(시안의 flowscreen) — 머리줄(Start·Stop, Modify), 새 일, 단계마다 열과 done 열, 단계와 프롬프트(읽기만)와
     Save as preset, Delete flow.
 
     ``asking`` 이면 Delete 의 확인 칸(이름을 적는다) — 쓰는 동안 다시 그리지 않는다. ``preset`` 이면 같은 이름의 내
     프리셋이 있어 버튼 글이 ``Replace preset <이름>``. ``saved`` 는 고치기(`/modify`, 보드가 받는다)를 저장하고 돌아온
-    것 — 다시 뜰 방의 수, 멈춰 있는 동안 한 문장으로 보인다."""
+    것 — 다시 뜰 방의 수, 멈춰 있는 동안 한 문장으로 보인다. ``posts`` 는 새 일이 시작할 수 있는 글들."""
     run = "Running" if s["running"] else "Stopped"
     switch = "stop" if s["running"] else "start"
     counts = f"{s['open']} open" + (
@@ -528,9 +661,16 @@ def flow_page(
         if s["running"]
         else "<span class='mute' style='font-size:13px'>The flow is stopped. Tasks wait until you press Start.</span>"
     )
+    options = "".join(
+        f"<option value='{escape(p['post_id'])}'>{escape(first(p['topic'], 60))}</option>"
+        for p in posts or []
+    )
     task = (
         f"<section><h2>New task</h2><form method='post' action='{base}/task'>"
         "<textarea name='task' placeholder='What should this flow do? The first step gets this text.'></textarea>"
+        "<div class='btns' style='margin-top:6px'><label>Start from <select name='from' style='max-width:100%'>"
+        f"<option value=''>Empty room</option>{options}</select></label>"
+        "<span id='from-size' class='mute' style='font-size:13px'></span></div>"
         "<div class='btns' style='margin-top:6px'><button class='primary'>Add task</button>"
         f"{stopped}</div></form></section>"
     )
@@ -596,7 +736,8 @@ def flow_page(
         + steps
         + f"<section style='border-top:1px solid var(--line);padding-top:10px'>{delete}</section>"
     )
-    return page(s["name"], crumbs(s["name"], base), body, "" if asking else REFRESH)
+    script = SIZE + ("" if asking else REFRESH)
+    return page(s["name"], crumbs(s["name"], base), body, script)
 
 
 def saved_sentence(n: int) -> str:
@@ -615,10 +756,12 @@ def case_page(
     reason: str = "",
     *,
     seen: dict,
+    posts: list[dict] | None = None,
 ) -> str:
     """건 화면(시안의 casescreen) — 일(본문), 사람의 결정(차례일 때), 지금까지 쓴 것(새것이 위).
 
-    ``seen`` 은 흐름의 값(:meth:`Instance.state`) — 사람이 볼 방의 링크, 참가자들의 한 줄과 관점.
+    ``seen`` 은 흐름의 값(:meth:`Instance.state`) — 사람이 볼 방의 링크, 참가자들의 한 줄과 관점. ``posts`` 는 보드의 글들
+    (글에서 시작한 건의 세 줄에만 쓴다).
     `Add a note`·`Drop the task` 는 닫히지 않은 건이면 언제나 있다 — `flow note`·`flow drop` 은 어느 상태에서든 된다."""
     n, state = c["n"], c["state"]
     mark = room_link(seen["waiting"].get(str(n)), WAITING) + room_link(
@@ -638,6 +781,7 @@ def case_page(
         f"{escape(chip)}</span>{noted_chip(c)}{mark}</div>"
         f"{outcome_line(c, votes)}"
         f"{entrants_line(seen['entrants'].get(str(n)))}"
+        f"{files_lines(c, name, seen['steps'], posts)}"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
@@ -692,6 +836,37 @@ def case_page(
         + f"<section><h2>Written so far</h2>{written}</section>"
     )
     return page(f"Task {n}", crumbs(name, base, n), body, REFRESH)
+
+
+def startable(posts: list[dict]) -> list[dict]:
+    """새 일이 시작할 수 있는 글 — 흐름의 방과 복제하는 중인 글은 아니다."""
+    return [p for p in posts if not p.get("flow") and not p.get("cloning")]
+
+
+def files_lines(c: dict, name: str, steps: list[dict], posts: list[dict] | None) -> str:
+    """글에서 시작한 건 — 어느 글에서 시작했고, 지금의 폴더가 어느 방이고, Accept 뒤 어느 글이 되었는가. ``posts`` 가 None 이면
+    보드에 닿지 못했다."""
+    files = c.get("files")
+    if not files:
+        return ""
+
+    def link(post: dict, text: str) -> str:
+        return f"<a href='/s/{escape(post['post_id'])}/'>{escape(text)}</a>"
+
+    by_id = {p["post_id"]: p for p in posts or []}
+    source, result = by_id.get(files["source"]), by_id.get(files["result"])
+    gone = files["source"] if posts is None else "a deleted post"
+    lines = [f"Started from: {escape(source['topic'] if source else gone)}"]
+    at = files["at"]
+    if at and not c["closed"]:
+        who = {"name": name, "case": c["n"], **at}
+        room_ = next((p for p in by_id.values() if p.get("flow") == who), None)
+        step = next(s for s in steps if s["name"] == at["step"])
+        text = party(step, at["entrant"])
+        lines.append(f"Files now: {link(room_, text) if room_ else escape(text)}")
+    if result:
+        lines.append(f"Result: {link(result, result['topic'])}")
+    return "".join(f"<div>{line}</div>" for line in lines)
 
 
 def plural(rounds_: int) -> str:
@@ -842,6 +1017,19 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 self.send(403, message_page("Refused", why, inst.name, inst.base))
             return why is not None
 
+        def case(self, view: dict, error: str = "", reason: str = "") -> str:
+            """건 화면 — 보드의 글들은 글에서 시작한 건에만 읽는다."""
+            posts = inst.posts() if view.get("files") else None
+            return case_page(
+                view,
+                inst.base,
+                inst.name,
+                error,
+                reason,
+                seen=inst.state(),
+                posts=posts,
+            )
+
         def do_GET(self) -> None:
             if self.refused():
                 return
@@ -860,8 +1048,12 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     preset = (
                         inst.dir.parent / PRESETS_DIR / f"{inst.name}.json"
                     ).is_file()
+                    posts = startable(inst.posts() or [])
                     self.send(
-                        200, flow_page(state, inst.base, asking, error, preset, saved)
+                        200,
+                        flow_page(
+                            state, inst.base, asking, error, preset, saved, posts
+                        ),
                     )
                 elif path == "/api/state":
                     self.send(200, json.dumps(inst.state()), "application/json")
@@ -870,7 +1062,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     self.send(200, json.dumps(view), "application/json")
                 elif m:
                     view = inst.engine("view-case", case=int(m.group(1)))
-                    body = case_page(view, inst.base, inst.name, seen=inst.state())
+                    body = self.case(view)
                     self.send(200, body)
                 else:
                     self.send(
@@ -901,7 +1093,8 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 inst.stop()
                 self.see_other(f"{inst.base}/")
             elif path == "/task":  # 새 일 — 첫 단계의 차례가 된다(`flow new`)
-                refused = inst.human("new", note=form.get("task", [""])[0])
+                text, source = (form.get(k, [""])[0] for k in ("task", "from"))
+                refused = inst.new_task(text, source)
                 if refused is None:
                     self.see_other(f"{inst.base}/")
                 else:
@@ -923,10 +1116,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 # 거절 — 건 화면을 그 문장과 쓰던 사유를 그대로 둔 채 다시 그린다
                 try:
                     view = inst.engine("view-case", case=n)
-                    seen = inst.state()
-                    body = case_page(
-                        view, inst.base, inst.name, refused, note, seen=seen
-                    )
+                    body = self.case(view, refused, note)
                 except EngineError:
                     body = message_page("Not done", refused, inst.name, inst.base)
                 self.send(409, body)
