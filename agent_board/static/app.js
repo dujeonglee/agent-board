@@ -358,23 +358,76 @@
     posts.forEach(seeRow);
   }
 
-  // ── 알림 (v1.64.0) — 행이 어디서 왔든(스트림의 한 줄, load() 의 목록) 그린 뒤 여기로 온다.
-  const rows = new Map(); // post_id → 직전에 본 행
+  // ── 알림 (v1.64.0) — 행이 어디서 왔든(스트림의 한 줄, load() 의 목록) 그린 뒤 여기로 온다. 사건은 직전 행과의
+  // 차이에서만 나온다: 처음 본 글은 기준만 잡는다.
+  const FINISHED_AFTER_MS = 5000; // 이만큼 조용해야 끝난 것이다 — 런 사이의 짧은 틈에 울리지 않게
+  const rows = new Map(); // post_id → { p: 직전 행, worked: 일했고 아직 "끝남"을 내지 않았다, timer }
 
   function seeRow(p) {
-    rows.set(p.post_id, p);
+    const row = rows.get(p.post_id) || { p: p, worked: false, timer: null };
+    rows.set(p.post_id, row);
+    if (p.awaiting_input && !row.p.awaiting_input) notify(p, "reply", "Needs your reply");
+    row.p = p;
+    const busy = mainBusy(p) || agentsWorking(p);
+    if (busy) row.worked = true;
+    if (busy || p.awaiting_input) {
+      clearTimeout(row.timer);
+      row.timer = null;
+    } else if (row.worked && !row.timer) {
+      row.timer = setTimeout(() => {
+        row.timer = null;
+        row.worked = false;
+        notify(row.p, "finished", "Finished");
+      }, FINISHED_AFTER_MS);
+    }
     showTitle();
   }
 
   function forgetRow(id) {
+    if (rows.has(id)) clearTimeout(rows.get(id).timer);
     rows.delete(id);
     showTitle();
   }
 
   // 탭 제목의 숫자 — 답을 기다리는 방의 수. 언제나 켜져 있다.
   function showTitle() {
-    const n = [...rows.values()].filter((p) => p.awaiting_input).length;
+    const n = [...rows.values()].filter((row) => row.p.awaiting_input).length;
     document.title = (n ? `(${n}) ` : "") + "agent-board";
+  }
+
+  // 🔔 브라우저 알림 — 켠 사용자에게만, 이 탭을 보고 있지 않을 때만. 평문 LAN 주소에서는 브라우저가 허락하지 않는다.
+  const $notify = document.getElementById("notify-btn");
+  const canNotify = window.isSecureContext && typeof Notification !== "undefined";
+  const notifyOn = () =>
+    canNotify &&
+    Notification.permission === "granted" &&
+    localStorage.getItem("agentboard_notify") === "1";
+
+  function showNotify() {
+    const on = notifyOn();
+    $notify.disabled = !canNotify;
+    $notify.setAttribute("aria-pressed", String(on));
+    $notify.title = !canNotify
+      ? "Browser notifications need HTTPS or localhost — the tab title still shows how many rooms need you"
+      : on
+        ? "Notifications on — click to turn off"
+        : Notification.permission === "denied"
+          ? "Notifications are blocked for this site in the browser"
+          : "Notify me when a room finishes or needs a reply";
+  }
+  $notify.addEventListener("click", async () => {
+    const turnOn = !notifyOn();
+    if (turnOn) await Notification.requestPermission();
+    localStorage.setItem("agentboard_notify", turnOn && Notification.permission === "granted" ? "1" : "0");
+    showNotify();
+  });
+  showNotify();
+
+  // tag 가 같은 알림은 브라우저가 하나로 겹친다 — 보드 탭이 여럿이어도 사건 하나에 하나다.
+  function notify(p, kind, body) {
+    if (!notifyOn() || (document.visibilityState === "visible" && document.hasFocus())) return;
+    const n = new Notification(p.topic, { body: body, tag: `${p.post_id}:${kind}` });
+    n.onclick = () => window.focus();
   }
 
   // ── 흐름 (v1.53.0, 실험 기능) — 보드는 흐름의 거울이다: 흐름마다 한 줄(이름·사람을 기다리는 건·상태·
@@ -595,22 +648,24 @@
     return ` <span class="badge jobs" title="${esc(title)}">🧵 ${jb.count}</span>`;
   }
 
+  // main 이 모델 일을 하는 중 = 작업 구간이 돌고 제자리 대기가 아님(`waiting` 이 없는 옛 방은 작업 구간 전체).
+  // 상태 한 줄과 알림의 "바쁨"이 같은 판정을 쓴다.
+  const mainBusy = (p) => p.status === "working" && !p.waiting;
+  const agentsWorking = (p) => !!p.agents && p.agents.working > 0;
+
   function card(p) {
     const el = document.createElement("div");
     el.dataset.id = p.post_id; // for in-place live updates over SSE
     el.className = "post" + (p.awaiting_input ? " needs-input" : "");
-    // 상태 한 줄 — 위에서부터 처음 맞는 것. main 이 모델 일을 하는 중 = 작업 구간이 돌고 제자리 대기가 아님,
-    // 말을 받을 수 있는 중 = 한가하거나 제자리 대기. `waiting` 이 없는 옛 방은 종전 판정 그대로다.
-    const agentsWorking = p.agents && p.agents.working > 0;
-    const mainBusy = p.status === "working" && !p.waiting;
+    // 상태 한 줄 — 위에서부터 처음 맞는 것. main 이 말을 받을 수 있는 중 = 한가하거나 제자리 대기.
     const mainFree = p.status === "running" || (p.status === "working" && !!p.waiting);
     const st = p.awaiting_input
       ? { cls: "await", label: "❗ Needs your reply" }
-      : mainBusy
+      : mainBusy(p)
         ? STATUS.working
         : mainFree && p.auditing
           ? AUDITING
-          : mainFree && agentsWorking
+          : mainFree && agentsWorking(p)
             ? AGENTS_BUSY
             : p.status === "working"
               ? WAITING
