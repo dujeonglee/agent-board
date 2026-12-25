@@ -18,6 +18,7 @@ import os
 import socket
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -41,6 +42,12 @@ class _FakeKeepalive:
 
     async def disable(self, post_id):
         pass
+
+
+@pytest.fixture(autouse=True)
+def _this_tree(monkeypatch):
+    """보드가 띄우는 엔진(`python -m agent_board.flow`)도 이 트리의 것이게 한다. 없으면 설치된 패키지가 돈다."""
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[2]))
 
 
 @pytest.fixture(scope="session")
