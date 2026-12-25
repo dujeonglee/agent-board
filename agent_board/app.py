@@ -1083,9 +1083,11 @@ def create_app(
 
     @app.get("/api/posts")
     async def list_posts():
-        loop = asyncio.get_event_loop()
-        posts = await loop.run_in_executor(None, store.list_posts)
-        return [_post_view(config, store, p, clones) for p in posts]
+        def rows() -> list[dict]:
+            return [_post_view(config, store, p, clones) for p in store.list_posts()]
+
+        # 행마다 세션 파일을 읽는다 — 목록 읽기와 함께 이벤트 루프 밖에서
+        return await asyncio.get_event_loop().run_in_executor(None, rows)
 
     @app.get("/api/version")
     async def version_info():

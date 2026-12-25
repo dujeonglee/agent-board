@@ -166,7 +166,7 @@ class TestPostsApi:
         _, _, c = _client(tmp_path)
         assert c.get("/api/posts").json() == []
 
-    def test_list_builds_its_rows_on_the_event_loop(self, tmp_path, monkeypatch):
+    def test_list_builds_its_rows_off_the_event_loop(self, tmp_path, monkeypatch):
         _, store, c = _client(tmp_path)
         store.create_post(topic="t")
         on_loop = []
@@ -181,7 +181,7 @@ class TestPostsApi:
 
         monkeypatch.setattr(sessions, "last_query_record", last_query_record)
         assert len(c.get("/api/posts").json()) == 1
-        assert on_loop == [True]
+        assert on_loop == [False]
 
     def test_create_makes_workspace_and_lists(self, tmp_path):
         cfg, _, c = _client(tmp_path)

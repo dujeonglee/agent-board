@@ -150,6 +150,33 @@ class TestLastQueryReadsTheSameAsTheWholeFile:
         expected = _whole_file_reader(history)
         assert sessions.last_query_record(tmp_path, "S1") == expected
 
+    @pytest.mark.parametrize("block", [1, 7, 64])
+    @pytest.mark.parametrize(
+        "history",
+        [text for text in HISTORIES.values() if len(text) < 10_000],
+        ids=[name for name, text in HISTORIES.items() if len(text) < 10_000],
+        indirect=True,
+    )
+    def test_same_record_wherever_the_blocks_cut(
+        self, history, tmp_path, monkeypatch, block
+    ):
+        monkeypatch.setattr(sessions, "_BLOCK", block)
+        expected = _whole_file_reader(history)
+        assert sessions.last_query_record(tmp_path, "S1") == expected
+
+    def test_what_lies_before_the_last_query_is_not_read(self, tmp_path):
+        path = tmp_path / ".agent-cli" / "sessions" / "S1" / "history.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_bytes((_OBS * 20_000 + _ASKED + _OBS).encode("utf-8"))
+        with path.open("rb") as f:
+            lines = sessions._lines_from_end(f)
+            assert [next(lines) for _ in range(3)] == [
+                b"",
+                _OBS.rstrip("\n").encode("utf-8"),
+                _ASKED.rstrip("\n").encode("utf-8"),
+            ]
+            assert f.tell() >= path.stat().st_size - sessions._BLOCK
+
 
 class TestStatus:
     """3-state: working (LLM 응답 중) / running (대기) / idle (꺼짐)."""
