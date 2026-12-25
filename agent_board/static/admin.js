@@ -326,8 +326,26 @@
     hermes_json: "<tool_call>{\"name\",\"arguments\"}</tool_call> — the native shape of Hermes and Qwen models.",
     glm_argkey: "<tool_call>NAME<arg_key>…</arg_key><arg_value>…</arg_value> — GLM models.",
   };
+  // 📐 방언에 문법이 없으면(호출을 서버가 파싱한다) supports_grammar 는 쓰이지 않는다 — 그 까닭, 쓰이면 빈 문자열.
+  function grammarUnused(dialect) {
+    return (modelsView.dialects_without_grammar || []).includes(dialect)
+      ? "Not used with " + dialect + " — the server parses tool calls"
+      : "";
+  }
+  function grammarCell(entry) {
+    const unused = grammarUnused(entry.dialect);
+    if (unused) return "<td title='" + esc(unused) + "'>–</td>";
+    // 3값 — 모름(키 없음)은 ? 로, false 로 뭉개지 않는다
+    return "<td>" + (entry.supports_grammar === true ? "✓" : entry.supports_grammar === false ? "✗" : "?") + "</td>";
+  }
+
   function showDialectGuide() {
     const v = $("ef-wire").value;
+    // 흐리게만 한다 — 값은 남고 그대로 저장된다(방언을 바꾸면 다시 쓰인다)
+    const unused = grammarUnused(v);
+    $("ef-grammar").classList.toggle("unused", !!unused);
+    $("ef-grammar-note").textContent = unused;
+    $("ef-grammar-note").hidden = !unused;
     $("ef-wire-guide").textContent = v
       ? DIALECT_GUIDE[v] || v
       : "Required — choose the reply shape (dialect) this model runs with. Without it agent-cli will not run the model.";
@@ -350,9 +368,8 @@
       "<td>" + (entry.context_window ?? "—") + "</td>" +
       "<td>" + (entry.max_output_tokens ?? "—") + "</td>" +
       "<td>" + (entry.supports_thinking ? "✓" : "✗") + "</td>" +
-      // 📐 3값 — 모름(키 없음)은 ? 로, false 로 뭉개지 않는다
-      "<td>" + (entry.supports_grammar === true ? "✓" : entry.supports_grammar === false ? "✗" : "?") + "</td>" +
-      // 👁 vision 도 3값 (v1.38.0) — 키 없음은 첫 이미지에서 프로브해 채워진다(agent-cli ≥ 10.68.0)
+      grammarCell(entry) +
+      // 👁 vision 도 grammar 처럼 3값 (v1.38.0) — 키 없음은 첫 이미지에서 프로브해 채워진다(agent-cli ≥ 10.68.0)
       "<td>" + (entry.supports_vision === true ? "✓" : entry.supports_vision === false ? "✗" : "?") + "</td>" +
       // 🎞 video (v1.50.0, agent-cli ≥ 10.180.0) — video_input 값, 한 요청에 한 종류면 "· separate"; 키 없음은 —
       "<td>" + videoCell(entry) + "</td>" +
