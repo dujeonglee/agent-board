@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from test_flow_merge import FLOW as MERGING
-from test_flow_merge import Rooms, _wakes
+from test_flow_merge import LINE, Rooms, _wakes
 from test_flow_serve import RoomBoard, Serve
 
 from agent_board.flow.definition import picture, problem
@@ -20,6 +20,8 @@ FLOW = copy.deepcopy(MERGING)
 FLOW["steps"][0].update(
     name="design", ends="vote", rounds=2, prompt="Design it.", to=[]
 )
+for line in FLOW["steps"][0]["models"]:
+    line.pop("angle", None)  # 관점은 머지에만 있다
 FLOW["steps"][1].update(name="build", prompt="Build it.", to=["design", "you"])
 FLOW["steps"][2]["to"] = ["design"]
 
@@ -70,6 +72,11 @@ def flow_with(i: int, **change) -> dict:
             "Step 2 (build) does not end by vote, so it has no rounds.",
         ),
         (
+            flow_with(0, models=[LINE, {**LINE, "angle": "What could break"}]),
+            "Step 1 (design) ends by vote, so its models take no angle.",
+        ),
+        (flow_with(0, models=[LINE, {**LINE, "angle": " "}]), None),
+        (
             flow_with(0, to=["build", "you"]),
             "Step 1 (design) passes on one result, so it sends to one step.",
         ),
@@ -100,7 +107,7 @@ def test_the_room_is_told_who_it_is_and_the_two_commands(bench: Voting) -> None:
         "| `flow vote <model> FILE` | your vote for one result, after every model has "
         "sent; when every vote is for the same one, it goes on to build |\n"
     ) in b
-    assert "You are model B." in b and "## Your angle\n\nWhat else could break" in b
+    assert "You are model B." in b and "angle" not in b
     assert "The task goes on when" not in b  # 머지의 글이 아니다
 
 

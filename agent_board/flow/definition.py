@@ -4,7 +4,7 @@
 `prompt` 와 `models`. 흐름에는 `name` 과, 모든 단계의 지침 끝에 붙는 `rules`(없어도 된다).
 
 `models` 는 그 단계를 하는 모델의 목록(하나 이상)이고 한 줄이 `endpoint`·`model`·`thinking`·`angle`(그 모델이 볼 관점,
-없어도 된다)이다. 줄 하나가 **참가자** 하나 — 이름은 자리 순서로 `A`·`B`·`C`… 다. 모델이 둘 이상이면 같은 일을 저마다 하고
+없어도 된다 — 투표로 끝나는 단계에는 둘 수 없다: 저마다 다른 기준으로 보면 표가 모이지 않는다)이다. 줄 하나가 **참가자** 하나 — 이름은 자리 순서로 `A`·`B`·`C`… 다. 모델이 둘 이상이면 같은 일을 저마다 하고
 `ends` 가 끝내는 법을 말한다(갈 곳은 하나): `"merge"` = 모두 보내면 그 글이 전부 다음 단계로 간다. `"vote"` = 모두 결과를
 내고 모두 표를 내기를 되풀이해, 모든 표가 간 결과 하나가 다음 단계로 간다 — `rounds` 는 그 바퀴의 상한(1~10, 없으면 10).
 
@@ -98,6 +98,8 @@ def _models_problem(step: dict) -> str | None:
             return "does not end by vote, so it has no rounds."
         if type(step["rounds"]) is not int or not 1 <= step["rounds"] <= ROUNDS:
             return f"needs rounds from 1 to {ROUNDS}."
+    if ends == VOTE and any(str(m.get("angle") or "").strip() for m in models):
+        return "ends by vote, so its models take no angle."
     if several and isinstance(step.get("to"), list) and len(step["to"]) > 1:
         does = (
             "merges what its models send" if ends == MERGE else "passes on one result"

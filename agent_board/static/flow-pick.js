@@ -1,5 +1,5 @@
 // 흐름의 모델 단계가 쓰는 모델 줄(`models`)의 칸 — 새 흐름 화면(flow-new.js)과 흐름 고치기 화면(flow-modify.js)이 함께 쓴다.
-// 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·관점(angle)·빼기와 끝내는 법(`ends`, 투표면 바퀴의 상한 `rounds`)이
+// 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·빼기와 끝내는 법(`ends` — 머지면 줄마다 관점 `angle`, 투표면 바퀴의 상한 `rounds`)이
 // 붙는다.
 // 고를 수 있는 것은 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처 /api/endpoints·/api/models), 기본은 보드의 기본
 // 서버의 기본 모델.
@@ -60,8 +60,10 @@ window.FlowPick = (function () {
         `<select data-pick="${i}" ${at(k)} style="width:auto;flex:1 1 200px;min-width:0">${options(m)}</select>` +
         `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-think="${i}" ${at(k)}${m.thinking === "on" ? " checked" : ""}>Thinking</span></label>` +
         (several
-          ? `<button data-model-del ${at(k)} aria-label="Remove model ${entrant(k)}">✕</button>` +
-            `<input type="text" data-angle ${at(k)} style="flex:1 1 100%" value="${esc(m.angle || "")}" aria-label="Angle for ${entrant(k)}" placeholder="Angle — what ${entrant(k)} looks for">`
+          ? `<button data-model-del ${at(k)} aria-label="Remove model ${entrant(k)}">✕</button>`
+          : "") +
+        (s.ends === "merge"
+          ? `<input type="text" data-angle ${at(k)} style="flex:1 1 100%" value="${esc(m.angle || "")}" aria-label="Angle for ${entrant(k)}" placeholder="Angle — what ${entrant(k)} looks for">`
           : "") +
         "</div>"
     );
@@ -101,12 +103,10 @@ window.FlowPick = (function () {
     } else if (t.dataset.rounds !== undefined) {
       s.rounds = Number(t.value);
     }
-    // 모델이 하나면 끝내는 법도 관점도 없고, 바퀴는 투표에만 있다
+    // 모델이 하나면 끝내는 법이 없다. 관점은 머지에만, 바퀴는 투표에만 있다
     if (s.models.length > 1) s.ends = s.ends || "merge";
-    else {
-      delete s.ends;
-      s.models.forEach((x) => delete x.angle);
-    }
+    else delete s.ends;
+    if (s.ends !== "merge") s.models.forEach((x) => delete x.angle);
     if (s.ends !== "vote") delete s.rounds;
   }
 

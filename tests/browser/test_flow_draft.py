@@ -385,10 +385,15 @@ def test_a_step_can_end_by_vote(board, browser):
     step = page.locator("#draft .step").first
     page.click("button[data-model-add][data-step='0']")
     assert step.locator("[data-rounds]").count() == 0
+    page.fill("input[data-angle][data-line='1']", "What could break")
+    assert _wait(lambda: "angle" in _saved(board)["steps"][0]["models"][-1])
     page.check("input[data-ends][data-step='0'][value='vote']")
     assert "Each round runs every model twice." in step.inner_text()
     assert page.input_value("input[data-rounds]") == "10"
     assert _wait(lambda: _saved(board)["steps"][0].get("ends") == "vote")
+    # 관점은 머지에만 있다 — 칸도, 저장되는 정의에도 없다
+    assert step.locator("[data-angle]").count() == 0
+    assert all("angle" not in m for m in _saved(board)["steps"][0]["models"])
     assert "rounds" not in _saved(board)["steps"][0]  # 안 적으면 10
     page.fill("input[data-rounds]", "0")
     said = "Step 1 (design) needs rounds from 1 to 10."
@@ -404,6 +409,7 @@ def test_a_step_can_end_by_vote(board, browser):
     # 머지로 돌아가거나 모델이 하나가 되면 바퀴도 없다
     page.check("input[data-ends][data-step='0'][value='merge']")
     assert _wait(lambda: _saved(board)["steps"][0].get("ends") == "merge")
+    assert step.locator("[data-angle]").count() == 2
     assert "rounds" not in _saved(board)["steps"][0]
     page.check("input[data-ends][data-step='0'][value='vote']")
     page.fill("input[data-rounds]", "3")
