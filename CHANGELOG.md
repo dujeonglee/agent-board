@@ -23,7 +23,7 @@
 ### Changed
 
 - 흐름의 문장은 도는 것과 사람을 기다리는 것을 함께 말한다 — `A room is working: #2 design B · Waiting for you: 1 task(s)`. 전에는
-  방이 일하는 동안 사람을 기다리는 건이 가려졌다. 흐름 화면의 그런 건에는 칩 `waiting for you` 가 붙는다.
+  방이 일하는 동안 사람을 기다리는 건과 내지 않고 끝난 방(`Ended without sending: #1 write`)이 가려졌다. 흐름 화면의 그런 건에는 칩 `waiting for you` 가 붙는다.
 - 흐름 고치기에서 끝내는 법을 바꾸는 것은 모델 수처럼 그 단계에 건이 없을 때만 된다.
 
 ### 알려진 한계
