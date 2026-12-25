@@ -2,17 +2,19 @@
 
 규칙 하나: **흐름은 멈춰 있을 때만 고칠 수 있고, 저장은 그 흐름의 모든 방을 새 정의에 맞춘다.**
 
-- 고칠 수 있는 것: 모델 단계의 ``endpoint``·``model``·``thinking``·``prompt`` 와 흐름의 ``rules``. 단계의 수·순서·
+- 고칠 수 있는 것: 모델 단계의 ``models``(줄마다 서버·모델·사고·관점, 줄을 더하고 뺄 수 있다)·``ends``·``prompt`` 와 흐름의
+  ``rules``. 단계의 수·순서·
   ``name``·``by``·``to`` 와 흐름의 ``name`` 은 받은 정의에서 지금 것과 다르면 거절한다(화면에 칸이 없어도 여기서 지킨다).
   저장하는 것은 지금의 정의에 고칠 수 있는 칸만 옮긴 것이다 — 그 밖의 열쇠는 그대로 남는다.
 - 판정: 멈춰 있나(배차 스위치 ``state/started`` 가 없나 — 엔진의 ``view`` 가 보는 같은 파일) → 구조 → 정의의 판정
-  (``definition.problem``) → 모델 단계마다 서버·모델이 실제로 있나(방을 만들 때의 판정 ``model_problem`` — 부르는 쪽이 넘긴다).
-- 맞추기(보드가 한다 — 글의 저장값과 방을 내리는 일이 보드의 것이다): 방마다 ``STEP.md`` 를 그 단계의 지금 글
-  (``flow step-text``)로 다시 쓰고, 글에 저장된 서버·모델·사고가 그 단계의 값과 다르면(:func:`differs`) 방을 내린 뒤
-  저장값을 바꾼다. 옛 정의와 새 정의를 견주지 않는다 — 무엇이 바뀌었나를 기억하지 않는다.
+  (``definition.problem``) → 건이 있는 단계의 모델 수가 그대로인가 → 모델 단계마다 서버·모델이 실제로 있나(방을 만들 때의 판정 ``model_problem`` — 부르는 쪽이 넘긴다).
+- 맞추기(보드가 한다 — 글의 저장값과 방을 내리는 일이 보드의 것이다): 방마다 ``STEP.md`` 를 그 참가자의 지금 글
+  (``flow step-text``)로 다시 쓰고, 글에 저장된 서버·모델·사고가 그 모델 줄의 값과 다르면(:func:`differs`) 방을 내린 뒤
+  저장값을 바꾼다. 옛 정의와 새 정의를 견주지 않는다 — 무엇이 바뀌었나를 기억하지 않는다. 줄이 빠져 참가자가 없어진 방은
+  Start 뒤의 바퀴가 닫힌 건의 방과 함께 지운다.
 
-보드는 엔진 모듈(``agent_board.flow.flow`` — import 하는 순간 흐름을 읽는다)을 import 하지 않는다. 단계의 글은 엔진을
-하위 프로세스로 불러 받는다(흐름 인스턴스의 ``dispatch.command`` 와 같은 명령).
+보드는 엔진 모듈(``agent_board.flow.flow`` — import 하는 순간 흐름을 읽는다)을 import 하지 않는다. 단계의 글과 건의 자리는
+엔진을 하위 프로세스로 불러 받는다(흐름 인스턴스의 ``dispatch.command`` 와 같은 명령).
 """
 
 from __future__ import annotations
@@ -27,12 +29,12 @@ from pathlib import Path
 from agent_board import osdep
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE, MODEL, problem
-from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
+from agent_board.flow_env import CASE_ENV, ENTRANT_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
 
-EDITABLE = ("endpoint", "model", "thinking", "prompt")  # 모델 단계에서 고칠 수 있는 칸
+EDITABLE = ("models", "ends", "prompt")  # 모델 단계에서 고칠 수 있는 칸
 RUNNING = "The flow is running. Stop it to save these changes."
 FIXED = (
-    "Only the servers, models, thinking, prompts and rules can change here. "
+    "Only the models (server, model, thinking, angle), prompts and rules can change here. "
     "To change the steps, make a new flow."
 )
 
@@ -77,11 +79,38 @@ def merged(current: dict, new) -> dict:
     for mine, theirs in zip(out["steps"], new["steps"], strict=True):
         if mine.get("by") == MODEL:
             for k in EDITABLE:
+                mine.pop(k, None)
                 if k in theirs:
                     mine[k] = theirs[k]
     if "rules" in new or "rules" in out:
         out["rules"] = new.get("rules", "")
     return out
+
+
+def _same_count_where_a_task_is(
+    config: Config, name: str, current: dict, flow: dict
+) -> None:
+    """건이 있는 단계의 모델 수는 바꿀 수 없다 — 참가자의 이름은 자리 순서이고, 그 방문에 이미 보낸 글은 그 이름으로 적혀
+    있다(빼면 남은 글의 주인이 바뀌거나 모두 보낸 채로 건이 멈춘다)."""
+    changed = [
+        (n, now["name"])
+        for n, (was, now) in enumerate(
+            zip(current["steps"], flow["steps"], strict=True), 1
+        )
+        if len(was.get("models", [])) != len(now.get("models", []))
+    ]
+    if not changed:
+        return
+    cases = {
+        s["name"]: s["cases"]
+        for s in json.loads(_engine(config, name, "view"))["steps"]
+    }
+    for n, step in changed:
+        if cases[step]:
+            raise ModifyProblem(
+                f"Step {n} ({step}): task #{cases[step][0]['n']} is at this step. "
+                "Add or remove models when it has moved on."
+            )
 
 
 def check(
@@ -94,15 +123,18 @@ def check(
     방을 만들 때의 판정의 문장(되면 None)."""
     if started(config, name):
         raise ModifyProblem(RUNNING)
-    flow = merged(load(config, name), new)
+    current = load(config, name)
+    flow = merged(current, new)
     why = problem(flow)
     if why:
         raise ModifyProblem(why)
+    _same_count_where_a_task_is(config, name, current, flow)
     for n, s in enumerate(flow["steps"], 1):
         if s["by"] == MODEL:
-            said = model_message(s["endpoint"], s["model"])
-            if said:
-                raise ModifyProblem(f"Step {n} ({s['name']}): {said}")
+            for m in s["models"]:
+                said = model_message(m["endpoint"], m["model"])
+                if said:
+                    raise ModifyProblem(f"Step {n} ({s['name']}): {said}")
     return flow
 
 
@@ -118,26 +150,34 @@ def save(config: Config, name: str, flow: dict) -> None:
     osdep.replace(part, target)
 
 
-def settings(step: dict) -> tuple[str, str, str]:
+def settings(line: dict) -> tuple[str, str, str]:
     """방이 쓸 (서버, 모델, 사고) — 엔진의 ``room-settings`` 와 같은 값(사고가 비면 ``off``)."""
-    return step["endpoint"], step["model"], step.get("thinking") or "off"
+    return line["endpoint"], line["model"], line.get("thinking") or "off"
 
 
-def differs(endpoint: str, knobs: dict, step: dict) -> bool:
-    """글에 저장된 서버·모델·사고가 그 단계의 값과 다른가 — 다르면 그 방은 내려가고 새 값으로 다시 뜬다."""
+def differs(endpoint: str, knobs: dict, line: dict) -> bool:
+    """글에 저장된 서버·모델·사고가 그 모델 줄의 값과 다른가 — 다르면 그 방은 내려가고 새 값으로 다시 뜬다."""
     have = (endpoint, knobs.get("model"), knobs.get("thinking") or "off")
-    return have != settings(step)
+    return have != settings(line)
 
 
-def step_text(config: Config, name: str, step: str) -> str:
-    """단계의 방이 읽는 ``STEP.md`` — 엔진의 ``flow step-text`` 를 흐름의 폴더에서 부른다. 못 하면 :class:`ModifyProblem`."""
+def step_text(config: Config, name: str, step: str, entrant: str) -> str:
+    """참가자의 방이 읽는 ``STEP.md`` — 엔진의 ``flow step-text``. 못 하면 :class:`ModifyProblem`."""
+    return _engine(config, name, "step-text", step=step, entrant=entrant)
+
+
+def _engine(
+    config: Config, name: str, command: str, step: str = "", entrant: str = ""
+) -> str:
+    """엔진의 읽기 명령 하나를 흐름의 폴더에서 부른다 → 그 출력. 거절하면 그 문장으로 :class:`ModifyProblem`."""
     out = subprocess.run(
-        [sys.executable, "-m", "agent_board.flow", "step-text"],
+        [sys.executable, "-m", "agent_board.flow", command],
         env={
             **os.environ,
             FLOWS_ENV: str(config.flows_root),
             NAME_ENV: name,
             STEP_ENV: step,
+            ENTRANT_ENV: entrant,
             CASE_ENV: "",
         },
         cwd=config.flows_root / name,

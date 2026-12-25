@@ -521,7 +521,7 @@ def test_a_new_room_gets_the_steps_settings_and_step_md(bench: Bench) -> None:
         serve.close()
         rb.close()
     (post,) = rb.created
-    assert post["flow"] == {"name": "t", "step": "review", "case": n}
+    assert post["flow"] == {"name": "t", "step": "review", "entrant": "A", "case": n}
     assert post["topic"] == f"t #{n} review"
     assert post["knobs"] == {"model": "m2", "auto_approve": True, "thinking": "on"}
     assert post["endpoint"] == "local"
@@ -569,7 +569,7 @@ class WorkingBoard(RoomBoard):
                 {
                     "post_id": "p9",
                     "topic": "t #1 write",
-                    "flow": {"name": "t", "step": "write", "case": 1},
+                    "flow": {"name": "t", "step": "write", "entrant": "A", "case": 1},
                 },
                 "working",
             )
@@ -741,7 +741,12 @@ class AskingBoard(RoomBoard):
                     {
                         "post_id": "p7",
                         "topic": "t #1 write",
-                        "flow": {"name": "t", "step": "write", "case": 1},
+                        "flow": {
+                            "name": "t",
+                            "step": "write",
+                            "entrant": "A",
+                            "case": 1,
+                        },
                     }
                 ),
                 "awaiting_input": True,

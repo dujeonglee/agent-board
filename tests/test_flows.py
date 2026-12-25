@@ -225,7 +225,7 @@ def test_delete_flow_stops_ends_removes_its_rooms_and_moves_the_folder(tmp_path,
         json={
             "topic": "t #1 write",
             "knobs": {"model": "m"},
-            "flow": {"name": "t", "step": "write", "case": 1},
+            "flow": {"name": "t", "step": "write", "entrant": "A", "case": 1},
         },
     ).json()["post_id"]
     other = c.post(

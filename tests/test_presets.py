@@ -56,7 +56,9 @@ def _mine(tmp_path: Path, name: str, body) -> Path:
 def _preset_of(flow: dict) -> dict:
     """흐름에서 프리셋 모양 — 이름 없이, 모델 단계의 서버·모델 없이."""
     steps = [
-        {k: v for k, v in s.items() if k not in ("endpoint", "model")}
+        {**s, "models": [{"thinking": m["thinking"]} for m in s["models"]]}
+        if s["by"] == "model"
+        else s
         for s in flow["steps"]
     ]
     return {"rules": flow["rules"], "steps": steps}
@@ -80,7 +82,9 @@ def test_the_board_brings_sw_improve_and_it_passes_with_a_server_and_model(tmp_p
         "name": "sw-improve",
         **p["flow"],
         "steps": [
-            {**s, "endpoint": "e", "model": "m"} if s["by"] == "model" else s
+            {**s, "models": [{**m, "endpoint": "e", "model": "m"} for m in s["models"]]}
+            if s["by"] == "model"
+            else s
             for s in p["flow"]["steps"]
         ],
     }
@@ -196,3 +200,37 @@ def test_the_boards_preset_or_none_cannot_be_deleted(tmp_path):
 def test_the_presets_folder_is_not_a_flow(tmp_path):
     _mine(tmp_path, "x", _preset_of(FLOW))
     assert _client(tmp_path).get("/api/flows").json() == []
+
+
+def test_a_preset_keeps_the_model_lines_without_their_servers(tmp_path):
+    """모델이 여럿인 단계 — 줄의 수·사고·관점과 끝내는 법은 남고, 서버·모델은 줄마다 빠진다."""
+    flow = json.loads(json.dumps(FLOW))
+    flow["steps"][0]["models"] = [
+        {"endpoint": "local", "model": "m", "thinking": "off", "angle": "bugs"},
+        {"endpoint": "far", "model": "m2", "thinking": "on"},
+    ]
+    flow["steps"][0]["ends"] = "merge"
+    _flow_folder(tmp_path, flow)
+    c = _client(tmp_path)
+    assert c.post("/f/t/save-preset", headers=ORIGIN).status_code == 303
+    row = _by_name(tmp_path)["t"]
+    assert row["problem"] is None
+    first = row["flow"]["steps"][0]
+    assert first["models"] == [
+        {"thinking": "off", "angle": "bugs"},
+        {"thinking": "on"},
+    ]
+    assert first["ends"] == "merge"
+
+
+def test_a_preset_written_before_1_65_says_why(tmp_path):
+    old = _preset_of(FLOW)
+    for s in old["steps"]:
+        if s.pop("models", None):
+            s["thinking"] = "off"
+    _mine(tmp_path, "old", old)
+    row = _by_name(tmp_path)["old"]
+    assert (row["problem"], row["flow"]) == (
+        "Step 1 (write) needs at least one model.",
+        None,
+    )

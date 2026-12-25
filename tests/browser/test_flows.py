@@ -87,8 +87,13 @@ def _wait(cond, timeout=8.0):
 def test_the_flow_row_and_its_folded_rooms(board, browser):
     inst = FakeInstance(board)
     try:
-        board.seed_post("t #2 write", flow={"name": "t", "step": "write", "case": 2})
-        board.seed_post("t #1 review", flow={"name": "t", "step": "review", "case": 1})
+        board.seed_post(
+            "t #2 write", flow={"name": "t", "step": "write", "entrant": "A", "case": 2}
+        )
+        board.seed_post(
+            "t #1 review",
+            flow={"name": "t", "step": "review", "entrant": "A", "case": 1},
+        )
         board.seed_post("plain room")
         page = browser.new_context().new_page()
         page.goto(board.url, wait_until="load")

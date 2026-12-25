@@ -5,7 +5,11 @@
     {
       "name": "baseline",
       "by": "model",
-      "thinking": "on",
+      "models": [
+        {
+          "thinking": "on"
+        }
+      ],
       "to": [
         "change",
         "decide"
@@ -15,7 +19,11 @@
     {
       "name": "change",
       "by": "model",
-      "thinking": "on",
+      "models": [
+        {
+          "thinking": "on"
+        }
+      ],
       "to": [
         "verify"
       ],
@@ -24,7 +32,11 @@
     {
       "name": "verify",
       "by": "model",
-      "thinking": "on",
+      "models": [
+        {
+          "thinking": "on"
+        }
+      ],
       "to": [
         "change",
         "decide"

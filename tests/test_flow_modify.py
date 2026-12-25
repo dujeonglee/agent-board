@@ -95,10 +95,12 @@ def stops(monkeypatch, board):
 
 
 def _edited(**step_changes) -> dict:
-    """FLOW 에서 단계 이름 → 고칠 칸으로 바꾼 정의."""
+    """FLOW 에서 단계 이름 → 고칠 칸으로 바꾼 정의. 서버·모델·사고는 그 단계의 하나뿐인 모델 줄의 칸이다."""
     flow = copy.deepcopy(FLOW)
     for s in flow["steps"]:
-        s.update(step_changes.get(s["name"], {}))
+        for k, v in step_changes.get(s["name"], {}).items():
+            line = k in ("endpoint", "model", "thinking")
+            (s["models"][0] if line else s)[k] = v
     return flow
 
 
@@ -106,12 +108,14 @@ def _on_disk(bench: Bench) -> dict:
     return json.loads((bench.dir / "flow.json").read_text(encoding="utf-8"))
 
 
-def _room(store, cfg, *, flow, step, case, knobs, endpoint="local", step_md="old"):
+def _room(
+    store, cfg, *, flow, step, case, knobs, endpoint="local", step_md="old", entrant="A"
+):
     post = store.create_post(
         topic=f"{flow} #{case} {step}",
         knobs=knobs,
         endpoint=endpoint,
-        flow={"name": flow, "step": step, "case": case},
+        flow={"name": flow, "step": step, "entrant": entrant, "case": case},
     )
     ws = cfg.workspace_for(post.post_id)
     ws.mkdir(parents=True)
@@ -486,3 +490,78 @@ def test_a_room_taken_down_loses_its_route_and_the_others_keep_theirs(
     r = c.post("/f/t/modify", json=_edited(write={"model": "big"}), headers=ORIGIN)
     assert r.json() == {"url": "/f/t/?saved=1"}
     assert spy.removed == [w] and rv not in spy.removed
+
+
+# ── 모델이 여럿인 단계 (v1.65.0) ──
+
+
+def _several(*lines: dict) -> dict:
+    """write 가 여러 모델의 단계인 정의 — 줄마다 (local · m · off) 에 ``lines`` 의 칸을 얹는다."""
+    flow = copy.deepcopy(FLOW)
+    base = {"endpoint": "local", "model": "m", "thinking": "off"}
+    flow["steps"][0]["models"] = [{**base, **line} for line in lines]
+    flow["steps"][0]["ends"] = "merge"
+    return flow
+
+
+def test_models_can_be_added_and_removed(board, bench):
+    _cfg, _store, c = board
+    three = _several({"angle": "bugs"}, {"model": "m2"}, {"model": "big"})
+    assert c.post("/f/t/modify", json=three, headers=ORIGIN).status_code == 200
+    assert _on_disk(bench) == three
+    assert c.post("/f/t/modify", json=FLOW, headers=ORIGIN).status_code == 200
+    assert _on_disk(bench) == FLOW  # `ends` 도 빠진다
+
+
+def test_every_model_line_is_checked(board, bench):
+    _cfg, _store, c = board
+    r = c.post("/f/t/modify", json=_several({}, {"model": "nope"}), headers=ORIGIN)
+    assert r.status_code == 409
+    assert r.json()["detail"].startswith("Step 1 (write): Model 'nope' has no dialect")
+
+
+def test_the_number_of_models_stays_while_a_task_is_at_the_step(board, bench):
+    """이름이 자리 순서라 — 그 단계에 건이 있는 동안은 줄을 더하거나 빼지 않는다. 다른 칸과 다른 단계는 고칠 수 있다."""
+    _cfg, _store, c = board
+    n = bench.new()
+    said = (
+        f"Step 1 (write): task #{n} is at this step. "
+        "Add or remove models when it has moved on."
+    )
+    two = _several({}, {"model": "m2"})
+    r = c.post("/f/t/modify", json=two, headers=ORIGIN)
+    assert (r.status_code, r.json()["detail"]) == (409, said)
+    assert c.post("/api/flows/t/preview", json=two).json()["problem"] == said
+    assert _on_disk(bench) == FLOW
+    changed = _edited(write={"model": "big"})
+    assert c.post("/f/t/modify", json=changed, headers=ORIGIN).status_code == 200
+    bench.send("write", n)
+    assert c.post("/f/t/modify", json=two, headers=ORIGIN).status_code == 200
+
+
+def test_each_room_follows_its_own_model_line(board, bench, stops):
+    cfg, store, c = board
+    bench.write_flow(_several({"angle": "bugs"}, {"model": "m2", "angle": "callers"}))
+    a = _room(
+        store, cfg, flow="t", step="write", case=1, knobs={"model": "m"}, entrant="A"
+    )
+    b = _room(
+        store, cfg, flow="t", step="write", case=1, knobs={"model": "m2"}, entrant="B"
+    )
+    gone = _room(
+        store, cfg, flow="t", step="write", case=1, knobs={"model": "big"}, entrant="C"
+    )  # 정의에 없는 참가자
+    new = _several({"angle": "bugs"}, {"model": "big", "angle": "tests"})
+    assert c.post("/api/flows/t/preview", json=new).json()["restart"] == ["#1 write B"]
+    r = c.post("/f/t/modify", json=new, headers=ORIGIN)
+    assert r.json() == {"url": "/f/t/?saved=1"}
+    assert stops == [(b, "m2")]
+    assert store.get(a).knobs == {"model": "m"}
+    assert store.get(b).knobs["model"] == "big"
+
+    def md(post: str) -> str:
+        return (cfg.workspace_for(post) / "STEP.md").read_text(encoding="utf-8")
+
+    assert "## Your angle\n\nbugs\n" in md(a)
+    assert "## Your angle\n\ntests\n" in md(b)
+    assert md(gone) == "old"  # 건드리지 않는다 — Start 뒤의 바퀴가 지운다

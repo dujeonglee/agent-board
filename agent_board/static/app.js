@@ -341,9 +341,9 @@
     renderDraft(draft);
     $flows.querySelectorAll(".flow-room-list").forEach((box) => (box.innerHTML = ""));
     $posts.innerHTML = "";
-    // 흐름의 방은 그 흐름의 줄 아래로 — 건 번호·단계 순
+    // 흐름의 방은 그 흐름의 줄 아래로 — 건 번호·단계·참가자 순
     const byCase = (a, b) =>
-      a.flow.case - b.flow.case || a.flow.step.localeCompare(b.flow.step);
+      a.flow.case - b.flow.case || `${a.flow.step} ${a.flow.entrant}`.localeCompare(`${b.flow.step} ${b.flow.entrant}`);
     posts.filter((p) => !roomBox(p)).forEach((p) => $posts.appendChild(card(p)));
     posts
       .filter((p) => roomBox(p))

@@ -1821,7 +1821,7 @@ class TestModelGate:
         assert ".model-warn" in css
 
 
-FLOW_REF = {"name": "agent-cli", "step": "review", "case": 3}
+FLOW_REF = {"name": "agent-cli", "step": "review", "entrant": "A", "case": 3}
 
 
 class TestFlowField:

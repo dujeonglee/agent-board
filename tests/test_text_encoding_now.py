@@ -59,7 +59,7 @@ def test_engine_output_is_read_without_an_encoding(tmp_path, monkeypatch, runs):
 
 
 def test_step_text_is_read_without_an_encoding(tmp_path, runs):
-    flow_modify.step_text(SimpleNamespace(flows_root=tmp_path), "t", "write")
+    flow_modify.step_text(SimpleNamespace(flows_root=tmp_path), "t", "write", "A")
     assert len(runs) == 1 and _unspecified(runs)
 
 
