@@ -696,7 +696,7 @@ class TestEventsStream:
         _, _, c = _client(tmp_path)
         js = c.get("/static/app.js").text
         assert 'new EventSource("/api/events")' in js
-        assert "setInterval(load" not in js  # the 5s poll is gone
+        assert js.count("setInterval(load") == 1  # 스트림을 놓은 숨은 탭만 (v1.64.0)
 
     def test_lifespan_closes_router(self, tmp_path):
         # board shutdown must release the router's httpx client (aclose) — else
