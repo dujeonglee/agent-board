@@ -453,10 +453,10 @@ def test_a_tab_in_view_with_focus_shows_a_toast(board, page, on):
     page.evaluate(FOCUS, True)
     _set(board, pid, awaiting_input=True)
     _title(page, "(1) agent-board")
-    assert _toast(page) == ""
+    assert _toast(page) == ("Needs your reply: room" if on else "")
     jobs = [{"id": 1, "command": "sleep 600"}]
     _set(board, pid, jobs={"count": 1, "list": jobs})
     _title(page, "agent-board")
     page.wait_for_timeout(2500)
-    assert _toast(page) == ""
-    assert page.evaluate("shown") == []
+    assert _toast(page) == ("Finished · 1 job still running: room" if on else "")
+    assert page.evaluate("shown") == []  # 토스트가 뜨면 브라우저 알림은 없다

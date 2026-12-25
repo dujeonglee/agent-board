@@ -403,7 +403,8 @@
     document.title = (n ? `(${n}) ` : "") + "agent-board";
   }
 
-  // 🔔 브라우저 알림 — 켠 사용자에게만, 이 탭을 보고 있지 않을 때만. 평문 LAN 주소에서는 브라우저가 허락하지 않는다.
+  // 🔔 알림 — 켠 사용자에게만. 사건 하나에 하나다: 이 탭을 보고 있으면 토스트, 아니면 브라우저 알림. 평문 LAN 주소에서는
+  // 브라우저가 허락하지 않아 켤 수 없다.
   const $notify = document.getElementById("notify-btn");
   let canNotify = window.isSecureContext && typeof Notification !== "undefined";
   const notifyOn = () =>
@@ -434,7 +435,11 @@
 
   // tag 가 같은 알림은 브라우저가 하나로 겹친다 — 보드 탭이 여럿이어도 사건 하나에 하나다.
   function notify(p, kind, body) {
-    if (!notifyOn() || (document.visibilityState === "visible" && document.hasFocus())) return;
+    if (!notifyOn()) return;
+    if (document.visibilityState === "visible" && document.hasFocus()) {
+      toast(`${body}: ${p.topic}`);
+      return;
+    }
     try {
       const n = new Notification(p.topic, { body: body, tag: `${p.post_id}:${kind}` });
       n.onclick = () => window.focus();
