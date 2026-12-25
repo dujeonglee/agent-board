@@ -91,12 +91,22 @@ def _parse_bool(v) -> bool:
     raise ValueError(f"expected on/off, got {v!r}")
 
 
+def _check_range(k: dict, value: float) -> None:
+    """표의 범위 밖이면 ``ValueError``. ``min`` 이 없는 행(범위 없는 노브, agent-cli < 10.194.0)은 보지 않는다."""
+    low, high, off = k.get("min"), k.get("max"), k.get("off")
+    if low is None or value == off or low <= value <= high:
+        return
+    or_off = "" if off is None else f"{off:g} (off) or "
+    raise ValueError(f"{k['name']}: must be {or_off}between {low:g} and {high:g}")
+
+
 def validate(spec, knobs: dict | None) -> dict:
     """사용자가 준 ``{이름: 값}`` 을 표로 검증해 저장 모양으로 돌려준다.
 
     빈 값(None·"")은 "기본값" 이라 키를 뺀다. 표에 없는 이름, 선택지 밖의
-    값, 숫자가 아닌 숫자 노브는 ``ValueError`` — 서버가 400 으로 돌려준다. 값의
-    **의미** 검증(범위·모델 존재)은 agent-cli 의 몫이다: 보드는 모양만 본다."""
+    값, 숫자가 아니거나 표의 범위(``min``·``max``·``off``) 밖인 숫자·기간 노브는 ``ValueError`` —
+    서버가 400 으로 돌려준다. agent-cli 는 범위 밖의 값을 거절하므로(≥ 10.194.0), 여기서
+    받으면 만들어지고도 뜨지 못하는 글이 된다."""
     table = by_name(spec)
     out: dict = {}
     for name, value in (knobs or {}).items():
@@ -120,11 +130,14 @@ def validate(spec, knobs: dict | None) -> dict:
                 num = float(value)
             except (TypeError, ValueError) as e:
                 raise ValueError(f"{name}: expected a number, got {value!r}") from e
+            _check_range(k, num)
             out[name] = int(num) if num.is_integer() else num
         elif kind == "duration":
             s = str(value).strip()
             if not re.fullmatch(r"\d+[smh]?", s):
                 raise ValueError(f"{name}: expected 600 | 10m | 0, got {value!r}")
+            unit = {"m": 60, "h": 3600}.get(s[-1], 1)
+            _check_range(k, int(s.rstrip("smh")) * unit)  # 표의 범위는 초
             out[name] = int(s) if s.isdigit() else s
         else:  # text
             out[name] = str(value).strip()

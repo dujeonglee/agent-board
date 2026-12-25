@@ -73,6 +73,81 @@ class TestValidate:
         assert knobs_spec.validate(FAKE_SPEC, None) == {}
 
 
+def _ranged(name, kind, low, high, off=None) -> dict:
+    """agent-cli ≥ 10.194.0 의 행 — 받는 범위(``min``·``max``)와 그 밖의 끔 값(``off``)."""
+    return {
+        "name": name,
+        "flag": f"--{name}",
+        "kind": kind,
+        "min": low,
+        "max": high,
+        "off": off,
+    }
+
+
+class TestRange:
+    SPEC = (
+        _ranged("temperature", "number", 0.0, 2.0),
+        _ranged("attempts", "number", 1, 10, off=0),
+        _ranged("max_agents", "number", None, None),
+        _ranged("stall", "duration", 60, 3600, off=0),
+    )
+
+    @pytest.mark.parametrize(
+        "name, value, error",
+        [
+            ("temperature", "3", "temperature: must be between 0 and 2"),
+            ("temperature", -0.1, "temperature: must be between 0 and 2"),
+            ("attempts", 11, "attempts: must be 0 (off) or between 1 and 10"),
+            ("stall", "30", "stall: must be 0 (off) or between 60 and 3600"),
+            ("stall", "59s", "stall: must be 0 (off) or between 60 and 3600"),
+            ("stall", "2h", "stall: must be 0 (off) or between 60 and 3600"),
+        ],
+    )
+    def test_out_of_range(self, name, value, error):
+        with pytest.raises(ValueError) as e:
+            knobs_spec.validate(self.SPEC, {name: value})
+        assert str(e.value) == error
+
+    @pytest.mark.parametrize(
+        "name, value",
+        [
+            ("temperature", 0),
+            ("temperature", 0.7),
+            ("temperature", 2),
+            ("attempts", 1),
+            ("attempts", 10),
+            ("attempts", 0),  # 끔 — 범위 밖이지만 받는 값 하나
+            ("max_agents", -1),  # 범위가 없는 노브
+        ],
+    )
+    def test_accepted_values(self, name, value):
+        assert knobs_spec.validate(self.SPEC, {name: str(value)}) == {name: value}
+
+    @pytest.mark.parametrize(
+        "value, stored",
+        [
+            ("60", 60),
+            ("60s", "60s"),
+            ("10m", "10m"),
+            ("1h", "1h"),
+            (0, 0),
+            ("0m", "0m"),
+        ],
+    )
+    def test_duration_is_compared_in_seconds_and_stored_as_given(self, value, stored):
+        assert knobs_spec.validate(self.SPEC, {"stall": value}) == {"stall": stored}
+
+    def test_empty_is_not_set(self):
+        assert knobs_spec.validate(self.SPEC, {"temperature": " "}) == {}
+
+    def test_table_without_ranges_is_not_checked(self):
+        # agent-cli < 10.194.0 — 행에 min·max·off 가 없다
+        assert knobs_spec.validate(FAKE_SPEC, {"max_agents": 999}) == {
+            "max_agents": 999
+        }
+
+
 class TestSpawnArgs:
     def test_table_order_and_bool_pairs(self):
         knobs = {"auditor": True, "model": "m", "stall": "10m", "thinking": "on"}

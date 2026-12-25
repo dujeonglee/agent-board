@@ -262,6 +262,10 @@ header h1 { margin: 0; font-size: 18px; }
 /* ── theme picker (🎨) — agent-cli 와 동일 패턴 ── */
 #theme-wrap { position: relative; display: inline-flex; flex-shrink: 0; }
 #theme-btn { font-size: 16px; }
+/* 🔔 알림 — 꺼짐은 색이 없고, 켜면 제 색이다 */
+#notify-btn { font-size: 16px; filter: grayscale(1); }
+#notify-btn[aria-pressed="true"] { filter: none; opacity: 1; }
+#notify-btn:disabled { opacity: .45; background: none; }
 #theme-menu {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 50;
   background: var(--surface); border: 1px solid var(--border-2);

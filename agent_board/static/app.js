@@ -353,6 +353,92 @@
     if (!$posts.querySelector(".post")) {
       $posts.innerHTML = '<div class="empty">No posts yet. Create one.</div>';
     }
+    const ids = new Set(posts.map((p) => p.post_id));
+    [...rows.keys()].filter((id) => !ids.has(id)).forEach(forgetRow);
+    posts.forEach(seeRow);
+  }
+
+  // ── 알림 (v1.64.0) — 행이 어디서 왔든(스트림의 한 줄, load() 의 목록) 그린 뒤 여기로 온다. 사건은 직전 행과의
+  // 차이에서만 나온다: 처음 본 글은 기준만 잡는다.
+  const FINISHED_AFTER_MS = 5000; // 이만큼 조용해야 끝난 것이다 — 런 사이의 짧은 틈에 울리지 않게
+  const rows = new Map(); // post_id → { p: 직전 행, worked: 일했고 아직 "끝남"을 내지 않았다, timer }
+
+  function seeRow(p) {
+    const row = rows.get(p.post_id) || { p: p, worked: false, timer: null };
+    rows.set(p.post_id, row);
+    if (p.awaiting_input && !row.p.awaiting_input) notify(p, "reply", "Needs your reply");
+    row.p = p;
+    // 아직 끝나지 않음 = 카드가 진행 중인 것을 보인다: Responding·Waiting(status), Checking result(auditing),
+    // Agents working·칩의 ⏸(agents).
+    const unfinished =
+      p.status === "working" || !!p.auditing || (!!p.agents && (p.agents.working > 0 || p.agents.waiting > 0));
+    if (unfinished) row.worked = true;
+    if (unfinished || p.awaiting_input) {
+      clearTimeout(row.timer);
+      row.timer = null;
+    } else if (row.worked && !row.timer) {
+      row.timer = setTimeout(() => {
+        row.timer = null;
+        row.worked = false;
+        // 백그라운드 작업(카드의 🧵 칩)은 끝남을 미루지 않는다 — 남아 있으면 본문이 말한다
+        const jobs = row.p.jobs ? row.p.jobs.count : 0;
+        const still = jobs ? ` · ${jobs} ${jobs === 1 ? "job" : "jobs"} still running` : "";
+        notify(row.p, "finished", "Finished" + still);
+      }, FINISHED_AFTER_MS);
+    }
+    showTitle();
+  }
+
+  function forgetRow(id) {
+    if (rows.has(id)) clearTimeout(rows.get(id).timer);
+    rows.delete(id);
+    showTitle();
+  }
+
+  // 탭 제목의 숫자 — 답을 기다리는 방의 수. 언제나 켜져 있다.
+  function showTitle() {
+    const n = [...rows.values()].filter((row) => row.p.awaiting_input).length;
+    document.title = (n ? `(${n}) ` : "") + "agent-board";
+  }
+
+  // 🔔 브라우저 알림 — 켠 사용자에게만, 이 탭을 보고 있지 않을 때만. 평문 LAN 주소에서는 브라우저가 허락하지 않는다.
+  const $notify = document.getElementById("notify-btn");
+  let canNotify = window.isSecureContext && typeof Notification !== "undefined";
+  const notifyOn = () =>
+    canNotify &&
+    Notification.permission === "granted" &&
+    localStorage.getItem("agentboard_notify") === "1";
+
+  function showNotify() {
+    const on = notifyOn();
+    $notify.disabled = !canNotify;
+    $notify.setAttribute("aria-pressed", String(on));
+    $notify.title = !canNotify
+      ? "Browser notifications need HTTPS or localhost — the tab title still shows how many rooms need you"
+      : on
+        ? "Notifications on — click to turn off"
+        : Notification.permission === "denied"
+          ? "Notifications are blocked for this site in the browser"
+          : "Notify me when a room finishes or needs a reply";
+  }
+  $notify.addEventListener("click", async () => {
+    const turnOn = !notifyOn();
+    if (turnOn) await Notification.requestPermission();
+    localStorage.setItem("agentboard_notify", turnOn && Notification.permission === "granted" ? "1" : "0");
+    showNotify();
+  });
+  showNotify();
+
+  // tag 가 같은 알림은 브라우저가 하나로 겹친다 — 보드 탭이 여럿이어도 사건 하나에 하나다.
+  function notify(p, kind, body) {
+    if (!notifyOn() || (document.visibilityState === "visible" && document.hasFocus())) return;
+    try {
+      const n = new Notification(p.topic, { body: body, tag: `${p.post_id}:${kind}` });
+      n.onclick = () => window.focus();
+    } catch {
+      canNotify = false; // 권한은 주면서 만들 때 던지는 브라우저(Android Chrome) — 알림을 못 쓰는 곳과 같다
+      showNotify();
+    }
   }
 
   // ── 흐름 (v1.53.0, 실험 기능) — 보드는 흐름의 거울이다: 흐름마다 한 줄(이름·사람을 기다리는 건·상태·
@@ -1265,11 +1351,13 @@
       if (empty) empty.remove();
       $posts.appendChild(fresh);
     }
+    seeRow(p);
   }
 
   function removeCard(postId) {
     const el = document.querySelector(`.post[data-id="${postId}"]`);
     if (el) el.remove();
+    forgetRow(postId);
     countRooms();
     if (!$posts.querySelector(".post")) {
       $posts.innerHTML =
@@ -1317,19 +1405,23 @@
   // 규칙: 탭이 열리면 다른 탭에 알리고, 그때 숨어 있던 보드 탭은 스트림을 닫았다가 다시 보일 때 붙는다. 보드 탭은 세지
   // 않는다. 붙을 때 목록을 다시 읽으므로 놓은 동안의 변화를 잃지 않는다. 방 탭의 규칙은 agent-cli 의 presence.js 에
   // 있다(v10.192.0 부터 `open` 을 듣지 않고, 방 스트림이 4개를 넘을 때만 숨어 있는 방 탭이 놓는다).
+  // 놓은 동안에는 목록을 주기적으로 받아 온다(v1.64.0) — 제목의 숫자와 알림이 그 행에서 나온다. 브라우저가 숨은 탭의
+  // 타이머를 늦추면 그만큼 늦는다.
+  const RELEASED_LOAD_MS = 15000;
   if (typeof BroadcastChannel !== "undefined") {
     const tabs = new BroadcastChannel(TAB_CHANNEL);
-    let released = false;
+    let released = null; // 스트림을 놓은 동안 목록을 받아 오는 타이머
     tabs.addEventListener("message", (e) => {
       if ((e.data || {}).type === "open" && document.visibilityState === "hidden" && !released) {
         clearTimeout(watchdog); // 놓은 동안 워치독이 다시 붙이지 않는다
         evtSource.close();
-        released = true;
+        released = setInterval(load, RELEASED_LOAD_MS);
       }
     });
     document.addEventListener("visibilitychange", () => {
       if (released && document.visibilityState === "visible") {
-        released = false;
+        clearInterval(released);
+        released = null;
         connectEvents();
       }
     });
