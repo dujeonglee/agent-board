@@ -93,10 +93,17 @@ class TestRange:
     )
 
     @pytest.mark.parametrize(
-        "name, value", [("temperature", "3"), ("temperature", -0.1), ("attempts", 11)]
+        "name, value, error",
+        [
+            ("temperature", "3", "temperature: must be between 0 and 2"),
+            ("temperature", -0.1, "temperature: must be between 0 and 2"),
+            ("attempts", 11, "attempts: must be 0 (off) or between 1 and 10"),
+        ],
     )
-    def test_out_of_range(self, name, value):
-        assert knobs_spec.validate(self.SPEC, {name: value}) == {name: float(value)}
+    def test_out_of_range(self, name, value, error):
+        with pytest.raises(ValueError) as e:
+            knobs_spec.validate(self.SPEC, {name: value})
+        assert str(e.value) == error
 
     @pytest.mark.parametrize(
         "name, value",
