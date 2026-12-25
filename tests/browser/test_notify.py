@@ -222,3 +222,37 @@ def test_without_notifications_the_bell_is_disabled_and_the_title_works(board, p
     )
     _set(board, pid, awaiting_input=True)
     _title(page, "(1) agent-board")
+
+
+def test_a_tab_that_let_its_stream_go_still_learns_by_fetching_the_list(board, page):
+    page.add_init_script(  # 받아 오는 주기 15초를 0.5초로
+        "const si = window.setInterval;"
+        "window.setInterval = (f, ms, ...a) => si(f, ms === 15000 ? 500 : ms, ...a);"
+    )
+    lists = []
+    page.on("request", lambda r: r.url.endswith("/api/posts") and lists.append(r.url))
+    pid = board.seed_post(topic="room")
+    _open(board, page)
+    _bell_on(page)
+    page.evaluate(HIDE, True)
+    page.wait_for_timeout(1200)
+    before = len(lists)  # 스트림을 쥔 채 숨은 탭은 받아 오지 않는다
+    page.wait_for_timeout(1200)
+    assert len(lists) == before
+
+    with page.expect_event(
+        "requestfailed", lambda r: r.url.endswith("/api/events"), timeout=8000
+    ):
+        page.context.new_page().goto(board.url, wait_until="load")
+    _set(board, pid, awaiting_input=True)
+    _title(page, "(1) agent-board")
+    assert _shown(page, 1)[0]["tag"] == f"{pid}:reply"
+
+    with page.expect_response(
+        "**/api/events"
+    ):  # 다시 보이면 스트림이 붙고 받아 오기는 멈춘다
+        page.evaluate(HIDE, False)
+    page.wait_for_timeout(700)
+    before = len(lists)
+    page.wait_for_timeout(1500)
+    assert len(lists) == before
