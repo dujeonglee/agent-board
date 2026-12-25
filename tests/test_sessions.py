@@ -96,6 +96,61 @@ class TestLastQuery:
         assert sessions.last_query_record(tmp_path / "ws", None) is None
 
 
+def _whole_file_reader(path: Path) -> dict | None:
+    """v1.63.0 까지의 ``last_query_record`` — 파일 전체를 읽는다. 끝에서 읽는 구현이 같은 값을 내는지의 기준."""
+    for line in reversed(path.read_text(encoding="utf-8").splitlines()):
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if rec.get("role") == "user" and rec.get("kind") == "query":
+            return {"text": rec.get("text") or rec.get("content"), "ts": rec.get("ts")}
+    return None
+
+
+def _line(**fields) -> str:
+    return json.dumps(fields, ensure_ascii=False) + "\n"
+
+
+_ASKED = _line(role="user", kind="query", text="한글 질문 🙂", ts="t1")
+_LAST = _line(role="user", kind="query", content="[me]: 마지막", ts="t2")
+_OBS = _line(role="user", kind="observation", text="관찰 결과")
+_LONG = _line(role="user", kind="observation", text="가" * 100_000)
+
+HISTORIES = {
+    "empty file": "",
+    "only a newline": "\n",
+    "one line": _ASKED,
+    "one line, no newline at the end": _ASKED.rstrip("\n"),
+    "query at the end": _OBS * 50 + _ASKED,
+    "query at the start": _ASKED + _OBS * 5000,
+    "the last of two": _ASKED + _OBS + _LAST + _OBS,
+    "no query": _OBS * 50,
+    "a line longer than a block": _ASKED + _LONG + _OBS,
+    "a query longer than a block": _OBS
+    + _line(role="user", kind="query", text="나" * 100_000, ts="t3")
+    + _OBS,
+    "broken lines around it": "{broken\n" + _ASKED + "\n\nnot json\n" + _OBS + '{"ro',
+    "a half-written last line": _ASKED + _LAST[:-12],
+    "CRLF": (_ASKED + _OBS).replace("\n", "\r\n"),
+    "a line separator inside a query": _ASKED
+    + _line(role="user", kind="query", text="앞\u2028뒤", ts="t4"),
+}
+
+
+class TestLastQueryReadsTheSameAsTheWholeFile:
+    @pytest.fixture(params=HISTORIES.values(), ids=HISTORIES.keys())
+    def history(self, request, tmp_path):
+        path = tmp_path / ".agent-cli" / "sessions" / "S1" / "history.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(request.param.encode("utf-8"))
+        return path
+
+    def test_same_record(self, history, tmp_path):
+        expected = _whole_file_reader(history)
+        assert sessions.last_query_record(tmp_path, "S1") == expected
+
+
 class TestStatus:
     """3-state: working (LLM 응답 중) / running (대기) / idle (꺼짐)."""
 
