@@ -7,6 +7,9 @@ the workspace is derived from it (not stored). session_id is nullable, per works
 from __future__ import annotations
 
 import sqlite3
+import sys
+import threading
+import time
 
 import pytest
 
@@ -318,3 +321,49 @@ class TestSessionIdPerPost:
         after = list(conn.iterdump())
         conn.close()
         assert after == before  # 열 더하기·model_id 옮기기까지 모두 되돌아간다
+
+
+class TestStoreAcrossThreads:
+    """이벤트 루프·실행기 스레드·복제 스레드가 ``Store`` 하나(연결 하나)를 함께 쓴다."""
+
+    @pytest.mark.xfail(
+        sys.version_info >= (3, 12),
+        reason="한 스레드가 읽는 사이에 다른 스레드의 execute 가 끼면 행이 섞인다",
+        strict=False,
+    )
+    def test_reads_stay_whole_while_other_threads_use_the_store(self, store):
+        ids = [store.create_post(topic=f"t{i}").post_id for i in range(20)]
+        wrong = {"none": 0, "other": 0, "list": 0, "error": 0}
+        end = time.monotonic() + 1.5
+
+        def get(post_id):
+            post = store.get(post_id)
+            if post is None:
+                wrong["none"] += 1
+            elif post.post_id != post_id:
+                wrong["other"] += 1
+
+        def get_and_write(post_id):
+            get(post_id)
+            store.set_session_id(post_id, "S1")
+
+        def list_all(_):
+            if len(store.list_posts()) != len(ids):
+                wrong["list"] += 1
+
+        def repeat(call, post_id):
+            while time.monotonic() < end:
+                try:
+                    call(post_id)
+                except Exception:
+                    wrong["error"] += 1
+
+        threads = [
+            threading.Thread(target=repeat, args=args)
+            for args in ((get, ids[0]), (get_and_write, ids[1]), (list_all, None))
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert wrong == {"none": 0, "other": 0, "list": 0, "error": 0}
