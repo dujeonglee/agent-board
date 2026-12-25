@@ -174,8 +174,8 @@
     .catch(() => {});
 
   // ── 같은 주소의 탭들 (BroadcastChannel) ─────────────────
-  // 방 탭(agent-cli)과 보드 탭이 한 채널에서 두 가지를 말한다: 탭이 열렸다(`open` — 숨어 있던 탭은 스트림을 놓는다,
-  // 아래 connectEvents 뒤)와, 어느 방이 떠 있나(`ping` → 방 탭의 `pong`, path).
+  // 방 탭(agent-cli)과 보드 탭이 한 채널에서 두 가지를 말한다: 탭이 열렸다(`open` — 숨어 있던 보드 탭은 스트림을
+  // 놓는다, 아래 connectEvents 뒤)와, 어느 방이 떠 있나(`ping` → 방 탭의 `pong`, path).
   const TAB_CHANNEL = "agentcli_tab_presence";
   // pong 을 기다리는 시간. window.open 앞에서 도는 지연이라 작게 둔다 — 같은 브라우저 안의 전달이라 유휴 탭은
   // ~5ms 에 답한다.
@@ -1313,9 +1313,10 @@
   connectEvents();
 
   // 탭과 스트림 (v1.62.0) — 브라우저는 HTTP/1.1 에서 한 주소에 6개까지만 연결하고, board-proxy 에서는 보드와 모든 방이
-  // 한 주소다. 탭마다 스트림 하나를 잡아 합이 6이면 그 주소의 요청이 모두 멈춘다. 규칙 하나(방 탭도 같다 — agent-cli
-  // 의 presence.js): 탭이 열리면 다른 탭에 알리고, 그때 숨어 있던 탭은 스트림을 닫았다가 다시 보일 때 붙는다.
-  // 세지 않는다. 붙을 때 목록을 다시 읽으므로 놓은 동안의 변화를 잃지 않는다.
+  // 한 주소다. 탭마다 스트림 하나를 잡아 합이 6이면 그 주소의 요청이 모두 멈춘다. 보드 탭의
+  // 규칙: 탭이 열리면 다른 탭에 알리고, 그때 숨어 있던 보드 탭은 스트림을 닫았다가 다시 보일 때 붙는다. 보드 탭은 세지
+  // 않는다. 붙을 때 목록을 다시 읽으므로 놓은 동안의 변화를 잃지 않는다. 방 탭의 규칙은 agent-cli 의 presence.js 에
+  // 있다(v10.192.0 부터 `open` 을 듣지 않고, 방 스트림이 4개를 넘을 때만 숨어 있는 방 탭이 놓는다).
   if (typeof BroadcastChannel !== "undefined") {
     const tabs = new BroadcastChannel(TAB_CHANNEL);
     let released = false;
