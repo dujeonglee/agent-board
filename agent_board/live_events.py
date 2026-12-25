@@ -14,9 +14,12 @@ half-open connection is detected client-side and reconnected.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 
 from agent_board import instances
+
+log = logging.getLogger("agent_board.live_events")
 
 
 class LiveEvents:
@@ -124,11 +127,17 @@ class LiveEvents:
         """The scan loop. Cancelled on app shutdown."""
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, self._prime)
+        # 직전에 적은 스캔의 예외 — 같은 것은 매초 다시 적지 않는다
+        failed: tuple | None = None
         while True:
             await asyncio.sleep(self._interval)
             try:
                 events = await loop.run_in_executor(None, self._scan)
-            except Exception:
-                events = []  # a scan hiccup must never kill the loop
+            except Exception as e:  # a scan hiccup must never kill the loop
+                if failed != (type(e), str(e)):
+                    failed = (type(e), str(e))
+                    log.exception("live scan failed — retrying every second")
+                continue
+            failed = None
             for ev in events:
                 self._broadcast(ev)

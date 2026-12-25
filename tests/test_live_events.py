@@ -277,9 +277,28 @@ class TestScanFailure:
             task.cancel()
 
     @pytest.mark.asyncio
-    async def test_a_failed_scan_leaves_no_trace(self, tmp_path, caplog):
+    async def test_a_failed_scan_is_logged_and_the_loop_goes_on(self, tmp_path, caplog):
         _, _, live = _live(tmp_path)
         q = live.subscribe()
         await self._run_scans(live, [ValueError("x"), [{"type": "after"}]])
         assert q.get_nowait() == {"type": "after"}  # 루프는 계속 돈다
-        assert caplog.records == []
+        (record,) = caplog.records
+        assert record.name == "agent_board.live_events"
+        assert record.exc_info[0] is ValueError
+
+    @pytest.mark.asyncio
+    async def test_the_same_failure_is_logged_once_until_a_scan_succeeds(
+        self, tmp_path, caplog
+    ):
+        _, _, live = _live(tmp_path)
+        await self._run_scans(
+            live,
+            [ValueError("x"), ValueError("x"), ValueError("y"), KeyError("y")]
+            + [KeyError("y"), [], KeyError("y")],
+        )
+        assert [(r.exc_info[0], r.exc_info[1].args[0]) for r in caplog.records] == [
+            (ValueError, "x"),
+            (ValueError, "y"),
+            (KeyError, "y"),
+            (KeyError, "y"),
+        ]
