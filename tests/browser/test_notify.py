@@ -371,9 +371,11 @@ def test_a_run_too_short_to_be_seen_working(board, page):
     _bell_on(page)
     page.evaluate(HIDE, True)
     _ask(board, pid, "10:00")  # 보드가 본 것은 바뀐 요청 시각뿐 — 방은 이미 조용하다
-    _asked(page, "10:00")
-    page.wait_for_timeout(3000)
-    assert page.evaluate("shown") == []
+    finished = {"title": "room", "body": "Finished", "tag": f"{pid}:finished"}
+    assert _shown(page, 1) == [finished]
+    _set(board, pid, viewers=1)  # 같은 요청의 행이 다시 와도 하나다
+    page.wait_for_timeout(3500)
+    assert page.evaluate("shown") == [finished]
 
 
 def test_a_short_run_on_a_tab_that_let_its_stream_go(board, page):
@@ -391,9 +393,9 @@ def test_a_short_run_on_a_tab_that_let_its_stream_go(board, page):
     ):
         page.context.new_page().goto(board.url, wait_until="load")
     _ask(board, pid, "10:00")
-    _asked(page, "10:00")
-    page.wait_for_timeout(3000)
-    assert page.evaluate("shown") == []
+    assert _shown(page, 1)[0]["body"] == "Finished"
+    page.wait_for_timeout(3000)  # 목록을 거듭 받아 와도 하나다
+    assert len(page.evaluate("shown")) == 1
 
 
 def test_an_old_request_is_not_a_finished_run(board, page):
@@ -438,9 +440,7 @@ def test_a_short_run_that_asks_finishes_after_the_reply(board, page):
     page.wait_for_timeout(3000)
     assert [n["body"] for n in page.evaluate("shown")] == ["Needs your reply"]
     _set(board, pid)
-    _title(page, "agent-board")
-    page.wait_for_timeout(3000)
-    assert [n["body"] for n in page.evaluate("shown")] == ["Needs your reply"]
+    assert [n["body"] for n in _shown(page, 2)] == ["Needs your reply", "Finished"]
 
 
 @pytest.mark.parametrize("on", [True, False])

@@ -367,12 +367,14 @@
     const row = rows.get(p.post_id) || { p: p, worked: false, timer: null };
     rows.set(p.post_id, row);
     if (p.awaiting_input && !row.p.awaiting_input) notify(p, "reply", "Needs your reply");
+    // 새 요청 = 런이 시작했다(요청은 런의 머리에 적힌다). 두 번 읽는 사이에 시작하고 끝난 런은 이것으로만 보인다.
+    const asked = !!p.last_query_at && p.last_query_at !== row.p.last_query_at;
     row.p = p;
     // 아직 끝나지 않음 = 카드가 진행 중인 것을 보인다: Responding·Waiting(status), Checking result(auditing),
     // Agents working·칩의 ⏸(agents).
     const unfinished =
       p.status === "working" || !!p.auditing || (!!p.agents && (p.agents.working > 0 || p.agents.waiting > 0));
-    if (unfinished) row.worked = true;
+    if (unfinished || asked) row.worked = true;
     if (unfinished || p.awaiting_input) {
       clearTimeout(row.timer);
       row.timer = null;
