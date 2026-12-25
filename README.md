@@ -106,7 +106,8 @@ AGENT_BOARD_PORT=8080 AGENT_BOARD_HOME=~/agent-board-data agent-board
 ![자동으로 쓴 프롬프트](docs/images/flow-step-written.png)
 
 **돌리기.** `Create flow` 뒤, 프로젝트를 흐름의 공용 폴더(`flows/bugfix/shared/`)에 두고 `New task` 에
-버그를 적은 다음 `Start` 를 누른다. 단계마다 방이 하나씩 생겨 차례로 일한다.
+버그를 적은 다음 `Start` 를 누른다. 단계마다 방이 하나씩 생겨 차례로 일한다. 한 단계에 모델을 여럿 두면
+(`+ Add model`) 저마다 다른 관점으로 보고, 모두 보낸 글이 함께 다음 단계로 간다.
 
 ![도는 흐름](docs/images/flow-running.png)
 
