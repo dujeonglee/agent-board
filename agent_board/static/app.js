@@ -368,9 +368,10 @@
     rows.set(p.post_id, row);
     if (p.awaiting_input && !row.p.awaiting_input) notify(p, "reply", "Needs your reply");
     row.p = p;
-    const busy = mainBusy(p) || agentsWorking(p);
-    if (busy) row.worked = true;
-    if (busy || p.awaiting_input) {
+    // 아직 끝나지 않음 = 작업 구간이 돈다(제자리 대기도) 또는 일하거나 기다리는 에이전트가 있다.
+    const unfinished = p.status === "working" || (!!p.agents && (p.agents.working > 0 || p.agents.waiting > 0));
+    if (unfinished) row.worked = true;
+    if (unfinished || p.awaiting_input) {
       clearTimeout(row.timer);
       row.timer = null;
     } else if (row.worked && !row.timer) {
@@ -648,24 +649,22 @@
     return ` <span class="badge jobs" title="${esc(title)}">🧵 ${jb.count}</span>`;
   }
 
-  // main 이 모델 일을 하는 중 = 작업 구간이 돌고 제자리 대기가 아님(`waiting` 이 없는 옛 방은 작업 구간 전체).
-  // 상태 한 줄과 알림의 "바쁨"이 같은 판정을 쓴다.
-  const mainBusy = (p) => p.status === "working" && !p.waiting;
-  const agentsWorking = (p) => !!p.agents && p.agents.working > 0;
-
   function card(p) {
     const el = document.createElement("div");
     el.dataset.id = p.post_id; // for in-place live updates over SSE
     el.className = "post" + (p.awaiting_input ? " needs-input" : "");
-    // 상태 한 줄 — 위에서부터 처음 맞는 것. main 이 말을 받을 수 있는 중 = 한가하거나 제자리 대기.
+    // 상태 한 줄 — 위에서부터 처음 맞는 것. main 이 모델 일을 하는 중 = 작업 구간이 돌고 제자리 대기가 아님,
+    // 말을 받을 수 있는 중 = 한가하거나 제자리 대기. `waiting` 이 없는 옛 방은 종전 판정 그대로다.
+    const agentsWorking = p.agents && p.agents.working > 0;
+    const mainBusy = p.status === "working" && !p.waiting;
     const mainFree = p.status === "running" || (p.status === "working" && !!p.waiting);
     const st = p.awaiting_input
       ? { cls: "await", label: "❗ Needs your reply" }
-      : mainBusy(p)
+      : mainBusy
         ? STATUS.working
         : mainFree && p.auditing
           ? AUDITING
-          : mainFree && agentsWorking(p)
+          : mainFree && agentsWorking
             ? AGENTS_BUSY
             : p.status === "working"
               ? WAITING

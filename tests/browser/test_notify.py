@@ -197,6 +197,27 @@ def test_finished_is_announced_once_after_a_quiet_while(board, page):
     assert page.evaluate("shown") == [finished]
 
 
+def test_a_room_that_waits_has_not_finished(board, page):
+    page.add_init_script(QUICK_FINISH)
+    pid = board.seed_post(topic="room", status={"busy": True})
+    _open(board, page)
+    _bell_on(page)
+    page.evaluate(HIDE, True)
+    _set(board, pid, busy=True, waiting=True)  # main 이 제자리에서 기다린다
+    _label(page, "Waiting")
+    page.wait_for_timeout(2500)
+    assert page.evaluate("shown") == []
+
+    agents = {"alive": 1, "working": 0, "waiting": 1, "list": []}
+    _set(board, pid, agents=agents)  # main 은 쉬고 에이전트가 제자리에서 기다린다
+    _label(page, "Idle")
+    page.wait_for_timeout(2500)
+    assert page.evaluate("shown") == []
+
+    _set(board, pid)
+    assert _shown(page, 1)[0]["body"] == "Finished"
+
+
 def test_a_room_that_goes_off_has_finished_too(board, page):
     page.add_init_script(QUICK_FINISH)
     pid = board.seed_post(topic="room", status={"busy": True})
