@@ -3,11 +3,11 @@
 
 한 프로세스가 둘을 함께 돈다.
 - 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
-  단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 아직 보내지 않았고 그 서버에서 일하는 방이 없는
+  단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 지금 낼 것이 남았고(결과, 또는 표) 그 서버에서 일하는 방이 없는
   것을 서버마다 하나씩 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
   한 번에 방 하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`, 새 일 `POST /task`,
-  사람의 결정 `POST /case/<n>/send|accept|drop|note`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
+  사람의 결정 `POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
   바깥의 검토자는 JSON 으로: `GET /api/case/<n>`, `POST /api/case/<n>/send|note` — 판정은 폼과 같은 `decide` 하나,
   승인·버림은 `/api/` 에 없다(사람의 버튼으로만).
   보드가 `/f/<이름>/…` 를 이리로 넘긴다(앞을 떼고) — 화면의 링크·폼 주소는 `--base-path` 를 단다.
@@ -104,8 +104,9 @@ class Instance:
         self.stop_note = ""  # Stop 이 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
         self.wake = threading.Event()
         # 이 인스턴스가 깨운 방 → 깨운 때(monotonic). 메모리에만 — 인스턴스가 다시 뜨면 한 번 더 깨운다.
-        # 그 참가자가 보냈거나 건이 그 단계를 떠나면 지우고, Start 는 모두 지운다(명세 7-4)
-        self.woke: dict[Key, float] = {}
+        # 그때의 할 일(`flow next` 의 말)도 함께 둔다 — 그 일을 마쳤거나 건이 그 단계를 떠나면 지우고, Start 는 모두
+        # 지운다(명세 7-4). 투표에서는 마지막 결과를 낸 방에 곧바로 다음 일(표)이 생긴다: 말이 다르면 다른 일이다
+        self.woke: dict[Key, tuple[float, str]] = {}
         self.woke_lock = (
             threading.Lock()
         )  # 바퀴(지움·더함)와 Start(모두 지움)가 함께 고친다
@@ -126,8 +127,8 @@ class Instance:
         (문자열) → 그 방의 글 id(여럿이면 첫 참가자의 것), ``entrants`` 는 모델이 여럿인 단계의 건 번호 → 참가자마다 지금
         무엇을 하는가의 한 줄.
 
-        답을 기다리는 방(7-2)이 먼저다. 끝난 방(7-4)은 이 인스턴스가 깨웠고, 유예가 지났고, working 이 아니고, 아직 보내지
-        않은 방이다."""
+        답을 기다리는 방(7-2)이 먼저다. 끝난 방(7-4)은 이 인스턴스가 지금 할 일로 깨웠고, 유예가 지났고, working 이 아니고, 아직
+        내지 않은 방이다."""
         now = time.monotonic()
         with self.woke_lock:
             woke = dict(self.woke)
@@ -137,11 +138,19 @@ class Instance:
             models = entrants(col)
             for c in col["cases"]:
                 n, doing = c["n"], {}
+                if c.get("pick"):
+                    said[str(n)] = f"{round_of(c)} · waiting for your pick"
+                    continue
                 for e in models:
                     key = (n, col["name"], e)
-                    r, at = room_at.get(key), woke.get(key)
+                    r = room_at.get(key)
+                    at, job = woke.get(key, (None, ""))
+                    if c.get("next", job) != job:
+                        at = (
+                            None  # 앞의 일로 깨웠다 — 지금 할 일로는 아직 깨우지 않았다
+                        )
                     if e in c.get("sent", []):
-                        doing[e] = "sent"
+                        doing[e] = "voted" if c.get("voting") else "sent"
                     elif r and r.get("awaiting_input"):
                         doing[e] = WAITING
                         waiting.setdefault(str(n), r["post_id"])
@@ -160,7 +169,10 @@ class Instance:
                     doing.setdefault(
                         e, f"waiting for {server}" if server in busy else "waiting"
                     )
-                said[str(n)] = " · ".join(f"{e} {doing[e]}" for e in models)
+                line = [f"{e} {doing[e]}" for e in models]
+                if "round" in c:
+                    line = [round_of(c), *(["voting"] if c["voting"] else []), *line]
+                said[str(n)] = " · ".join(line)
         return {"waiting": waiting, "ended": ended, "entrants": said}
 
     def state(self) -> dict:
@@ -197,17 +209,17 @@ class Instance:
         )
 
     def decide(self, n: int, verb: str, note: str = "", to: str = "") -> str | None:
-        """사람의 결정 하나(send·accept·drop·note) — 화면의 폼과 `/api/` 가 함께 쓰는 판정. 거절이면 그 문장.
+        """사람의 결정 하나(send·accept·drop·note·pick) — 화면의 폼과 `/api/` 가 함께 쓰는 판정. 거절이면 그 문장.
 
-        Accept 는 글을 받지 않고, 그 밖의 결정은 사유가 글이 된다(비면 거절). 닫힌 건의 방이 일하고 있으면 Drop 뒤에
-        멈춘다(Stop 과 같은 요청). 의견(note)은 건을 움직이지 않는다 — 뒤처리가 없다."""
-        args = [verb, *([to] if verb == "send" and to else [])]
-        if verb == "accept":
-            return self.human(*args, case=n)
-        if not note.strip():
+        Accept 와 Pick(``to`` 는 고른 참가자)은 글을 받지 않고, 그 밖의 결정은 사유가 글이 된다(비면 거절). Drop 과 Pick 은
+        모델 단계의 건도 옮긴다 — 그 건의 일하던 방을 멈춘다(Stop 과 같은 요청). 의견(note)은 건을 움직이지 않는다 —
+        뒤처리가 없다."""
+        args = [verb, *([to] if verb in ("send", "pick") and to else [])]
+        bare = verb in ("accept", "pick")
+        if not bare and not note.strip():
             return "Write a reason first."
-        refused = self.human(*args, note=note, case=n)
-        if refused is None and verb == "drop":
+        refused = self.human(*args, note="" if bare else note, case=n)
+        if refused is None and verb in ("drop", "pick"):
             self.stop_rooms(n)
         return refused
 
@@ -265,17 +277,17 @@ class Instance:
         asking = [k for k, r in here.items() if r.get("awaiting_input")]
         if asking:
             return f"Waiting for your answer: {label(asking[0], models)}"
-        # 모델 단계의 차례인 건의, 아직 보내지 않은 참가자 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛 단계로
-        # 보지 않게). 오래된 건부터
-        due: list[Key] = []
+        # 모델 단계의 차례인 건의, 지금 낼 것이 남은 참가자 → 할 일 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛
+        # 단계로 보지 않게). 오래된 건부터
+        due: dict[Key, str] = {}
         for row in command(self.name, "todo").stdout.splitlines():
-            n, who = row.split(" ", 2)[:2]
-            due.append((int(n), *from_party(who)))
+            n, who, job = row.split(" ", 2)
+            due[(int(n), *from_party(who))] = job
         now = time.monotonic()
         with self.woke_lock:
-            # 보냈거나 건이 그 단계를 떠났으면 기억을 지운다
-            self.woke = {k: at for k, at in self.woke.items() if k in due}
-            woke = dict(self.woke)
+            # 그 일을 마쳤거나 건이 그 단계를 떠났으면 기억을 지운다
+            self.woke = {k: w for k, w in self.woke.items() if due.get(k) == w[1]}
+            woke = {k: at for k, (at, _job) in self.woke.items()}
         # 일하는 방 — 유예 안의 깨운 방은 working 이 아니어도 일하는 중이다
         busy = [k for k, r in here.items() if r["status"] == "working"]
         busy += [
@@ -285,9 +297,14 @@ class Instance:
         ]
         # 유예가 지난 깨운 방은 보내지 않고 끝났다 — 다시 깨우지 않는다(사람이 말을 걸거나 Stop → Start). 나머지는 간다
         ready = [k for k in due if k not in woke and k not in busy]
-        # 한 번에 건 하나 — 일하는 방의 건·단계, 없으면 참가자 일부만 남은 건·단계, 없으면 가장 오래된 건
+        # 한 번에 건 하나 — 일하는 방의 건·단계, 없으면 이미 시작한 건·단계(참가자 일부만 남았거나, 바퀴가 도는 중이다),
+        # 없으면 가장 오래된 건
+        cases = [c for col in view["steps"] for c in col["cases"]]
+        going = {c["n"] for c in cases if c.get("voting") or c.get("round", 1) > 1}
         begun = [
-            k for k in ready if sum(r[:2] == k[:2] for r in ready) < len(models[k[1]])
+            k
+            for k in ready
+            if k[0] in going or sum(r[:2] == k[:2] for r in ready) < len(models[k[1]])
         ]
         now_at = (busy or begun or ready)[:1]
         current = now_at[0][:2] if now_at else None
@@ -298,18 +315,22 @@ class Instance:
             server = models[key[1]][key[2]]["endpoint"]
             if key[:2] == current and server not in servers:
                 servers.add(server)
-                said.append(self.wake_room(key, here.get(key), label(key, models)))
+                title = label(key, models)
+                said.append(self.wake_room(key, here.get(key), title, due[key]))
         if said:
             return "; ".join(said)
         if busy:
             return f"A room is working: {label(busy[0], models)}"
         if woke:
             return f"Ended without sending: {label(min(woke), models)}"
+        picks = [f"#{c['n']} {c['state']}" for c in cases if c.get("pick")]
+        if picks:
+            return f"Waiting for your pick: {picks[0]}"
         if view["need_you"]:
             return f"Waiting for you: {view['need_you']} task(s)"
         return "Nothing to do — add a task"
 
-    def wake_room(self, key: Key, found: dict | None, title: str) -> str:
+    def wake_room(self, key: Key, found: dict | None, title: str, job: str) -> str:
         """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
         "닿지 않는다" 는 정말 닿지 못했을 때만(loop)."""
         case, step, entrant = key
@@ -334,7 +355,8 @@ class Instance:
             # 방이 그 사이 내려갔다 — 다음 바퀴가 보드의 status 로 보고 다시 띄운다
             return f"Could not wake {title}: the room did not answer"
         with self.woke_lock:
-            self.woke[key] = time.monotonic()  # 깨운 때 = 깨우기 요청이 돌아온 때
+            # 깨운 때 = 깨우기 요청이 돌아온 때
+            self.woke[key] = (time.monotonic(), job)
         return f"Woke {title}"
 
     def loop(self, end: Callable[[], None]) -> None:
@@ -393,6 +415,11 @@ WAITING, ENDED = (
     "waiting for your answer",
     "ended without sending",
 )  # 사람이 볼 방의 두 표시(7-2·7-4)
+
+
+def round_of(case: dict) -> str:
+    """투표로 끝나는 단계의 건이 몇째 바퀴인가."""
+    return f"round {case['round']} of {case['rounds']}"
 
 
 def noted_chip(case: dict) -> str:
@@ -730,7 +757,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             size = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(size).decode()
             form = urllib.parse.parse_qs(raw)
-            m = re.fullmatch(r"/case/(\d+)/(send|accept|drop|note)", path)
+            m = re.fullmatch(r"/case/(\d+)/(send|accept|drop|note|pick)", path)
             api = re.fullmatch(r"/api/case/(\d+)/(send|note)", path)
             if path == "/start":
                 inst.switch(True)
