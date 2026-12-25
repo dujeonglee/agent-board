@@ -630,3 +630,19 @@ def test_the_flow_says_what_waits_for_the_person_while_a_room_works(
         assert page.count(">waiting for you</span>") == 1
     finally:
         serve.close()
+
+
+def test_a_room_that_ended_is_said_while_another_works(
+    bench: Voting, board: RoomBoard
+) -> None:
+    """A·C 가 내지 않고 끝나 B 가 깨어난 동안의 문장 — 끝난 방이 여럿이면 일하는 방처럼 첫 하나를 말한다."""
+    done = bench.new()
+    bench.round(done, "AAA")
+    bench.as_("build/A", done, "send", "you", bench.note(bench.tmp / "f", "ok"))
+    bench.new("# Second")
+    serve = Serve(bench)
+    try:
+        serve.wait_until(lambda: len(_wakes(board)) == 3, "three wakes", 40)
+        serve.wait_for("A room is working: #2 design B · Waiting for you: 1 task(s)", 8)
+    finally:
+        serve.close()
