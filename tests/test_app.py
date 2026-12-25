@@ -1090,8 +1090,8 @@ class TestVersionApi:
 
 
 class TestOpenAndTabs:
-    """방 열기와 같은 주소의 탭들 — 다른 탭이 열리면 숨어 있던 탭은 스트림을 놓고(v1.62.0), 이 글의 방 탭이 이미
-    있으면 그 탭을 다시 쓴다. 동작은 실브라우저 시험(tests/browser/test_tab_release.py · test_dashboard.py)이 본다."""
+    """방 열기와 같은 주소의 탭들 — 다른 탭이 열리면 숨어 있던 보드 탭은 스트림을 놓고(v1.62.0), 이 글의 방 탭이
+    이미 있으면 그 탭을 다시 쓴다. 동작은 실브라우저 시험(tests/browser/test_tab_release.py · test_dashboard.py)이 본다."""
 
     def test_a_hidden_tab_lets_go_and_nothing_counts_tabs(self, tmp_path):
         _, _, c = _client(tmp_path)
