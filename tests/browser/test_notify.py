@@ -223,6 +223,20 @@ def test_a_room_that_waits_has_not_finished(board, page):
     assert _shown(page, 1)[0]["body"] == "Finished"
 
 
+@pytest.mark.parametrize(
+    "count, body", [(0, "Finished"), (1, "Finished"), (2, "Finished")]
+)
+def test_finished_with_background_jobs(board, page, count, body):
+    page.add_init_script(QUICK_FINISH)
+    pid = board.seed_post(topic="room", status={"busy": True})
+    _open(board, page)
+    _bell_on(page)
+    page.evaluate(HIDE, True)
+    jobs = [{"id": i + 1, "command": "sleep 600"} for i in range(count)]
+    _set(board, pid, jobs={"count": count, "list": jobs})  # 작업은 끝남을 미루지 않는다
+    assert _shown(page, 1)[0]["body"] == body
+
+
 def test_a_browser_that_refuses_to_notify_keeps_the_board_working(board, page):
     page.add_init_script(  # Android Chrome — 권한은 주지만 만들 때 던진다
         "window.Notification = class {"
