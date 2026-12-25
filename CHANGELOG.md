@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.63.0] - 2026-12-25
+
+> **admin 의 모델 화면이 `supports_grammar` 가 쓰이지 않는 방언을 보인다.** agent-cli v10.193.0 이상에서 보인다 — 그
+> 미만이면 전과 같은 화면이고, 올리는 순서는 상관없다.
+
+### Changed
+
+- 서버가 호출을 파싱하는 방언(`native_fc`)에는 디코딩 문법이 없어 `supports_grammar` 가 쓰이지 않는데, 화면은 쓰이는
+  값처럼 보였다. 이제 모델 편집 폼에서 그런 방언을 고르면 칸이 흐려지고 아래에 `Not used with native_fc — the server
+  parses tool calls` 가 보이며, 모델 표의 grammar 칸은 `–` 와 같은 툴팁이다. 값은 지우지 않고 그대로 저장한다 — 방언을
+  바꾸면 다시 쓰인다.
+
 ## [1.62.2] - 2026-12-25
 
 > **보드가 바쁠 때 있는 글이 없다고 읽히거나 다른 글과 섞이지 않는다 (Python 3.12 이상).** `board.db` 와 agent-cli 는
