@@ -153,3 +153,41 @@ def test_add_a_model_and_remove_it_again(board, browser):
     page.click("button[data-act='review']")
     page.wait_for_selector("#confirm .decide", timeout=8000)
     assert "write: model B removed" in page.locator("#confirm").inner_text()
+
+
+def test_change_how_a_step_ends(board, browser):
+    _setup(board)
+    line = {"endpoint": "home", "model": "m", "thinking": "off"}
+    flow = json.loads(json.dumps(FLOW))
+    angled = {**line, "angle": "What could break"}
+    flow["steps"][0].update(models=[line, angled], ends="merge")
+    (board.cfg.flows_root / "t" / "flow.json").write_text(json.dumps(flow))
+    page = _open(board, browser)
+    page.fill("textarea[data-k='prompt']", "Write it again.")
+    page.check("input[data-ends][value='vote']")
+    assert page.input_value("textarea[data-k='prompt']") == "Write it again."
+    page.fill("input[data-rounds]", "4")
+    page.click("button[data-act='review']")
+    page.wait_for_selector("#confirm .decide", timeout=8000)
+    confirm = page.locator("#confirm").inner_text()
+    said = "write: B angle edited, ends by merge → vote, prompt edited"
+    assert said in confirm
+    assert page.locator("[data-angle]").count() == 0
+    page.fill("input[data-rounds]", "3")  # 확인이 낡았다
+    assert page.locator("#confirm").inner_text() == ""
+    page.click("button[data-act='review']")
+    page.wait_for_selector("#confirm .decide", timeout=8000)
+    page.route(
+        lambda url: "/f/t/?saved=" in url,
+        lambda route: route.fulfill(body="the flow screen"),
+    )
+    page.click("button[data-act='save']")
+    page.wait_for_url(lambda url: url.endswith("/f/t/?saved=0"), timeout=8000)
+    first = _flow(board)["steps"][0]
+    assert (first["ends"], first["rounds"]) == ("vote", 3)
+    assert first["models"] == [line, line]
+    page = _open(board, browser)
+    page.fill("input[data-rounds]", "2")
+    page.click("button[data-act='review']")
+    page.wait_for_selector("#confirm .decide", timeout=8000)
+    assert "write: rounds 3 → 2" in page.locator("#confirm").inner_text()

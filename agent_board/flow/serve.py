@@ -3,11 +3,11 @@
 
 한 프로세스가 둘을 함께 돈다.
 - 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
-  단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 아직 보내지 않았고 그 서버에서 일하는 방이 없는
+  단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 지금 낼 것이 남았고(결과, 또는 표) 그 서버에서 일하는 방이 없는
   것을 서버마다 하나씩 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
   한 번에 방 하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`, 새 일 `POST /task`,
-  사람의 결정 `POST /case/<n>/send|accept|drop|note`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
+  사람의 결정 `POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
   바깥의 검토자는 JSON 으로: `GET /api/case/<n>`, `POST /api/case/<n>/send|note` — 판정은 폼과 같은 `decide` 하나,
   승인·버림은 `/api/` 에 없다(사람의 버튼으로만).
   보드가 `/f/<이름>/…` 를 이리로 넘긴다(앞을 떼고) — 화면의 링크·폼 주소는 `--base-path` 를 단다.
@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,8 +44,6 @@ from agent_board.flow.definition import (
     HUMAN,
     entrants,
     from_party,
-    is_note,
-    is_part,
     party,
     picture,
     room_title,
@@ -61,6 +60,7 @@ from agent_board.flow.dispatch import (
     rooms,
 )
 from agent_board.flow.look import page
+from agent_board.flow.rounds import BALLOT, NOTE, PART, kind, voted_for
 from agent_board.flow_env import PRESETS_DIR
 from agent_board.request_origin import (
     ALLOWED_HOSTS_ENV,
@@ -105,8 +105,9 @@ class Instance:
         self.stop_note = ""  # Stop 이 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
         self.wake = threading.Event()
         # 이 인스턴스가 깨운 방 → 깨운 때(monotonic). 메모리에만 — 인스턴스가 다시 뜨면 한 번 더 깨운다.
-        # 그 참가자가 보냈거나 건이 그 단계를 떠나면 지우고, Start 는 모두 지운다(명세 7-4)
-        self.woke: dict[Key, float] = {}
+        # 그때의 할 일(`flow next` 의 말)도 함께 둔다 — 그 일을 마쳤거나 건이 그 단계를 떠나면 지우고, Start 는 모두
+        # 지운다(명세 7-4). 투표에서는 마지막 결과를 낸 방에 곧바로 다음 일(표)이 생긴다: 말이 다르면 다른 일이다
+        self.woke: dict[Key, tuple[float, str]] = {}
         self.woke_lock = (
             threading.Lock()
         )  # 바퀴(지움·더함)와 Start(모두 지움)가 함께 고친다
@@ -127,8 +128,8 @@ class Instance:
         (문자열) → 그 방의 글 id(여럿이면 첫 참가자의 것), ``entrants`` 는 모델이 여럿인 단계의 건 번호 → 참가자마다 지금
         무엇을 하는가의 한 줄.
 
-        답을 기다리는 방(7-2)이 먼저다. 끝난 방(7-4)은 이 인스턴스가 깨웠고, 유예가 지났고, working 이 아니고, 아직 보내지
-        않은 방이다."""
+        답을 기다리는 방(7-2)이 먼저다. 끝난 방(7-4)은 이 인스턴스가 지금 할 일로 깨웠고, 유예가 지났고, working 이 아니고, 아직
+        내지 않은 방이다."""
         now = time.monotonic()
         with self.woke_lock:
             woke = dict(self.woke)
@@ -138,11 +139,18 @@ class Instance:
             models = entrants(col)
             for c in col["cases"]:
                 n, doing = c["n"], {}
+                if c.get("pick"):  # 방이 할 일은 없다 — 사람을 기다린다(칩)
+                    continue
                 for e in models:
                     key = (n, col["name"], e)
-                    r, at = room_at.get(key), woke.get(key)
+                    r = room_at.get(key)
+                    at, job = woke.get(key, (None, ""))
+                    if c.get("next", job) != job:
+                        at = (
+                            None  # 앞의 일로 깨웠다 — 지금 할 일로는 아직 깨우지 않았다
+                        )
                     if e in c.get("sent", []):
-                        doing[e] = "sent"
+                        doing[e] = "voted" if c.get("voting") else "sent"
                     elif r and r.get("awaiting_input"):
                         doing[e] = WAITING
                         waiting.setdefault(str(n), r["post_id"])
@@ -161,7 +169,14 @@ class Instance:
                     doing.setdefault(
                         e, f"waiting for {server}" if server in busy else "waiting"
                     )
-                said[str(n)] = " · ".join(f"{e} {doing[e]}" for e in models)
+                line = [f"{e} {doing[e]}" for e in models]
+                if "round" in c:
+                    line = [
+                        f"round {c['round']} of {c['rounds']}",
+                        *(["voting"] if c["voting"] else []),
+                        *line,
+                    ]
+                said[str(n)] = " · ".join(line)
         return {"waiting": waiting, "ended": ended, "entrants": said}
 
     def state(self) -> dict:
@@ -198,18 +213,18 @@ class Instance:
         )
 
     def decide(self, n: int, verb: str, note: str = "", to: str = "") -> str | None:
-        """사람의 결정 하나(send·accept·drop·note) — 화면의 폼과 `/api/` 가 함께 쓰는 판정. 거절이면 그 문장.
+        """사람의 결정 하나(send·accept·drop·note·pick) — 화면의 폼과 `/api/` 가 함께 쓰는 판정. 거절이면 그 문장.
 
-        Accept 는 글을 받지 않고, 그 밖의 결정은 사유가 글이 된다(비면 거절). 닫힌 건의 방이 일하고 있으면 Drop 뒤에
-        멈춘다(Stop 과 같은 요청). 의견(note)은 건을 움직이지 않는다 — 뒤처리가 없다."""
-        args = [verb, *([to] if verb == "send" and to else [])]
-        if verb == "accept":
-            return self.human(*args, case=n)
-        if not note.strip():
+        Accept 와 Pick(``to`` 는 고른 참가자)은 글을 받지 않고, 그 밖의 결정은 사유가 글이 된다(비면 거절). Drop 과 Pick 은
+        모델 단계의 건도 옮긴다 — 건이 떠난 단계의 일하던 방을 멈춘다(Stop 과 같은 요청). 의견(note)은 건을 움직이지 않는다 —
+        뒤처리가 없다."""
+        args = [verb, *([to] if verb in ("send", "pick") and to else [])]
+        bare = verb in ("accept", "pick")
+        if not bare and not note.strip():
             return "Write a reason first."
-        refused = self.human(*args, note=note, case=n)
-        if refused is None and verb == "drop":
-            self.stop_rooms(n)
+        refused = self.human(*args, note="" if bare else note, case=n)
+        if refused is None and verb in ("drop", "pick"):
+            self.stop_rooms(n, self.engine("view-case", case=n)["state"])
         return refused
 
     def switch(self, on: bool) -> None:
@@ -224,14 +239,17 @@ class Instance:
             started.unlink(missing_ok=True)
         self.wake.set()
 
-    def stop_rooms(self, case: int | None = None) -> list[str]:
-        """일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 요청) — ``case`` 를 주면 그 건의 방만. 못 한 것의 문장들."""
+    def stop_rooms(self, case: int | None = None, now_at: str = "") -> list[str]:
+        """일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 요청) — ``case`` 를 주면 그 건의 방 가운데 건이 지금 있는 ``now_at`` 이
+        아닌 단계의 것만(바퀴가 벌써 그 방을 깨웠을 수 있다). 못 한 것의 문장들."""
         failed = []
         try:
             working = [
                 r
                 for r in rooms(self.board, self.name)
-                if r["status"] == "working" and case in (None, r["case"])
+                if r["status"] == "working"
+                and case in (None, r["case"])
+                and r["step"] != now_at
             ]
         except OSError:
             return ["the board was not reachable to stop the rooms"]
@@ -249,9 +267,22 @@ class Instance:
 
     # ── 배차 바퀴 ──
     def lap(self) -> str:
+        """한 바퀴 → 그 문장: 지금 도는 것과 사람을 기다리는 것을 함께(` · `)."""
         view = self.engine("view")
         if not view["running"]:
             return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
+        cases = [c for col in view["steps"] for c in col["cases"]]
+        picks = [f"#{c['n']} {c['state']}" for c in cases if c.get("pick")]
+        yours = view["need_you"] - len(picks)
+        said = [
+            *self.dispatch(view),
+            *([f"Waiting for your pick: {', '.join(picks)}"] if picks else []),
+            *([f"Waiting for you: {yours} task(s)"] if yours else []),
+        ]
+        return " · ".join(said) or "Nothing to do — add a task"
+
+    def dispatch(self, view: dict) -> list[str]:
+        """방을 지우고 깨운다 → 문장들: 한 일이나 도는 것, 내지 않고 끝난 방(없으면 빈 목록)."""
         # 단계 → 그 참가자들(사람 단계는 없음)
         models = {col["name"]: entrants(col) for col in view["steps"]}
         open_cases = {c["n"] for col in view["steps"] for c in col["cases"]}
@@ -265,18 +296,18 @@ class Instance:
         # 답을 기다리는 방은 깨우지 않고, 그동안 아무 방도 새로 깨우지 않는다 — 그 방의 status 가 무엇이든
         asking = [k for k, r in here.items() if r.get("awaiting_input")]
         if asking:
-            return f"Waiting for your answer: {label(asking[0], models)}"
-        # 모델 단계의 차례인 건의, 아직 보내지 않은 참가자 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛 단계로
-        # 보지 않게). 오래된 건부터
-        due: list[Key] = []
+            return [f"Waiting for your answer: {label(asking[0], models)}"]
+        # 모델 단계의 차례인 건의, 지금 낼 것이 남은 참가자 → 할 일 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛
+        # 단계로 보지 않게). 오래된 건부터
+        due: dict[Key, str] = {}
         for row in command(self.name, "todo").stdout.splitlines():
-            n, who = row.split(" ", 2)[:2]
-            due.append((int(n), *from_party(who)))
+            n, who, job = row.split(" ", 2)
+            due[(int(n), *from_party(who))] = job
         now = time.monotonic()
         with self.woke_lock:
-            # 보냈거나 건이 그 단계를 떠났으면 기억을 지운다
-            self.woke = {k: at for k, at in self.woke.items() if k in due}
-            woke = dict(self.woke)
+            # 그 일을 마쳤거나 건이 그 단계를 떠났으면 기억을 지운다
+            self.woke = {k: w for k, w in self.woke.items() if due.get(k) == w[1]}
+            woke = {k: at for k, (at, _job) in self.woke.items()}
         # 일하는 방 — 유예 안의 깨운 방은 working 이 아니어도 일하는 중이다
         busy = [k for k, r in here.items() if r["status"] == "working"]
         busy += [
@@ -286,9 +317,14 @@ class Instance:
         ]
         # 유예가 지난 깨운 방은 보내지 않고 끝났다 — 다시 깨우지 않는다(사람이 말을 걸거나 Stop → Start). 나머지는 간다
         ready = [k for k in due if k not in woke and k not in busy]
-        # 한 번에 건 하나 — 일하는 방의 건·단계, 없으면 참가자 일부만 남은 건·단계, 없으면 가장 오래된 건
+        # 한 번에 건 하나 — 일하는 방의 건·단계, 없으면 이미 시작한 건·단계(참가자 일부만 남았거나, 바퀴가 도는 중이다),
+        # 없으면 가장 오래된 건
+        cases = [c for col in view["steps"] for c in col["cases"]]
+        going = {c["n"] for c in cases if c.get("voting") or c.get("round", 1) > 1}
         begun = [
-            k for k in ready if sum(r[:2] == k[:2] for r in ready) < len(models[k[1]])
+            k
+            for k in ready
+            if k[0] in going or sum(r[:2] == k[:2] for r in ready) < len(models[k[1]])
         ]
         now_at = (busy or begun or ready)[:1]
         current = now_at[0][:2] if now_at else None
@@ -299,18 +335,17 @@ class Instance:
             server = models[key[1]][key[2]]["endpoint"]
             if key[:2] == current and server not in servers:
                 servers.add(server)
-                said.append(self.wake_room(key, here.get(key), label(key, models)))
-        if said:
-            return "; ".join(said)
-        if busy:
-            return f"A room is working: {label(busy[0], models)}"
-        if woke:
-            return f"Ended without sending: {label(min(woke), models)}"
-        if view["need_you"]:
-            return f"Waiting for you: {view['need_you']} task(s)"
-        return "Nothing to do — add a task"
+                title = label(key, models)
+                said.append(self.wake_room(key, here.get(key), title, due[key]))
+        if busy and not said:
+            said = [f"A room is working: {label(busy[0], models)}"]
+        ended = [k for k in woke if k not in busy]
+        return [
+            *(["; ".join(said)] if said else []),
+            *([f"Ended without sending: {label(min(ended), models)}"] if ended else []),
+        ]
 
-    def wake_room(self, key: Key, found: dict | None, title: str) -> str:
+    def wake_room(self, key: Key, found: dict | None, title: str, job: str) -> str:
         """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
         "닿지 않는다" 는 정말 닿지 못했을 때만(loop)."""
         case, step, entrant = key
@@ -335,7 +370,8 @@ class Instance:
             # 방이 그 사이 내려갔다 — 다음 바퀴가 보드의 status 로 보고 다시 띄운다
             return f"Could not wake {title}: the room did not answer"
         with self.woke_lock:
-            self.woke[key] = time.monotonic()  # 깨운 때 = 깨우기 요청이 돌아온 때
+            # 깨운 때 = 깨우기 요청이 돌아온 때
+            self.woke[key] = (time.monotonic(), job)
         return f"Woke {title}"
 
     def loop(self, end: Callable[[], None]) -> None:
@@ -394,6 +430,15 @@ WAITING, ENDED = (
     "waiting for your answer",
     "ended without sending",
 )  # 사람이 볼 방의 두 표시(7-2·7-4)
+
+
+def your_turn_chip(case: dict, step: dict) -> str:
+    """사람을 기다리는 건의 칩 — 사람 단계에 있거나, 결과를 골라야 한다."""
+    if case.get("pick"):
+        return " <span class='chip you'>waiting for your pick</span>"
+    if step.get("by") == HUMAN:
+        return " <span class='chip you'>waiting for you</span>"
+    return ""
 
 
 def noted_chip(case: dict) -> str:
@@ -490,11 +535,12 @@ def flow_page(
         f"{stopped}</div></form></section>"
     )
 
-    def items(cases: list[dict]) -> str:
+    def items(cases: list[dict], step: dict) -> str:
         return (
             "".join(
                 f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(first(c['title'], 34))}</a>"
                 + noted_chip(c)
+                + your_turn_chip(c, step)
                 + room_link(s["waiting"].get(str(c["n"])), WAITING)
                 + room_link(s["ended"].get(str(c["n"])), ENDED)
                 + entrants_line(s["entrants"].get(str(c["n"])))
@@ -510,9 +556,9 @@ def flow_page(
         mark = " <span class='chip you'>you</span>" if you else ""
         cols += (
             f"<div class='col{' you' if you else ''}'><h2>{escape(st['name'])}{mark}</h2>"
-            f"<ul>{items(st['cases'])}</ul></div>"
+            f"<ul>{items(st['cases'], st)}</ul></div>"
         )
-    cols += f"<div class='col'><h2>done</h2><ul>{items(s['done'])}</ul></div>"
+    cols += f"<div class='col'><h2>done</h2><ul>{items(s['done'], {})}</ul></div>"
     notes = "".join(
         f"<div class='note'><b>{i}. {escape(st['name'])}</b> <span class='mute'>"
         f"{escape(done_by(st))} · sends to {escape(', '.join(st['to']) or 'the end')}</span>"
@@ -584,16 +630,23 @@ def case_page(
         for e, m in entrants(s).items()
     }
     chip = "done" if c["closed"] else state
+    votes = c.get("votes", [])
+    asking = [v for v in votes if v["now"] and v["now"]["stuck"]]
+    picks = asking[0]["results"] if asking else []
     head = (
-        f"<div class='bar'><h1>Task {n}</h1><span class='chip{' you' if c['human'] else ''}'>"
+        f"<div class='bar'><h1>Task {n}</h1><span class='chip{' you' if c['human'] or picks else ''}'>"
         f"{escape(chip)}</span>{noted_chip(c)}{mark}</div>"
+        f"{outcome_line(c, votes)}"
         f"{entrants_line(seen['entrants'].get(str(n)))}"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
         decision = "<section><p class='mute'>This task is done.</p></section>"
     else:
-        buttons = ""
+        buttons = "".join(
+            f"<button formaction='{base}/case/{n}/pick' name='to' value='{who}'>Pick {who}</button>"
+            for who in picks
+        )
         if c["accept"]:
             buttons += f"<button class='primary' formaction='{base}/case/{n}/accept'>Accept</button>"
         buttons += "".join(
@@ -613,6 +666,12 @@ def case_page(
             if c["human"]
             else f"<p class='mute' style='margin:0'>Not your turn — this task is at <b>{escape(state)}</b>.</p>"
         )
+        if picks:
+            why = "Reason (needed for every button but Pick)"
+            turn = (
+                "<p style='margin:0'>No unanimous vote after "
+                f"{plural(asking[0]['now']['round'])} — pick the result that goes on.</p>"
+            )
         decision = (
             f"<section><h2>Your decision</h2>{turn}<form class='decide' method='post'>"
             f"<textarea name='note' placeholder='{why}'>{escape(reason)}</textarea>"
@@ -625,16 +684,118 @@ def case_page(
         )
         or "<p class='mute'>Nothing yet.</p>"
     )
-    body = head + decision + f"<section><h2>Written so far</h2>{written}</section>"
+    tables = "".join(votes_section(v) for v in votes if v["results"])
+    body = (
+        head
+        + decision
+        + tables
+        + f"<section><h2>Written so far</h2>{written}</section>"
+    )
     return page(f"Task {n}", crumbs(name, base, n), body, REFRESH)
 
 
+def plural(rounds_: int) -> str:
+    return f"{rounds_} round{'' if rounds_ == 1 else 's'}"
+
+
+def outcome(v: dict) -> str | None:
+    """투표 단계 하나가 어떻게 되었는가(또는 지금 어떤가)의 한 문장 — 표를 다 하기 전에 버린 건은 할 말이 없다."""
+    now, n = v["now"], len(v["rounds"])
+    if v["recommended"]:
+        total = len(v["results"])
+        return (
+            f"Vote finished in round {n} — Recommended: {v['recommended']} "
+            f"({total} of {total})."
+        )
+    if v["picked"]:
+        full = len(v["rounds"][-1]) == len(v["results"])
+        ended = "ended without agreement after" if full else "was ended in"
+        return f"Vote {ended} round {n} — you picked {v['picked']}."
+    if now is None:
+        return None
+    if now["stuck"]:
+        return f"No agreement after {plural(now['round'])} — waiting for your pick."
+    doing = "voting" if now["voting"] else "revising" if now["round"] > 1 else "working"
+    return f"Round {now['round']} of {now['rounds']} — {doing}."
+
+
+def outcome_line(c: dict, votes: list[dict]) -> str:
+    """건 화면 맨 위 — 투표가 어떻게 되었고 건이 사람을 기다리는가. 투표 단계가 여럿이면 문장 앞에 그 단계."""
+    said = [(v["step"], outcome(v)) for v in votes]
+    lines = [f"{s}: {o}" if len(votes) > 1 else o for s, o in said if o]
+    if lines and c["human"]:
+        lines.append(f"Waiting for you at {c['state']}.")
+    return f"<p class='sentence'>{escape(' '.join(lines))}</p>" if lines else ""
+
+
+def round_results(v: dict) -> list[str]:
+    """표를 다 낸 바퀴마다 결과 한 줄 — 갈렸으면 표가 어떻게 나뉘었고 그다음이 무엇이었나."""
+    out = []
+    for i, votes in enumerate(v["rounds"], 1):
+        if len(votes) < len(v["results"]):
+            continue
+        got = sorted(Counter(votes.values()).values(), reverse=True)
+        if len(got) == 1:
+            out.append(
+                f"Round {i}: {got[0]} of {got[0]} for {next(iter(votes.values()))}"
+            )
+            continue
+        then = ""
+        if i < len(v["rounds"]) or (v["now"] and not v["now"]["stuck"]):
+            then = f" → round {i + 1}"
+        elif v["picked"] or v["now"]:
+            then = " → your pick"
+        out.append(f"Round {i}: split {'–'.join(map(str, got))}{then}")
+    return out
+
+
+def votes_section(v: dict) -> str:
+    """투표 단계 하나의 표 — 결과마다 마지막 득표(몰표면 `Recommended`), 바퀴마다 누가 누구에게, 그리고 근거: 마지막 표의
+    글을 쓴 그대로."""
+    names = v["results"]
+    if v["tally"]:
+        tally = " · ".join(
+            f"<b>{who}</b> {got} of {len(names)}"
+            + (
+                " <span class='chip run'>Recommended</span>"
+                if who == v["recommended"]
+                else ""
+            )
+            for who, got in v["tally"].items()
+        )
+    else:
+        tally = "<span class='mute'>No votes yet.</span>"
+    heads = "".join(f"<th>Round {i}</th>" for i in range(1, len(v["rounds"]) + 1))
+    rows = "".join(
+        f"<tr><th>{who}</th>"
+        + "".join(f"<td>{r.get(who, '—')}</td>" for r in v["rounds"])
+        + "</tr>"
+        for who in names
+    )
+    said = "".join(
+        f"<div class='note'><b>{who} said:</b><pre>{escape(text)}</pre></div>"
+        for who, text in v["said"].items()
+    )
+    return (
+        f"<section><h2>Votes at {escape(v['step'])}</h2><p style='margin:0'>{tally}</p>"
+        "<div style='overflow-x:auto'><table class='votes'><thead><tr><th>Model</th>"
+        f"{heads}</tr></thead><tbody>{rows}</tbody></table></div>"
+        + "".join(
+            f"<div class='mute' style='font-size:13px'>{line}</div>"
+            for line in round_results(v)
+        )
+        + f"{said}</section>"
+    )
+
+
 def written_head(e: dict, angles: dict[str, str]) -> str:
-    """`Written so far` 의 사건 머리 — 의견은 그 자리(`note at <state>`), 참가자의 글은 그 이름과 관점, 그 밖에는 떠난 곳
+    """`Written so far` 의 사건 머리 — 의견은 그 자리(`note at <state>`), 참가자의 결과는 그 이름과 관점, 표는 누구에게, 그 밖에는 떠난 곳
     → 간 곳."""
-    if is_part(e):
+    if kind(e) == PART:
         return f"<b>{escape(e['by'])}</b> <span class='mute'>{escape(angles.get(e['by'], ''))}</span>"
-    if is_note(e):
+    if kind(e) == BALLOT:
+        return f"<b>{escape(e['by'])}</b> <span class='mute'>votes for {voted_for(e)}</span>"
+    if kind(e) == NOTE:
         return f"<b>note</b> <span class='mute'>at {escape(e['to_state'])}</span>"
     return f"<b>{escape(e['from_state'])}</b> <span class='mute'>→ {escape(e['to_state'])}</span>"
 
@@ -731,7 +892,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             size = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(size).decode()
             form = urllib.parse.parse_qs(raw)
-            m = re.fullmatch(r"/case/(\d+)/(send|accept|drop|note)", path)
+            m = re.fullmatch(r"/case/(\d+)/(send|accept|drop|note|pick)", path)
             api = re.fullmatch(r"/api/case/(\d+)/(send|note)", path)
             if path == "/start":
                 inst.switch(True)

@@ -1,5 +1,6 @@
 // 흐름의 모델 단계가 쓰는 모델 줄(`models`)의 칸 — 새 흐름 화면(flow-new.js)과 흐름 고치기 화면(flow-modify.js)이 함께 쓴다.
-// 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·관점(angle)·빼기와 끝내는 법(`ends`)이 붙는다.
+// 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·빼기와 끝내는 법(`ends` — 머지면 줄마다 관점 `angle`, 투표면 바퀴의 상한 `rounds`)이
+// 붙는다.
 // 고를 수 있는 것은 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처 /api/endpoints·/api/models), 기본은 보드의 기본
 // 서버의 기본 모델.
 window.FlowPick = (function () {
@@ -42,6 +43,11 @@ window.FlowPick = (function () {
   }
   const entrant = (k) => String.fromCharCode(65 + k); // definition.entrants 와 같은 이름
 
+  const ROUNDS = 10; // definition.ROUNDS — 바퀴의 상한이자 기본값
+  function ends(s, i, value, label) {
+    return `<label><input type="radio" name="ends-${i}" data-ends data-step="${i}" value="${value}"${s.ends === value ? " checked" : ""}>${label}</label>`;
+  }
+
   // 단계 i 의 모델 줄들과 `+ Add model`
   function picker(s, i) {
     const several = s.models.length > 1;
@@ -54,8 +60,10 @@ window.FlowPick = (function () {
         `<select data-pick="${i}" ${at(k)} style="width:auto;flex:1 1 200px;min-width:0">${options(m)}</select>` +
         `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-think="${i}" ${at(k)}${m.thinking === "on" ? " checked" : ""}>Thinking</span></label>` +
         (several
-          ? `<button data-model-del ${at(k)} aria-label="Remove model ${entrant(k)}">✕</button>` +
-            `<input type="text" data-angle ${at(k)} style="flex:1 1 100%" value="${esc(m.angle || "")}" aria-label="Angle for ${entrant(k)}" placeholder="Angle — what ${entrant(k)} looks for">`
+          ? `<button data-model-del ${at(k)} aria-label="Remove model ${entrant(k)}">✕</button>`
+          : "") +
+        (s.ends === "merge"
+          ? `<input type="text" data-angle ${at(k)} style="flex:1 1 100%" value="${esc(m.angle || "")}" aria-label="Angle for ${entrant(k)}" placeholder="Angle — what ${entrant(k)} looks for">`
           : "") +
         "</div>"
     );
@@ -63,7 +71,12 @@ window.FlowPick = (function () {
       lines.join("") +
       `<div class="btns"><button data-model-add data-step="${i}"${s.models.length >= 26 ? " disabled" : ""}>+ Add model</button>` +
       (several
-        ? '<span style="font-size:13px">Ends by: Merge</span><span class="mute" style="font-size:12px">Each model sends its own text; when every one has sent, all of it goes on together.</span>'
+        ? `<span style="font-size:13px">Ends by: ${ends(s, i, "merge", "Merge")} ${ends(s, i, "vote", "Vote")}</span>` +
+          (s.ends === "vote"
+            ? `<label style="font-size:13px">Rounds <input type="number" data-rounds data-step="${i}" min="1" max="${ROUNDS}" value="${esc(s.rounds ?? ROUNDS)}" style="width:56px"></label>` +
+              '<span class="mute" style="font-size:12px">Each round runs every model twice.</span>' +
+              '<span class="mute" style="font-size:12px">In a round every model sends its result, then votes; when every vote is for the same result, that one goes on.</span>'
+            : '<span class="mute" style="font-size:12px">Each model sends its own text; when every one has sent, all of it goes on together.</span>')
         : "") +
       "</div>"
     );
@@ -85,13 +98,16 @@ window.FlowPick = (function () {
       s.models.push({ endpoint, model, thinking });
     } else if (t.dataset.modelDel !== undefined) {
       s.models.splice(+t.dataset.line, 1);
+    } else if (t.dataset.ends !== undefined) {
+      s.ends = t.value;
+    } else if (t.dataset.rounds !== undefined) {
+      s.rounds = Number(t.value);
     }
-    // 모델이 하나면 끝내는 법도 관점도 없다
-    if (s.models.length > 1) s.ends = "merge";
-    else {
-      delete s.ends;
-      s.models.forEach((x) => delete x.angle);
-    }
+    // 모델이 하나면 끝내는 법이 없다. 관점은 머지에만, 바퀴는 투표에만 있다
+    if (s.models.length > 1) s.ends = s.ends || "merge";
+    else delete s.ends;
+    if (s.ends !== "merge") s.models.forEach((x) => delete x.angle);
+    if (s.ends !== "vote") delete s.rounds;
   }
 
   return { esc, load, pickList, options, picker, edit, entrant, def: () => DEFAULT };

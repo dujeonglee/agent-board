@@ -372,3 +372,63 @@ def test_a_draft_written_before_1_65_opens_and_says_what_is_missing(board, brows
     assert page.input_value("textarea[data-s='0'][data-k='prompt']") == "Write."
     page.click("button[data-model-add][data-step='0']")
     assert _wait(lambda: not page.locator("#create").is_disabled())
+
+
+# ── 투표로 끝나는 단계 (v1.66.0) ──
+
+
+def test_a_step_can_end_by_vote(board, browser):
+    page = _open(board, browser)
+    page.fill("input[data-f='name']", "look")
+    page.fill("input[data-s='0'][data-k='name']", "design")
+    page.fill("textarea[data-s='0'][data-k='prompt']", "Design it.")
+    step = page.locator("#draft .step").first
+    page.click("button[data-model-add][data-step='0']")
+    assert step.locator("[data-rounds]").count() == 0
+    page.fill("input[data-angle][data-line='1']", "What could break")
+    assert _wait(lambda: "angle" in _saved(board)["steps"][0]["models"][-1])
+    page.check("input[data-ends][data-step='0'][value='vote']")
+    assert "Each round runs every model twice." in step.inner_text()
+    assert page.input_value("input[data-rounds]") == "10"
+    assert _wait(lambda: _saved(board)["steps"][0].get("ends") == "vote")
+    # 관점은 머지에만 있다 — 칸도, 저장되는 정의에도 없다
+    assert step.locator("[data-angle]").count() == 0
+    assert all("angle" not in m for m in _saved(board)["steps"][0]["models"])
+    assert "rounds" not in _saved(board)["steps"][0]  # 안 적으면 10
+    page.fill("input[data-rounds]", "0")
+    said = "Step 1 (design) needs rounds from 1 to 10."
+    assert _wait(lambda: page.locator("#check").inner_text() == said)
+    page.fill("input[data-rounds]", "4")
+    assert _wait(lambda: _saved(board)["steps"][0].get("rounds") == 4)
+    assert _wait(lambda: not page.locator("#create").is_disabled())
+    assert "2 models · vote" in page.locator("#pic").inner_text()
+    page.reload(wait_until="load")
+    page.wait_for_selector("input[data-rounds]", timeout=8000)
+    assert page.input_value("input[data-rounds]") == "4"
+    assert page.is_checked("input[data-ends][value='vote']")
+    # 머지로 돌아가거나 모델이 하나가 되면 바퀴도 없다
+    page.check("input[data-ends][data-step='0'][value='merge']")
+    assert _wait(lambda: _saved(board)["steps"][0].get("ends") == "merge")
+    assert step.locator("[data-angle]").count() == 2
+    assert "rounds" not in _saved(board)["steps"][0]
+    page.check("input[data-ends][data-step='0'][value='vote']")
+    page.fill("input[data-rounds]", "3")
+    page.click("button[data-model-del][data-line='1']")
+    assert _wait(lambda: "ends" not in _saved(board)["steps"][0])
+    assert "rounds" not in _saved(board)["steps"][0]
+
+
+def test_a_preset_brings_how_a_step_ends(board, browser):
+    folder = board.cfg.flows_root / ".presets"
+    folder.mkdir(parents=True)
+    line = {"thinking": "off"}
+    design = {"name": "design", "by": "model", "models": [line, line], "to": []}
+    design.update(ends="vote", rounds=5, prompt="Design it.")
+    you = {"name": "you", "by": "human", "to": []}
+    (folder / "pair.json").write_text(json.dumps({"steps": [design, you]}))
+    page = _start_screen(board, browser)
+    page.locator(".preset", has_text="pair").locator("button").first.click()
+    page.wait_for_selector("input[data-rounds]", timeout=8000)
+    assert page.input_value("input[data-rounds]") == "5"
+    assert _wait(lambda: _saved(board)["steps"][0]["rounds"] == 5)
+    assert _saved(board)["steps"][0]["ends"] == "vote"

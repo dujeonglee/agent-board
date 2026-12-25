@@ -59,6 +59,8 @@ input[type=text] { font:inherit; color:var(--fg); background:var(--panel); borde
 .err { color:var(--bad); font-size:13px; }
 .note { border-left:3px solid var(--line); padding:2px 0 2px 10px; margin:8px 0; }
 .note b { font-size:13px; }
+.votes { border-collapse:collapse; margin:6px 0; font-size:13px; }
+.votes th, .votes td { border-bottom:1px solid var(--line); padding:3px 14px 3px 0; text-align:left; }
 details { border-top:1px solid var(--line); padding:5px 0; }
 details summary { cursor:pointer; font-size:13px; }
 button:disabled { opacity:.45; cursor:default; border-color:var(--line); }

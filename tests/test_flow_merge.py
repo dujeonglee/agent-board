@@ -127,11 +127,11 @@ LINE = {"endpoint": "e", "model": "m"}
         ),
         (
             flow_with(0, ends=None),
-            "Step 1 (analyze) has several models, so its ends is merge.",
+            "Step 1 (analyze) has several models, so its ends is merge or vote.",
         ),
         (
-            flow_with(0, ends="vote"),
-            "Step 1 (analyze) has several models, so its ends is merge.",
+            flow_with(0, ends="pick"),
+            "Step 1 (analyze) has several models, so its ends is merge or vote.",
         ),
         (
             flow_with(0, to=["fix", "you"]),

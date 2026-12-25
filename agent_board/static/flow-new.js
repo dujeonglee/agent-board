@@ -5,7 +5,7 @@
   "use strict";
   const $root = document.getElementById("draft");
   // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, models: [{endpoint, model, thinking,
-  // angle}], ends, prompt, to}]} 에
+  // angle}], ends, rounds, prompt, to}]} 에
   // 초안에만 있는 writer(프롬프트를 쓰는 모델 {endpoint, model, thinking}) 하나 — Create 가 흐름에 옮기지 않는다
   let D = null;
   // 서버·모델 고르기는 흐름 고치기 화면과 함께 쓴다(flow-pick.js) — 기본 서버·모델은 FlowPick.def()
@@ -19,7 +19,7 @@
   let timer = null;
   let saving = Promise.resolve();
   function body() {
-    // 사람 단계에는 모델 줄·프롬프트가 없다(`ends` 는 모델이 여럿일 때만 있다)
+    // 사람 단계에는 모델 줄·프롬프트가 없다(`ends` 는 모델이 여럿일 때, `rounds` 는 투표일 때만 있다)
     return {
       name: D.name,
       rules: D.rules,
@@ -27,7 +27,7 @@
       steps: D.steps.map((s) =>
         s.by === "human"
           ? { name: s.name, by: "human", to: s.to }
-          : { name: s.name, by: "model", models: s.models, ends: s.ends, prompt: s.prompt, to: s.to }
+          : { name: s.name, by: "model", models: s.models, ends: s.ends, rounds: s.rounds, prompt: s.prompt, to: s.to }
       ),
     };
   }
@@ -184,7 +184,7 @@
   // ── 고침 ──
   document.addEventListener("input", (e) => {
     const t = e.target;
-    if (t.dataset.angle !== undefined) {
+    if (t.dataset.angle !== undefined || t.dataset.rounds !== undefined) {
       edit(D.steps, t);
     } else if (t.dataset.f) {
       D[t.dataset.f] = t.value;
@@ -213,7 +213,7 @@
       const j = s.to.indexOf(t.value);
       if (t.checked && j < 0) s.to.push(t.value);
       if (!t.checked && j >= 0) s.to.splice(j, 1);
-    } else if (t.dataset.pick || t.dataset.think) {
+    } else if (t.dataset.pick || t.dataset.think || t.dataset.ends !== undefined) {
       edit(D.steps, t);
     } else if (t.dataset.writer !== undefined) {
       const c = pickList(D.writer)[+t.value];
@@ -409,6 +409,7 @@
               by: "model",
               models: s.models.map((m) => ({ ...m, ...DEFAULT, thinking: m.thinking || "off" })),
               ends: s.ends,
+              rounds: s.rounds,
               prompt: s.prompt || "",
               to: s.to || [],
             }

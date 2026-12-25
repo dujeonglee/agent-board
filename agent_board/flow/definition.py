@@ -4,8 +4,9 @@
 `prompt` 와 `models`. 흐름에는 `name` 과, 모든 단계의 지침 끝에 붙는 `rules`(없어도 된다).
 
 `models` 는 그 단계를 하는 모델의 목록(하나 이상)이고 한 줄이 `endpoint`·`model`·`thinking`·`angle`(그 모델이 볼 관점,
-없어도 된다)이다. 줄 하나가 **참가자** 하나 — 이름은 자리 순서로 `A`·`B`·`C`… 다. 모델이 둘 이상이면 같은 일을 저마다 하고
-`ends` 가 끝내는 법을 말한다: `"merge"` = 모두 보내면 그 글이 전부 다음 단계로 간다(갈 곳은 하나).
+없어도 된다 — 투표로 끝나는 단계에는 둘 수 없다: 저마다 다른 기준으로 보면 표가 모이지 않는다)이다. 줄 하나가 **참가자** 하나 — 이름은 자리 순서로 `A`·`B`·`C`… 다. 모델이 둘 이상이면 같은 일을 저마다 하고
+`ends` 가 끝내는 법을 말한다(갈 곳은 하나): `"merge"` = 모두 보내면 그 글이 전부 다음 단계로 간다. `"vote"` = 모두 결과를
+내고 모두 표를 내기를 되풀이해, 모든 표가 간 결과 하나가 다음 단계로 간다 — `rounds` 는 그 바퀴의 상한(1~10, 없으면 10).
 
 규칙 하나: 단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다 — `to` 가 비면 바로 아래 단계 하나,
 마지막 단계의 빈 `to` 는 "보낼 곳 없음"(사람이 Accept 로 닫는다).
@@ -20,7 +21,9 @@ from agent_board.flow_env import NAME
 
 FLOW_FILE = "flow.json"  # 흐름의 폴더에 이 파일이 있으면 흐름이다
 MODEL, HUMAN, CLOSED = "model", "human", "closed"  # 단계를 누가 하는가 / 닫힌 건의 상태
-MERGE = "merge"  # 모델이 여럿인 단계를 끝내는 법(`ends`) — 모두 보내면 전부 다음으로
+# 모델이 여럿인 단계를 끝내는 법(`ends`) — 보낸 것이 전부 다음으로 / 모든 표가 간 결과 하나가 다음으로
+MERGE, VOTE = "merge", "vote"
+ROUNDS = 10  # 투표 바퀴의 상한(`rounds`)의 가장 큰 값이자 기본값
 RESERVED = (HUMAN, CLOSED)  # 단계 이름으로 쓸 수 없다 — 사람의 이름이자 닫힌 상태
 
 
@@ -85,13 +88,29 @@ def _models_problem(step: dict) -> str | None:
     for name, m in zip(ascii_uppercase, models, strict=False):
         if not isinstance(m, dict) or not m.get("endpoint") or not m.get("model"):
             return f"needs a server and a model{f' for {name}' if several else ''}."
-    if not several:
-        return "has one model, so it has no ends." if "ends" in step else None
-    if step.get("ends") != MERGE:
-        return f"has several models, so its ends is {MERGE}."
-    if isinstance(step.get("to"), list) and len(step["to"]) > 1:
-        return "merges what its models send, so it sends to one step."
+    ends = step.get("ends")
+    if several and ends not in (MERGE, VOTE):
+        return f"has several models, so its ends is {MERGE} or {VOTE}."
+    if not several and "ends" in step:
+        return "has one model, so it has no ends."
+    if "rounds" in step:
+        if ends != VOTE:
+            return "does not end by vote, so it has no rounds."
+        if type(step["rounds"]) is not int or not 1 <= step["rounds"] <= ROUNDS:
+            return f"needs rounds from 1 to {ROUNDS}."
+    if ends == VOTE and any(str(m.get("angle") or "").strip() for m in models):
+        return "ends by vote, so its models take no angle."
+    if several and isinstance(step.get("to"), list) and len(step["to"]) > 1:
+        does = (
+            "merges what its models send" if ends == MERGE else "passes on one result"
+        )
+        return f"{does}, so it sends to one step."
     return None
+
+
+def limit(step: dict) -> int:
+    """투표로 끝나는 단계의 바퀴 상한 — 적지 않았으면 :data:`ROUNDS`."""
+    return step.get("rounds", ROUNDS)
 
 
 def entrants(step: dict) -> dict[str, dict]:
@@ -116,32 +135,6 @@ def room_title(room: dict, step: dict) -> str:
     return name if len(step["models"]) == 1 else f"{name} {room['entrant']}"
 
 
-def is_note(event: dict) -> bool:
-    """의견 사건인가 — 장부의 사건 이름이 `"<상태> note"` 다(단계 이름에는 빈칸이 없다)."""
-    return event["name"].rsplit(" ", 1)[-1] == "note"
-
-
-def is_part(event: dict) -> bool:
-    """여러 모델의 단계에서 참가자 하나가 보낸 글인가 — `"<상태> part"`."""
-    return event["name"].rsplit(" ", 1)[-1] == "part"
-
-
-def visit(events: list[dict]) -> list[dict]:
-    """이번 방문의 사건 — 건을 지금 단계로 데려온(마지막으로 움직인) 사건 뒤의 것(의견과 참가자의 글)."""
-    moves = [i for i, e in enumerate(events) if moved(e)]
-    return events[moves[-1] + 1 :] if moves else events
-
-
-def moved(event: dict) -> bool:
-    """건을 움직인 사건인가 — 의견과 참가자의 글은 떠난 곳과 간 곳이 같다."""
-    return event["from_state"] != event["to_state"]
-
-
-def sent(events: list[dict]) -> set[str]:
-    """이번 방문에 글을 보낸 참가자들의 이름(:func:`party`)."""
-    return {e["by"] for e in visit(events) if is_part(e)}
-
-
 def destinations(steps: list[dict], i: int) -> list[str]:
     """단계 i 의 갈 곳 — `to`, 비면 바로 아래 단계 하나, 마지막 단계면 없음."""
     to = steps[i].get("to") or []
@@ -152,7 +145,7 @@ def destinations(steps: list[dict], i: int) -> list[str]:
 
 def picture(steps: list[dict]) -> str:
     """단계를 왼쪽부터 차례로, 갈 곳마다 화살표 — 다음 단계는 직선, 앞으로 건너뛰기는 위쪽 곡선, 뒤로는 아래쪽 점선.
-    모델이 여럿인 단계는 이름 밑에 `3 models · merge`. 초안 화면과 흐름 화면이 같은 이 그림을 쓴다(시안의 `pic`)."""
+    모델이 여럿인 단계는 이름 밑에 `3 models · merge`(또는 `vote`). 초안 화면과 흐름 화면이 같은 이 그림을 쓴다(시안의 `pic`)."""
     n = len(steps)
     width = n * 140 + 10
     names = [s.get("name", "") for s in steps]

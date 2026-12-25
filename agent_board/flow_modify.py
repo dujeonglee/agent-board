@@ -2,12 +2,12 @@
 
 규칙 하나: **흐름은 멈춰 있을 때만 고칠 수 있고, 저장은 그 흐름의 모든 방을 새 정의에 맞춘다.**
 
-- 고칠 수 있는 것: 모델 단계의 ``models``(줄마다 서버·모델·사고·관점, 줄을 더하고 뺄 수 있다)·``ends``·``prompt`` 와 흐름의
+- 고칠 수 있는 것: 모델 단계의 ``models``(줄마다 서버·모델·사고·관점, 줄을 더하고 뺄 수 있다)·``ends``·``rounds``·``prompt`` 와 흐름의
   ``rules``. 단계의 수·순서·
   ``name``·``by``·``to`` 와 흐름의 ``name`` 은 받은 정의에서 지금 것과 다르면 거절한다(화면에 칸이 없어도 여기서 지킨다).
   저장하는 것은 지금의 정의에 고칠 수 있는 칸만 옮긴 것이다 — 그 밖의 열쇠는 그대로 남는다.
 - 판정: 멈춰 있나(배차 스위치 ``state/started`` 가 없나 — 엔진의 ``view`` 가 보는 같은 파일) → 구조 → 정의의 판정
-  (``definition.problem``) → 건이 있는 단계의 모델 수가 그대로인가 → 모델 단계마다 서버·모델이 실제로 있나(방을 만들 때의 판정 ``model_problem`` — 부르는 쪽이 넘긴다).
+  (``definition.problem``) → 건이 있는 단계의 모델 수와 끝내는 법이 그대로인가 → 모델 단계마다 서버·모델이 실제로 있나(방을 만들 때의 판정 ``model_problem`` — 부르는 쪽이 넘긴다).
 - 맞추기(보드가 한다 — 글의 저장값과 방을 내리는 일이 보드의 것이다): 방마다 ``STEP.md`` 를 그 참가자의 지금 글
   (``flow step-text``)로 다시 쓰고, 글에 저장된 서버·모델·사고가 그 모델 줄의 값과 다르면(:func:`differs`) 방을 내린 뒤
   저장값을 바꾼다. 옛 정의와 새 정의를 견주지 않는다 — 무엇이 바뀌었나를 기억하지 않는다. 줄이 빠져 참가자가 없어진 방은
@@ -28,13 +28,13 @@ from pathlib import Path
 
 from agent_board import osdep
 from agent_board.config import Config
-from agent_board.flow.definition import FLOW_FILE, MODEL, problem
+from agent_board.flow.definition import FLOW_FILE, MODEL, limit, problem
 from agent_board.flow_env import CASE_ENV, ENTRANT_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
 
-EDITABLE = ("models", "ends", "prompt")  # 모델 단계에서 고칠 수 있는 칸
+EDITABLE = ("models", "ends", "rounds", "prompt")  # 모델 단계에서 고칠 수 있는 칸
 RUNNING = "The flow is running. Stop it to save these changes."
 FIXED = (
-    "Only the models (server, model, thinking, angle), prompts and rules can change here. "
+    "Only the models (server, model, thinking, angle), how several models end, prompts and rules can change here. "
     "To change the steps, make a new flow."
 )
 
@@ -87,29 +87,30 @@ def merged(current: dict, new) -> dict:
     return out
 
 
-def _same_count_where_a_task_is(
+def _same_party_where_a_task_is(
     config: Config, name: str, current: dict, flow: dict
 ) -> None:
-    """건이 있는 단계의 모델 수는 바꿀 수 없다 — 참가자의 이름은 자리 순서이고, 그 방문에 이미 보낸 글은 그 이름으로 적혀
-    있다(빼면 남은 글의 주인이 바뀌거나 모두 보낸 채로 건이 멈춘다)."""
-    changed = [
-        (n, now["name"])
-        for n, (was, now) in enumerate(
-            zip(current["steps"], flow["steps"], strict=True), 1
-        )
-        if len(was.get("models", [])) != len(now.get("models", []))
-    ]
+    """건이 있는 단계의 모델 수와 끝내는 법은 바꿀 수 없다 — 참가자의 이름은 자리 순서이고, 그 방문에 이미 낸 것은 그 이름과
+    그 바퀴로 읽힌다(바꾸면 낸 것의 주인이나 때가 바뀌거나, 모두 낸 채로 건이 멈춘다)."""
+    changed = []
+    for n, (was, now) in enumerate(
+        zip(current["steps"], flow["steps"], strict=True), 1
+    ):
+        if len(was.get("models", [])) != len(now.get("models", [])):
+            changed.append((n, now["name"], "Add or remove models"))
+        elif (was.get("ends"), limit(was)) != (now.get("ends"), limit(now)):
+            changed.append((n, now["name"], "Change how it ends"))
     if not changed:
         return
     cases = {
         s["name"]: s["cases"]
         for s in json.loads(_engine(config, name, "view"))["steps"]
     }
-    for n, step in changed:
+    for n, step, what in changed:
         if cases[step]:
             raise ModifyProblem(
                 f"Step {n} ({step}): task #{cases[step][0]['n']} is at this step. "
-                "Add or remove models when it has moved on."
+                f"{what} when it has moved on."
             )
 
 
@@ -128,7 +129,7 @@ def check(
     why = problem(flow)
     if why:
         raise ModifyProblem(why)
-    _same_count_where_a_task_is(config, name, current, flow)
+    _same_party_where_a_task_is(config, name, current, flow)
     for n, s in enumerate(flow["steps"], 1):
         if s["by"] == MODEL:
             for m in s["models"]:

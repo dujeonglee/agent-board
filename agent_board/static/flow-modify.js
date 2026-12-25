@@ -1,5 +1,5 @@
 // 흐름 고치기 화면 (v1.61.0) — 멈춘 흐름의 flow.json 을 그 자리에서. 고칠 수 있는 것은 모델 단계의 모델 줄(서버·모델·
-// 사고·관점, 더하고 빼기)·프롬프트와 흐름의 rules 뿐이고, 단계의 이름·갈 곳은 읽기만 한다(구조 칸이 없다 — 저장도 구조가 다르면 거절한다).
+// 사고·관점, 더하고 빼기)·끝내는 법·프롬프트와 흐름의 rules 뿐이고, 단계의 이름·갈 곳은 읽기만 한다(구조 칸이 없다 — 저장도 구조가 다르면 거절한다).
 // Review changes → 저장 전 확인(바뀌는 것, 다시 뜰 방 — POST /api/flows/<이름>/preview, 쓰지 않는다) → Save
 // (POST /f/<이름>/modify) → 멈춘 흐름 화면. 거절은 한 문장으로, 적던 내용은 칸에 남는다.
 (function () {
@@ -21,7 +21,7 @@
   function render() {
     let h =
       `<div class="bar"><h1>Modify ${esc(NAME)}</h1><span class="chip ${RUNNING ? "run" : "stop"}">${RUNNING ? "Running" : "Stopped"}</span></div>` +
-      '<p class="mute" style="margin:0 0 8px">You can change each step\'s models (server, model, thinking, angle) and prompt, and the rules. ' +
+      '<p class="mute" style="margin:0 0 8px">You can change each step\'s models (server, model, thinking, angle), how several models end, the prompt, and the rules. ' +
       "To change the steps themselves, make a new flow.</p>" +
       '<section><div class="steps">';
     F.steps.forEach((s, i) => {
@@ -47,7 +47,8 @@
   }
 
   // 단계마다 바뀐 것 — "server a → b", "model a → b", "thinking off → on", "prompt edited"; 모델이 여럿이면 참가자의 이름을
-  // 앞에 달고, 더하거나 뺀 줄은 "model C added"·"model C removed"; 그리고 "rules edited"
+  // 앞에 달고, 더하거나 뺀 줄은 "model C added"·"model C removed", 끝내는 법은 "ends by
+  // merge → vote"·"rounds 10 → 4"; 그리고 "rules edited"
   function changes() {
     const out = [];
     F.steps.forEach((s, i) => {
@@ -67,6 +68,8 @@
           if ((now.angle || "") !== (was.angle || "")) what.push(`${who}angle edited`);
         }
       }
+      if (s.ends && o.ends && s.ends !== o.ends) what.push(`ends by ${o.ends} → ${s.ends}`);
+      if (s.ends === "vote" && o.ends === "vote" && s.rounds !== o.rounds) what.push(`rounds ${o.rounds ?? 10} → ${s.rounds}`);
       if ((s.prompt || "") !== (o.prompt || "")) what.push("prompt edited");
       if (what.length) out.push(`${s.name}: ${what.join(", ")}`);
     });
@@ -139,7 +142,7 @@
   // ── 고침 ── 적던 것이 바뀌면 열린 확인은 낡았다 — 닫는다
   document.addEventListener("input", (e) => {
     const t = e.target;
-    if (t.dataset.angle !== undefined) edit(F.steps, t);
+    if (t.dataset.angle !== undefined || t.dataset.rounds !== undefined) edit(F.steps, t);
     else if (t.dataset.k) F.steps[+t.dataset.s][t.dataset.k] = t.value;
     else if (t.dataset.f) F[t.dataset.f] = t.value;
     else return;
@@ -147,8 +150,9 @@
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
-    if (!t.dataset.pick && !t.dataset.think) return;
+    if (!t.dataset.pick && !t.dataset.think && t.dataset.ends === undefined) return;
     edit(F.steps, t);
+    if (t.dataset.ends !== undefined) return render();
     hideConfirm();
   });
   document.addEventListener("click", async (e) => {
