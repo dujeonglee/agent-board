@@ -247,3 +247,39 @@ class TestRunLoop:
             assert msg["post"]["post_id"] == post.post_id
         finally:
             task.cancel()
+
+
+class TestScanFailure:
+    """스캔이 실패해도 루프는 돈다."""
+
+    @staticmethod
+    async def _run_scans(live, results):
+        """스캔이 차례로 ``results`` 를 낸다(예외면 던진다) — 다 돌 때까지 루프를 돌린다."""
+        left = list(results)
+        done = asyncio.Event()
+
+        def scan():
+            if not left:
+                live_loop.call_soon_threadsafe(done.set)
+                return []
+            result = left.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        live_loop = asyncio.get_running_loop()
+        live._scan = scan
+        live._interval = 0.001
+        task = asyncio.create_task(live.run())
+        try:
+            await asyncio.wait_for(done.wait(), timeout=5)
+        finally:
+            task.cancel()
+
+    @pytest.mark.asyncio
+    async def test_a_failed_scan_leaves_no_trace(self, tmp_path, caplog):
+        _, _, live = _live(tmp_path)
+        q = live.subscribe()
+        await self._run_scans(live, [ValueError("x"), [{"type": "after"}]])
+        assert q.get_nowait() == {"type": "after"}  # 루프는 계속 돈다
+        assert caplog.records == []
