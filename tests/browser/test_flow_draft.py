@@ -54,9 +54,7 @@ def test_a_new_draft_starts_with_a_model_step_and_your_step(board, browser):
             {
                 "name": "",
                 "by": "model",
-                "endpoint": "home",
-                "model": "m",
-                "thinking": "off",
+                "models": [{"endpoint": "home", "model": "m", "thinking": "off"}],
                 "prompt": "",
                 "to": [],
             },
@@ -121,7 +119,7 @@ def test_add_move_and_remove_steps_keep_the_picture_and_the_file_in_step(
     page.check("input[data-think='1']")
     page.click("button[data-act='add']")
     assert _wait(lambda: len(_saved(board)["steps"]) == 4)
-    assert _saved(board)["steps"][2]["thinking"] == "on"
+    assert _saved(board)["steps"][2]["models"][0]["thinking"] == "on"
     # 옮기기: 2 번째(critique)를 위로 → research 를 첫 자리에서 밀어낸다
     page.click("button[data-mv='1'][data-d='-1']")
     assert _wait(
@@ -272,7 +270,8 @@ def test_a_preset_starts_the_draft_and_creates_the_flow(board, browser):
         "decide",
     ]
     model_steps = [s for s in saved["steps"] if s["by"] == "model"]
-    assert all((s["endpoint"], s["model"]) == ("home", "m") for s in model_steps)
+    lines = [m for s in model_steps for m in s["models"]]
+    assert all((m["endpoint"], m["model"]) == ("home", "m") for m in lines)
     assert "description" not in saved
     assert (
         page.input_value("textarea[data-s='0'][data-k='prompt']")
@@ -295,7 +294,7 @@ def test_my_preset_can_be_deleted_from_the_start_screen(board, browser):
                     {
                         "name": "a",
                         "by": "model",
-                        "thinking": "off",
+                        "models": [{"thinking": "off"}],
                         "prompt": "do it",
                         "to": [],
                     },
@@ -310,3 +309,66 @@ def test_my_preset_can_be_deleted_from_the_start_screen(board, browser):
     row.locator("button[data-act='delete-preset']").click()
     assert _wait(lambda: page.locator(".preset", has_text="mine").count() == 0)
     assert not (board.cfg.flows_root / ".presets" / "mine.json").exists()
+
+
+# ── 모델이 여럿인 단계 (v1.65.0) ──
+
+
+def test_add_and_remove_models_at_a_step(board, browser):
+    page = _open(board, browser)
+    page.fill("input[data-f='name']", "look")
+    page.fill("input[data-s='0'][data-k='name']", "analyze")
+    page.fill("textarea[data-s='0'][data-k='prompt']", "Read the code.")
+    step = page.locator("#draft .step").first
+    # 하나면 지금과 같다 — 이름도, 빼기도, 관점도, 끝내는 법도 없다
+    assert step.locator("[data-angle], [data-model-del]").count() == 0
+    assert "Ends by" not in step.inner_text()
+    line = {"endpoint": "home", "model": "m", "thinking": "off"}
+    page.check("input[data-think='0'][data-line='0']")
+    page.click("button[data-model-add][data-step='0']")
+    page.click("button[data-model-add][data-step='0']")
+    assert "Ends by: Merge" in step.inner_text()
+    page.uncheck("input[data-think='0'][data-line='1']")
+    page.fill("input[data-angle][data-line='0']", "Where the bug is")
+    page.fill("input[data-angle][data-line='2']", "Which tests are missing")
+    want = [
+        {**line, "thinking": "on", "angle": "Where the bug is"},
+        line,
+        {**line, "thinking": "on", "angle": "Which tests are missing"},
+    ]
+    assert _wait(lambda: _saved(board)["steps"][0]["models"] == want)
+    assert _saved(board)["steps"][0]["ends"] == "merge"
+    assert _wait(lambda: "3 models · merge" in page.locator("#pic").inner_text())
+    assert _wait(lambda: not page.locator("#create").is_disabled())
+    # B 를 빼면 C 가 B 가 된다(자리 순서)
+    page.click("button[data-model-del][data-line='1']")
+    assert _wait(lambda: _saved(board)["steps"][0]["models"] == [want[0], want[2]])
+    second = page.locator("input[data-angle][data-line='1']")
+    assert second.get_attribute("aria-label") == "Angle for B"
+    assert second.input_value() == "Which tests are missing"
+    # 하나만 남으면 끝내는 법과 관점이 없다
+    page.click("button[data-model-del][data-line='1']")
+    assert _wait(
+        lambda: _saved(board)["steps"][0]["models"] == [{**line, "thinking": "on"}]
+    )
+    assert "ends" not in _saved(board)["steps"][0]
+    assert _wait(lambda: "models · " not in page.locator("#pic").inner_text())
+
+
+def test_a_draft_written_before_1_65_opens_and_says_what_is_missing(board, browser):
+    folder = board.cfg.flows_root / ".draft"
+    folder.mkdir(parents=True)
+    step = {"name": "write", "by": "model", "prompt": "Write.", "to": []}
+    old = {**step, "endpoint": "home", "model": "m", "thinking": "off"}
+    you = {"name": "you", "by": "human", "to": []}
+    (folder / "flow.json").write_text(
+        json.dumps({"name": "old", "rules": "", "steps": [old, you]})
+    )
+    page = browser.new_context().new_page()
+    page.goto(board.url + "flows/new", wait_until="load")
+    page.wait_for_selector("#draft .step", timeout=8000)
+    said = "Step 1 (write) needs at least one model."
+    assert _wait(lambda: page.locator("#check").inner_text() == said)
+    assert page.input_value("textarea[data-s='0'][data-k='prompt']") == "Write."
+    page.click("button[data-model-add][data-step='0']")
+    assert _wait(lambda: not page.locator("#create").is_disabled())

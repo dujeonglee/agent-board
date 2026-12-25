@@ -17,9 +17,7 @@ FLOW = {
         {
             "name": "write",
             "by": "model",
-            "endpoint": "home",
-            "model": "m",
-            "thinking": "off",
+            "models": [{"endpoint": "home", "model": "m", "thinking": "off"}],
             "prompt": "Write the change.",
             "to": [],
         },
@@ -52,7 +50,7 @@ def _setup(board):
         topic="t #1 write",
         knobs={"model": "m", "thinking": "off"},
         endpoint="home",
-        flow={"name": "t", "step": "write", "case": 1},
+        flow={"name": "t", "step": "write", "entrant": "A", "case": 1},
     )
     board.cfg.workspace_for(post.post_id).mkdir(parents=True)
     return post.post_id
@@ -93,7 +91,7 @@ def test_review_and_save_change_the_flow_and_the_room(board, browser):
     page.click("button[data-act='save']")
     page.wait_for_url(lambda url: url.endswith("/f/t/?saved=1"), timeout=8000)
     saved = _flow(board)
-    assert saved["steps"][0]["thinking"] == "on"
+    assert saved["steps"][0]["models"][0]["thinking"] == "on"
     assert saved["steps"][0]["prompt"] == "Write it again."
     assert board.store.get(post).knobs == {"model": "m", "thinking": "on"}
     step_md = (board.cfg.workspace_for(post) / "STEP.md").read_text()
@@ -126,3 +124,32 @@ def test_nothing_changed_says_so(board, browser):
     page = _open(board, browser)
     page.click("button[data-act='review']")
     assert _wait(lambda: page.locator("#err").inner_text() == "Nothing has changed.")
+
+
+def test_add_a_model_and_remove_it_again(board, browser):
+    _setup(board)
+    page = _open(board, browser)
+    page.fill("textarea[data-k='prompt']", "Write it again.")
+    page.click("button[data-model-add]")
+    page.fill("input[data-angle][data-line='1']", "Which tests are missing")
+    assert page.input_value("textarea[data-k='prompt']") == "Write it again."
+    page.click("button[data-act='review']")
+    page.wait_for_selector("#confirm .decide", timeout=8000)
+    confirm = page.locator("#confirm").inner_text()
+    assert "write: model B added (home · m), prompt edited" in confirm
+    assert "No room needs to restart." in confirm
+    page.route(
+        lambda url: "/f/t/?saved=" in url,
+        lambda route: route.fulfill(body="the flow screen"),
+    )
+    page.click("button[data-act='save']")
+    page.wait_for_url(lambda url: url.endswith("/f/t/?saved=0"), timeout=8000)
+    line = {"endpoint": "home", "model": "m", "thinking": "off"}
+    first = _flow(board)["steps"][0]
+    assert first["models"] == [line, {**line, "angle": "Which tests are missing"}]
+    assert first["ends"] == "merge"
+    page = _open(board, browser)
+    page.click("button[data-model-del][data-line='1']")
+    page.click("button[data-act='review']")
+    page.wait_for_selector("#confirm .decide", timeout=8000)
+    assert "write: model B removed" in page.locator("#confirm").inner_text()
