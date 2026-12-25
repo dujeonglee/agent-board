@@ -8,10 +8,12 @@
   `accept`(사람만, 마지막 단계에서, 건을 닫는다), `drop FILE`(사람만, 어느 상태에서든, 건을 닫는다),
   `note FILE`(사람만, 닫히지 않은 건에 의견 하나 — 건은 그 자리에 있다).
 - 사건 하나 = 명령 하나: `"<상태> send|accept|drop|note"`, 누가(단계 이름 또는 `human`), 어디서 어디로, 글.
-  의견만 떠난 곳과 간 곳이 같다.
+- 모델이 여럿인 단계(`ends: "merge"`)에서는 참가자의 `send` 가 `"<상태> part"` 를 적고(누가 = `<단계>/<참가자>`), 이번
+  방문에 모두 보냈으면 같은 트랜잭션에서 `"<상태> send"` 를 적어 건을 옮긴다. 다 모이기 전에는 서로의 글이 `show` 에 없다.
+- 의견과 참가자의 글은 떠난 곳과 간 곳이 같다.
 - 건은 `send`·`accept`·`drop` 으로만 움직인다. 방의 답을 읽어 처리하는 길은 없다.
 
-흐름 이름·단계·건 번호는 환경 값(`FLOW_NAME`·`FLOW_STEP`·`FLOW_CASE`)에서만 읽는다 — 보드가 흐름의 방을 띄울 때
+흐름 이름·단계·참가자·건 번호는 환경 값(`FLOW_NAME`·`FLOW_STEP`·`FLOW_ENTRANT`·`FLOW_CASE`)에서만 읽는다 — 보드가 흐름의 방을 띄울 때
 넣고, 사람을 대신하는 호출은 `FLOW_STEP=human`.
 """
 
@@ -30,15 +32,28 @@ from agent_board.flow.definition import (
     HUMAN,
     MODEL,
     destinations,
+    entrants,
     is_note,
+    is_part,
+    moved,
+    party,
     problem,
+    sent,
+    visit,
 )
 from agent_board.flow.ledger import Ledger, Moved
-from agent_board.flow_env import CASE_ENV, FLOWS_ENV, NAME_ENV, SHARED_DIR, STEP_ENV
+from agent_board.flow_env import (
+    CASE_ENV,
+    ENTRANT_ENV,
+    FLOWS_ENV,
+    NAME_ENV,
+    SHARED_DIR,
+    STEP_ENV,
+)
 
-COMMON = (
-    Path(__file__).resolve().parent / "common.md"
-)  # 모든 방의 STEP.md 에 붙는 공통 글
+HERE = Path(__file__).resolve().parent
+COMMON = HERE / "common.md"  # 모든 방의 STEP.md 에 붙는 공통 글
+SEVERAL = HERE / "several.md"  # 모델이 여럿인 단계의 방에만 더 붙는 글
 
 
 def die(msg: str) -> None:
@@ -71,6 +86,12 @@ SHARED = (
 ACTOR = os.environ.get(STEP_ENV, "")  # 단계 이름(그 단계의 방) 또는 human
 if ACTOR and ACTOR != HUMAN and ACTOR not in STEP:
     die(f"unknown step {ACTOR!r} ({STEP_ENV}); the steps are {', '.join(STEP)}")
+# 모델 단계의 방이면 그 참가자(`A`·`B`…). 모델이 하나인 단계는 없어도 된다 — 그 하나다
+ENTRANT = os.environ.get(ENTRANT_ENV, "")
+MODELS = entrants(STEP[ACTOR]) if ACTOR in STEP and STEP[ACTOR]["by"] == MODEL else {}
+if MODELS and ENTRANT not in MODELS and (ENTRANT or len(MODELS) > 1):
+    die(f"unknown model {ENTRANT!r} ({ENTRANT_ENV}); {ACTOR} has {', '.join(MODELS)}")
+WHO = party(STEP[ACTOR], ENTRANT) if MODELS else ACTOR  # 사건의 `by`
 _case = os.environ.get(CASE_ENV, "")
 if _case and not _case.isdigit():
     die(f"the case number ({CASE_ENV}) is not a number: {_case!r}")
@@ -119,10 +140,34 @@ def case_now() -> dict:
 def record(case: dict, cmd: str, to: str, note: str) -> None:
     n, state = case["n"], case["state"]
     try:
-        LEDGER.record(n, ACTOR, f"{state} {cmd}", state, to, note)
+        with LEDGER.at(n, state):
+            LEDGER.add(n, ACTOR, f"{state} {cmd}", state, to, note)
     except Moved as e:
         die(f"case #{n} became {e} meanwhile; nothing was recorded")
     print(f"case #{n}: {state} {cmd} — now {to}")
+
+
+def record_part(case: dict, to: str, note: str) -> None:
+    """참가자 하나의 글 — 이번 방문에 모두 보냈으면 같은 트랜잭션에서 건을 ``to`` 로 옮긴다(둘이 함께 마지막 글을 보내도
+    `send` 는 한 번이다)."""
+    n, state = case["n"], case["state"]
+    already = f"this room has already sent for case #{n} at {state}"
+    try:
+        with LEDGER.at(n, state):
+            have = sent(LEDGER.events(n))
+            if WHO in have:
+                die(already)
+            LEDGER.add(n, WHO, f"{state} part", state, state, note)
+            last = len(have) + 1 == len(MODELS)
+            if last:
+                said = f"Merged {len(MODELS)} parts."
+                LEDGER.add(n, state, f"{state} send", state, to, said)
+    except Moved as e:
+        die(f"case #{n} became {e} meanwhile; nothing was recorded")
+    if last:
+        print(f"case #{n}: {state} send — now {to}")
+    else:
+        print(f"case #{n}: {state} part — waiting for the other models")
 
 
 def cmd_new(args: list[str]) -> None:
@@ -160,7 +205,11 @@ def cmd_send(args: list[str]) -> None:
         die(
             f"{state} sends to one of: {', '.join(places)} — name it: flow send <step> FILE ({said})"
         )
-    record(case, "send", to, body_of(file))
+    note = body_of(file)
+    if len(MODELS) > 1:
+        record_part(case, to, note)
+    else:
+        record(case, "send", to, note)
 
 
 def cmd_accept(args: list[str]) -> None:
@@ -205,14 +254,14 @@ def cmd_note(args: list[str]) -> None:
 
 
 def noted(events: list[dict]) -> bool:
-    """건이 지금 단계에 온 뒤(마지막으로 움직인 사건 뒤)에 의견이 하나라도 있는가 — 곧 마지막 사건이 의견인가."""
-    return bool(events) and is_note(events[-1])
+    """건이 지금 단계에 온 뒤에 의견이 하나라도 있는가."""
+    return any(is_note(e) for e in visit(events))
 
 
 def line_for(case: dict, events: list[dict]) -> str:
     """`next` 의 한 줄 — 어느 단계, 건, 처음인지, 끝내는 명령."""
     state = case["state"]
-    k = sum(1 for e in events if e["from_state"] == state and not is_note(e))
+    k = sum(1 for e in events if e["from_state"] == state and moved(e))
     when = "first time" if not k else f"back here after {k} earlier time(s)"
     return (
         f"STEP {state} — case #{case['n']} {case['title']}; {when}. "
@@ -228,15 +277,31 @@ def cmd_next(_args) -> None:
             f"NOTHING — case #{case['n']} is {case['state']}; it is not this room's turn. Stop."
         )
         return
-    print(line_for(case, LEDGER.events(case["n"])))
+    events = LEDGER.events(case["n"])
+    if WHO in sent(events):
+        print(
+            f"NOTHING — case #{case['n']} is {case['state']}; this room has sent, "
+            "waiting for the other models. Stop."
+        )
+        return
+    print(line_for(case, events))
 
 
 def cmd_show(_args) -> None:
     """The task and everything written so far (who, from where to where, what)."""
     case = case_now()
+    events = LEDGER.events(case["n"])
+    # 다 모이기 전에는 다른 참가자의 글을 방에 보이지 않는다(사람은 본다) — 한 줄기로 쏠리지 않게
+    hidden = (
+        []
+        if ACTOR == HUMAN
+        else [e["id"] for e in visit(events) if is_part(e) and e["by"] != WHO]
+    )
     print(f"# case #{case['n']} {case['title']}\nnow at: {case['state']}\n")
     print(f"## The task\n{case['body']}")
-    for e in LEDGER.events(case["n"]):
+    for e in events:
+        if e["id"] in hidden:
+            continue
         print(
             f"\n## {e['by']} — {e['name']} ({e['from_state']} → {e['to_state']}, {e['at']})\n{e['note']}"
         )
@@ -251,28 +316,43 @@ def cmd_status(args) -> None:
 
 
 def cmd_todo(_args) -> None:
-    """Open cases at a model step, oldest first: CASE STEP <what next says>."""
+    """Open cases at a model step, oldest first: CASE STEP <what next says>.
+    At a step with several models, one line for each that has not sent: STEP is STEP/A, STEP/B…"""
     for c in LEDGER.cases():
-        who = whose(c["state"])
-        if who and who != HUMAN:
-            print(f"{c['n']} {who} {line_for(c, LEDGER.events(c['n']))}")
+        if whose(c["state"]) in STEP:
+            step = STEP[c["state"]]
+            events = LEDGER.events(c["n"])
+            for name in (party(step, e) for e in entrants(step)):
+                if name not in sent(events):
+                    print(f"{c['n']} {name} {line_for(c, events)}")
+
+
+def line() -> dict:
+    """이 방의 모델 줄(`models` 의 하나)."""
+    return MODELS[ENTRANT] if ENTRANT else next(iter(MODELS.values()))
 
 
 def cmd_step_text(_args) -> None:
-    """이 방의 STEP.md — ① 단계의 프롬프트 ② 명령 표(갈 곳마다 한 줄) ③ 공통 글 ④ 흐름의 rules."""
-    if ACTOR not in STEP or STEP[ACTOR]["by"] != MODEL:
+    """이 방의 STEP.md — ① 단계의 프롬프트 ② 이 모델의 관점(있으면) ③ 명령 표(갈 곳마다 한 줄) ④ 공통 글(여럿이면 한 문단
+    더) ⑤ 흐름의 rules."""
+    if not MODELS:
         die("step-text is for a model step's room (FLOW_STEP)")
+    several = len(MODELS) > 1
     places = goes(ACTOR)
     if len(places) == 1:
-        rows = f"| `flow send FILE` | {places[0]} |"
+        when = ", when every model has sent" if several else ""
+        rows = f"| `flow send FILE` | {places[0]}{when} |"
     else:
         rows = "\n".join(f"| `flow send {p} FILE` | {p} |" for p in places)
+    angle = str(line().get("angle") or "").strip()
     parts = [
         STEP[ACTOR]["prompt"].strip(),
+        *([f"## Your angle\n\n{angle}"] if angle else []),
         "## Your commands\n\n| command | the task then goes to |\n|---|---|\n" + rows,
         Template(COMMON.read_text(encoding="utf-8"))
         .substitute(shared=str(SHARED))
         .strip(),
+        *([SEVERAL.read_text(encoding="utf-8").strip()] if several else []),
     ]
     if str(FLOW.get("rules", "")).strip():
         parts.append("## Rules for every step\n\n" + FLOW["rules"].strip())
@@ -280,10 +360,10 @@ def cmd_step_text(_args) -> None:
 
 
 def cmd_room_settings(_args) -> None:
-    """This step's room settings for the board, on one line: ENDPOINT MODEL THINKING."""
-    if ACTOR not in STEP or STEP[ACTOR]["by"] != MODEL:
+    """This room's settings for the board, on one line: ENDPOINT MODEL THINKING."""
+    if not MODELS:
         die("room-settings is for a model step (FLOW_STEP)")
-    s = STEP[ACTOR]
+    s = line()
     print(f"{s['endpoint']} {s['model']} {s.get('thinking') or 'off'}")
 
 
@@ -295,9 +375,13 @@ def cmd_view(_args) -> None:
     def brief(c: dict) -> dict:
         return {"n": c["n"], "title": c["title"], "state": c["state"]}
 
-    def open_brief(c: dict) -> dict:
+    def open_brief(c: dict, step: dict) -> dict:
         # 의견 칩은 열린 건에만 — 닫힌 건(done)은 쌓이기만 하니 그 사건을 읽지 않는다
-        return {**brief(c), "noted": noted(LEDGER.events(c["n"]))}
+        events = LEDGER.events(c["n"])
+        out = {**brief(c), "noted": noted(events)}
+        if len(step.get("models", [])) > 1:  # 이번 방문에 보낸 참가자들
+            out["sent"] = [e for e in entrants(step) if party(step, e) in sent(events)]
+        return out
 
     view = {
         "name": NAME,
@@ -307,11 +391,11 @@ def cmd_view(_args) -> None:
             {
                 "name": s["name"],
                 "by": s["by"],
-                "endpoint": s.get("endpoint", ""),
-                "model": s.get("model", ""),
+                "models": s.get("models", []),
+                "ends": s.get("ends", ""),
                 "prompt": s.get("prompt", ""),
                 "to": goes(s["name"]),
-                "cases": [open_brief(c) for c in open_ if c["state"] == s["name"]],
+                "cases": [open_brief(c, s) for c in open_ if c["state"] == s["name"]],
             }
             for s in STEPS
         ],

@@ -1,15 +1,18 @@
 """ledger — 흐름의 장부(SQLite). 건(case)과 그 사건(event)을 담는다.
 
 - `cases`: 건 하나에 한 줄. `state` 는 지금 상태(단계 이름, 닫히면 `"closed"`), `title`·`body` 는 사람이 넣은 일.
-- `events`: 덧붙이기만 한다 — 고치거나 지우지 않는다. 사건 하나 = 명령 하나(`"<상태> send|accept|drop"`),
-  누가(`by`: 단계 이름 또는 `human`), 어디서 어디로, 글. 건의 상태는 사건을 적을 때만 바뀐다.
+- `events`: 덧붙이기만 한다 — 고치거나 지우지 않는다. 사건 하나 = 명령 하나(`"<상태> send|accept|drop|note"`),
+  누가(`by`: 단계 이름, 모델이 여럿인 단계의 참가자면 `<단계>/<참가자>`, 또는 `human`), 어디서 어디로, 글. 건의 상태는
+  사건을 적을 때만 바뀐다. 여럿인 단계는 참가자마다 `"<상태> part"`, 모두 보내면 `"<상태> send"` 하나다.
 
-여러 프로세스(방의 `flow`, 인스턴스, 사람)가 같은 파일을 쓴다. 쓰기는 한 트랜잭션에서 "지금 상태가 기대한 것인지"
-를 보고 사건과 상태를 함께 적는다.
+여러 프로세스(방의 `flow`, 인스턴스, 사람)가 같은 파일을 쓴다. 쓰기는 한 트랜잭션(`at`)에서 "지금 상태가 기대한
+것인지" 를 보고 사건(`add`)과 상태를 함께 적는다.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -78,24 +81,28 @@ class Ledger:
         )
         return [dict(r) for r in rows]
 
-    def record(
-        self, n: int, by: str, name: str, from_state: str, to_state: str, note: str
-    ) -> None:
-        """사건 하나를 적고 건을 ``to_state`` 로 옮긴다. 건이 지금 ``from_state`` 가 아니면 아무것도 적지 않고 `Moved`."""
+    @contextmanager
+    def at(self, n: int, state: str) -> Iterator[None]:
+        """건이 ``state`` 에 있는 동안의 쓰기 한 트랜잭션 — 안에서 :meth:`add`. 건이 거기 없으면 `Moved`, 안에서 무엇이든
+        올라오면 아무것도 적지 않는다."""
         self.db.execute("BEGIN IMMEDIATE")
         try:
-            row = self.db.execute(
-                "SELECT state FROM cases WHERE n = ?", (n,)
-            ).fetchone()
-            if row is None or row["state"] != from_state:
-                raise Moved(row["state"] if row else "missing")
-            self.db.execute(
-                "INSERT INTO events (case_n, at, by, name, from_state, to_state, note)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (n, _now(), by, name, from_state, to_state, note),
-            )
-            self.db.execute("UPDATE cases SET state = ? WHERE n = ?", (to_state, n))
+            case = self.case(n)
+            if case is None or case["state"] != state:
+                raise Moved(case["state"] if case else "missing")
+            yield
         except BaseException:
             self.db.execute("ROLLBACK")
             raise
         self.db.execute("COMMIT")
+
+    def add(
+        self, n: int, by: str, name: str, from_state: str, to_state: str, note: str
+    ) -> None:
+        """사건 하나를 적고 건을 ``to_state`` 로 옮긴다 — :meth:`at` 안에서만."""
+        self.db.execute(
+            "INSERT INTO events (case_n, at, by, name, from_state, to_state, note)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (n, _now(), by, name, from_state, to_state, note),
+        )
+        self.db.execute("UPDATE cases SET state = ? WHERE n = ?", (to_state, n))

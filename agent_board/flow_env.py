@@ -1,7 +1,7 @@
 """흐름의 방의 환경(실험 기능) — 보드와 흐름 엔진(`agent_board.flow`)이 함께 쓰는 이름.
 
-보드는 흐름의 방(글에 `flow` 소속이 있는 방)을 띄울 때 환경에 흐름 이름·단계·건 번호(`FLOW_NAME`·`FLOW_STEP`·
-`FLOW_CASE`), 흐름 데이터의 뿌리(`AGENT_BOARD_FLOWS`), 흐름의 공용 폴더(`FLOW_SHARED`), PATH 맨 앞에 `flow` 명령의
+보드는 흐름의 방(글에 `flow` 소속이 있는 방)을 띄울 때 환경에 흐름 이름·단계·참가자·건 번호(`FLOW_NAME`·
+`FLOW_STEP`·`FLOW_ENTRANT`·`FLOW_CASE`), 흐름 데이터의 뿌리(`AGENT_BOARD_FLOWS`), 흐름의 공용 폴더(`FLOW_SHARED`), PATH 맨 앞에 `flow` 명령의
 폴더를 넣는다. 엔진은 같은 이름에서 읽는다.
 """
 
@@ -17,6 +17,9 @@ FLOWS_ENV = (
 )
 NAME_ENV = "FLOW_NAME"  # 흐름의 이름 — `<뿌리>/<이름>/`
 STEP_ENV = "FLOW_STEP"  # 방이 일하는 단계의 이름, 사람을 대신하는 호출은 `human`
+ENTRANT_ENV = (
+    "FLOW_ENTRANT"  # 그 단계의 몇째 모델인가 — `A`·`B`…(`definition.entrants`)
+)
 CASE_ENV = "FLOW_CASE"
 SHARED_ENV = "FLOW_SHARED"  # 흐름의 공용 폴더(절대 경로) — `<뿌리>/<이름>/shared`
 SHARED_DIR = "shared"
@@ -38,13 +41,14 @@ def write_command(bin_dir: Path) -> Path:
 
 
 def room_env(flows_root: Path, bin_dir: Path, flow: dict) -> dict:
-    """흐름의 방이 뜰 때의 환경 — 보드의 환경에 흐름 이름·단계·건 번호, 데이터의 뿌리, 공용 폴더, `flow` 명령의 폴더
+    """흐름의 방이 뜰 때의 환경 — 보드의 환경에 흐름 이름·단계·참가자·건 번호, 데이터의 뿌리, 공용 폴더, `flow` 명령의 폴더
     (PATH 맨 앞)를 더한다."""
     return {
         **os.environ,
         FLOWS_ENV: str(flows_root),
         NAME_ENV: flow["name"],
         STEP_ENV: flow["step"],
+        ENTRANT_ENV: flow["entrant"],
         CASE_ENV: str(flow["case"]),
         SHARED_ENV: str(flows_root / flow["name"] / SHARED_DIR),
         "PATH": f"{write_command(bin_dir)}{os.pathsep}{os.environ.get('PATH', '')}",
