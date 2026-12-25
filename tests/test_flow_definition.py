@@ -51,11 +51,18 @@ def test_the_test_flow_has_no_problem() -> None:
         (flow_with(s2_by="robot"), "Step 2 (review) is done by a model or by you."),
         (flow_with(s1_by="human"), "The first step is done by a model."),
         (
-            flow_with(s4_by="model", s4_prompt="p", s4_endpoint="e", s4_model="m"),
+            flow_with(
+                s4_by="model",
+                s4_prompt="p",
+                s4_models=[{"endpoint": "e", "model": "m"}],
+            ),
             "The last step is done by you.",
         ),
         (flow_with(s2_prompt=" "), "Step 2 (review) needs a prompt."),
-        (flow_with(s2_model=""), "Step 2 (review) needs a server and a model."),
+        (
+            flow_with(s2_models=[{"endpoint": "local", "model": ""}]),
+            "Step 2 (review) needs a server and a model.",
+        ),
         (flow_with(s2_to="write"), "Step 2 (review): sends-to is a list of steps."),
         (
             flow_with(s2_to=["review"]),

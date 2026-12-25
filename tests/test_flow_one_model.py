@@ -18,11 +18,11 @@ from agent_board.flow.definition import picture
 
 def served(endpoint: str, model: str, thinking: str) -> dict:
     """모델 단계의 서버·모델·사고 — 정의에 적는 모양."""
-    return {"endpoint": endpoint, "model": model, "thinking": thinking}
+    return {"models": [{"endpoint": endpoint, "model": model, "thinking": thinking}]}
 
 
 # `flow view` 의 단계에서 정의를 그대로 옮긴 칸 — 정의의 모양을 따라 바뀐다
-DEFINED = {"endpoint", "model"}
+DEFINED = {"models", "ends"}
 
 FLOW = {
     "name": "t",
