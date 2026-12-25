@@ -380,7 +380,10 @@
       row.timer = setTimeout(() => {
         row.timer = null;
         row.worked = false;
-        notify(row.p, "finished", "Finished");
+        // 백그라운드 작업(카드의 🧵 칩)은 끝남을 미루지 않는다 — 남아 있으면 본문이 말한다
+        const jobs = row.p.jobs ? row.p.jobs.count : 0;
+        const still = jobs ? ` · ${jobs} ${jobs === 1 ? "job" : "jobs"} still running` : "";
+        notify(row.p, "finished", "Finished" + still);
       }, FINISHED_AFTER_MS);
     }
     showTitle();

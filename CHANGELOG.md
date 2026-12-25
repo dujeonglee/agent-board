@@ -11,7 +11,8 @@
 - 헤더의 🔔 를 켜면, 보드 탭을 보고 있지 않을 때 방이 답을 기다리기 시작하거나(`Needs your reply`) 일하던 방이 끝나고
   5초가 지나면(`Finished`) 브라우저 알림이 뜬다. 기본은 꺼짐이고 브라우저마다 기억한다. 브라우저가 HTTPS 와 localhost 에서만
   허락하므로 평문 LAN 주소에서는 제목의 숫자만 된다. 보드가 방의 상태를 두 번 읽는 사이에 시작하고 끝난 짧은 런은
-  `Finished` 를 내지 않는다.
+  `Finished` 를 내지 않는다. 백그라운드 작업은 `Finished` 를 미루지 않고, 남아 있으면 본문이 수를 말한다
+  (`Finished · 2 jobs still running`).
 
 ### Changed
 

@@ -224,7 +224,12 @@ def test_a_room_that_waits_has_not_finished(board, page):
 
 
 @pytest.mark.parametrize(
-    "count, body", [(0, "Finished"), (1, "Finished"), (2, "Finished")]
+    "count, body",
+    [
+        (0, "Finished"),
+        (1, "Finished · 1 job still running"),
+        (2, "Finished · 2 jobs still running"),
+    ],
 )
 def test_finished_with_background_jobs(board, page, count, body):
     page.add_init_script(QUICK_FINISH)
