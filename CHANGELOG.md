@@ -2,14 +2,14 @@
 
 ## [1.62.2] - 2026-12-25
 
-> **Posts no longer go missing or get mixed up when the board is busy on Python 3.12 or later.** `board.db` and agent-cli
-> are unchanged.
+> **보드가 바쁠 때 있는 글이 없다고 읽히거나 다른 글과 섞이지 않는다 (Python 3.12 이상).** `board.db` 와 agent-cli 는
+> 바뀌지 않는다.
 
 ### Fixed
 
-- The board shares one SQLite connection between its threads. On Python 3.12 or later, a query from one thread could land
-  in the middle of another thread's read, so an existing post read as missing, another post came back in its place, or
-  the call failed with `InterfaceError`. Every `Store` call now finishes its query, read and commit under one lock.
+- 보드는 SQLite 연결 하나를 여러 스레드가 함께 쓴다. Python 3.12 이상에서는 한 스레드가 읽는 도중에 다른 스레드의 질의가
+  끼어들어, 있는 글이 없다고 읽히거나 다른 글이 대신 오거나 `InterfaceError` 가 났다. 이제 `Store` 의 호출은 모두 락 하나
+  안에서 실행·읽기·커밋을 끝낸다. 복제가 "글이 지워졌다"로 잘못 읽고 되돌려질 수 있던 길도 이것으로 닫힌다.
 
 ## [1.62.1] - 2026-12-24
 
