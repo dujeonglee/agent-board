@@ -563,20 +563,33 @@ def test_a_result_whose_room_was_deleted_by_hand_is_let_go(lab: Lab) -> None:
 # ── 고치기 ──
 
 
-def test_modify_leaves_the_folder_now_and_the_lines_about_files(lab: Lab) -> None:
-    """지금의 폴더인 참가자의 줄을 빼도 그 방은 남고, 방의 글은 저장 뒤에도 글에서 시작한 건의 것이다."""
-    n = start(lab, lab.board.post(PROJECT))
-    lab.read(n)
-    lab.design(n)
-    lab.build(n)
-    lab.human(n, "send", "read", note="again")
-    lab.lap()
-    before = (lab.board.ws(lab.room("read/A")) / "STEP.md").read_text()
-    assert COPY in before
+def _modify(lab: Lab, flow: dict) -> None:
     (lab.dir / "state" / "started").unlink()
     c = TestClient(lab.board.app, base_url="http://localhost")
-    headers = {"Origin": "http://localhost"}
-    assert c.post("/f/t/modify", json=FLOW, headers=headers).status_code == 200
+    r = c.post("/f/t/modify", json=flow, headers={"Origin": "http://localhost"})
+    assert r.status_code == 200, r.text
+
+
+def test_the_folder_now_stays_when_its_model_is_removed(lab: Lab) -> None:
+    n = start(lab, lab.board.post(PROJECT))
+    lab.read(n)
+    lab.design(n)  # B 의 결과가 간다
+    flow = copy.deepcopy(FLOW)
+    design = flow["steps"][1]
+    design["models"] = design["models"][:1]
+    del design["ends"], design["rounds"]
+    _modify(lab, flow)
+    lab.inst.switch(True)
+    lab.woken("build/A")
+    assert lab.main(lab.room("build/A")) == "design B"
+
+
+def test_modify_writes_the_same_lines_about_files(lab: Lab) -> None:
+    start(lab, lab.board.post(PROJECT))
+    lab.woken("read/A", "read/B")
+    before = (lab.board.ws(lab.room("read/A")) / "STEP.md").read_text()
+    assert COPY in before
+    _modify(lab, FLOW)
     assert (lab.board.ws(lab.room("read/A")) / "STEP.md").read_text() == before
 
 
@@ -620,6 +633,12 @@ def test_a_task_is_started_from_an_ordinary_post(lab: Lab, screen, gate) -> None
     for bad in ("nope", clone_id, lab.room("read/A")):
         code, said = screen("/task", {"task": "# Second", "from": bad})
         assert code == 409 and "That post is gone or is still being cloned." in said
+    gate.set()  # 다 복사되면 복제한 글은 고를 수 있고, 흐름의 방은 여전히 아니다
+    lab.woken("read/A", "read/B")
+    page = screen("/")[1]
+    options = page[page.index("<select name='from'") : page.index("</select>")]
+    assert clone_id in options and lab.room("read/A") not in options
+    assert screen("/task", {"task": "# x", "from": lab.room("read/A")})[0] == 409
     assert screen("/task", {"task": "# Plain", "from": ""})[0] == 303
     assert "files" not in lab.view_case(2)
 
