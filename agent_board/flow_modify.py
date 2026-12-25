@@ -162,13 +162,20 @@ def differs(endpoint: str, knobs: dict, line: dict) -> bool:
     return have != settings(line)
 
 
-def step_text(config: Config, name: str, step: str, entrant: str) -> str:
-    """참가자의 방이 읽는 ``STEP.md`` — 엔진의 ``flow step-text``. 못 하면 :class:`ModifyProblem`."""
-    return _engine(config, name, "step-text", step=step, entrant=entrant)
+def step_text(
+    config: Config, name: str, step: str, entrant: str, case: int | None = None
+) -> str:
+    """그 건의, 참가자의 방이 읽는 ``STEP.md`` — 엔진의 ``flow step-text``. 못 하면 :class:`ModifyProblem`."""
+    return _engine(config, name, "step-text", step=step, entrant=entrant, case=case)
 
 
 def _engine(
-    config: Config, name: str, command: str, step: str = "", entrant: str = ""
+    config: Config,
+    name: str,
+    command: str,
+    step: str = "",
+    entrant: str = "",
+    case: int | None = None,
 ) -> str:
     """엔진의 읽기 명령 하나를 흐름의 폴더에서 부른다 → 그 출력. 거절하면 그 문장으로 :class:`ModifyProblem`."""
     out = subprocess.run(
@@ -179,7 +186,7 @@ def _engine(
             NAME_ENV: name,
             STEP_ENV: step,
             ENTRANT_ENV: entrant,
-            CASE_ENV: "",
+            CASE_ENV: "" if case is None else str(case),
         },
         cwd=config.flows_root / name,
         capture_output=True,

@@ -837,17 +837,17 @@ def create_app(
         except flow_modify.ModifyProblem as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
         await asyncio.to_thread(flow_modify.save, config, name, fixed)
-        texts: dict[tuple[str, str], str] = {}
         restarted = 0
         for post, line in _flow_rooms(name, fixed):
             ws = config.workspace_for(post.post_id)
             if ws.is_dir():
-                who = (post.flow["step"], post.flow["entrant"])
-                if who not in texts:
-                    texts[who] = await asyncio.to_thread(
-                        flow_modify.step_text, config, name, *who
-                    )
-                (ws / "STEP.md").write_text(texts[who], encoding="utf-8", newline="\n")
+                who = [post.flow[k] for k in ("step", "entrant", "case")]
+                text = await asyncio.to_thread(
+                    flow_modify.step_text, config, name, *who
+                )
+                # 글에서 복사해 온 방의 것이 링크일 수 있다 — 그 너머에 쓰지 않는다
+                (ws / "STEP.md").unlink(missing_ok=True)
+                (ws / "STEP.md").write_text(text, encoding="utf-8", newline="\n")
             if flow_modify.differs(post_endpoint(config, post), post.knobs, line):
                 await asyncio.to_thread(
                     instances.stop_instance, ws, post.session_id, wait_s=8.0

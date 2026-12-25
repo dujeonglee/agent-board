@@ -15,7 +15,7 @@ from test_flow_merge import Rooms
 from agent_board.flow.rounds import files_at, since
 
 LINE = {"endpoint": "local", "model": "m", "thinking": "off"}
-FAR = {**LINE, "endpoint": "far"}
+FAR = {**LINE, "endpoint": "far", "model": "big"}
 
 # read(머지) → design(투표) → build(하나) → you(사람, 어디로든 되돌린다)
 FLOW = {

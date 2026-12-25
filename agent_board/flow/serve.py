@@ -2,7 +2,7 @@
 `python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>` — 보드가 띄운다.
 
 한 프로세스가 둘을 함께 돈다.
-- 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
+- 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): Accept 한 건의 파일이 든 방을 보통 글로 바꾸고, 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
   단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 지금 낼 것이 남았고(결과, 또는 표) 그 서버에서 일하는 방이 없는
   것을 서버마다 하나씩 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
   한 번에 방 하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
@@ -55,7 +55,8 @@ from agent_board.flow.dispatch import (
     board,
     command,
     flow_dir,
-    new_room,
+    make_room,
+    prepare_room,
     room,
     rooms,
 )
@@ -88,6 +89,17 @@ def key_of(room_: dict) -> Key:
     return room_["case"], room_["step"], room_["entrant"]
 
 
+def is_at(room_: dict, files: dict) -> bool:
+    """그 방이 건의 지금의 폴더인가."""
+    at = files["at"]
+    return at is not None and all(room_[k] == at[k] for k in at)
+
+
+def is_fresh(room_: dict, files: dict | None) -> bool:
+    """건이 지금 그 단계에서 쓰는 방인가 — 글에서 시작한 건은 앞으로 들어올 때마다 새 방이다(`rounds.since`)."""
+    return files is None or room_["since"] == files["since"].get(room_["step"])
+
+
 def label(key: Key, models: dict[str, dict]) -> str:
     """바퀴의 문장과 방의 제목에 쓰는 이름(:func:`definition.room_title`)."""
     n, step, entrant = key
@@ -111,6 +123,9 @@ class Instance:
         self.woke_lock = (
             threading.Lock()
         )  # 바퀴(지움·더함)와 Start(모두 지움)가 함께 고친다
+        # 복사해 만들고 있는 방(건·단계·참가자·since) → 그 글. 복사가 실패하면 보드가 그 글을 지우므로, 까닭은 이
+        # id 로 묻는다. 메모리에만 — Start 가 지운다(다시 해 본다)
+        self.copying: dict[tuple, str] = {}
         # 요청 출처 규칙 — 보드와 같은 판정, 같은 설정(`AGENT_BOARD_ALLOWED_HOSTS`)
         self.allowed = allowed_hosts(
             names_from_env(os.environ.get(ALLOWED_HOSTS_ENV, ""))
@@ -133,7 +148,8 @@ class Instance:
         now = time.monotonic()
         with self.woke_lock:
             woke = dict(self.woke)
-        room_at = {key_of(r): r for r in here}
+        files = {c["n"]: c.get("files") for col in view["steps"] for c in col["cases"]}
+        room_at = {key_of(r): r for r in here if is_fresh(r, files.get(r["case"]))}
         waiting, ended, said = {}, {}, {}
         for col in view["steps"]:
             models = entrants(col)
@@ -235,6 +251,7 @@ class Instance:
             self.stop_note = ""
             with self.woke_lock:
                 self.woke = {}  # Start 는 다시 깨우는 길이다
+                self.copying = {}
         else:
             started.unlink(missing_ok=True)
         self.wake.set()
@@ -269,6 +286,7 @@ class Instance:
     def lap(self) -> str:
         """한 바퀴 → 그 문장: 지금 도는 것과 사람을 기다리는 것을 함께(` · `)."""
         view = self.engine("view")
+        self.keep_results(view)
         if not view["running"]:
             return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
         cases = [c for col in view["steps"] for c in col["cases"]]
@@ -281,28 +299,57 @@ class Instance:
         ]
         return " · ".join(said) or "Nothing to do — add a task"
 
+    def keep_results(self, view: dict) -> None:
+        """Accept 한 건의, 지금의 폴더인 방을 보통 글로 바꾼다(제목 = 일의 제목). 멈춰 있어도 한다.
+
+        방을 지우는 :meth:`dispatch` 와 같은 스레드에서 같은 ``view`` 로, 그 앞에서 한다 — 못 하면 이번 바퀴는 여기서
+        끝나므로 그 방이 지워지지 않는다."""
+        for case in view.get("accepted", []):
+            here = [r for r in rooms(self.board, self.name) if r["case"] == case["n"]]
+            kept = [r["post_id"] for r in here if is_at(r, case["files"])]
+            for post_id in kept:
+                path = f"/api/posts/{post_id}/release"
+                board(self.board, "POST", path, {"topic": case["title"]})
+            refused = self.human("result", *kept, case=case["n"])
+            if refused:
+                raise EngineError(refused)
+
     def dispatch(self, view: dict) -> list[str]:
         """방을 지우고 깨운다 → 문장들: 한 일이나 도는 것, 내지 않고 끝난 방(없으면 빈 목록)."""
         # 단계 → 그 참가자들(사람 단계는 없음)
         models = {col["name"]: entrants(col) for col in view["steps"]}
-        open_cases = {c["n"] for col in view["steps"] for c in col["cases"]}
+        files = {c["n"]: c.get("files") for col in view["steps"] for c in col["cases"]}
         here = {}
+        # 글에서 시작한 건 → 새 방이 복사할 글: 지금의 폴더인 방, 없으면 고른 글
+        source = {n: f["source"] for n, f in files.items() if f and not f["at"]}
         for r in rooms(self.board, self.name):
-            # 방은 열린 건의, 지금 정의에 있는 참가자에게만 있다 — 고치기로 모델 줄이 빠졌으면 그 방도 지운다
-            if r["case"] in open_cases and r["entrant"] in models.get(r["step"], {}):
+            # 방은 열린 건의, 지금 정의에 있는 참가자에게만 있다 — 고치기로 모델 줄이 빠졌으면 그 방도 지운다. 옛
+            # 방(`is_fresh` 가 아닌 것)도 지우되, 지금의 폴더인 동안은 남긴다
+            of = files.get(r["case"])
+            now = of is not None and is_at(r, of)
+            if now:
+                source[r["case"]] = r["post_id"]
+            if (
+                r["case"] in files
+                and r["entrant"] in models.get(r["step"], {})
+                and is_fresh(r, of)
+            ):
                 here[key_of(r)] = r
-            else:
+            elif not now:
                 board(self.board, "DELETE", f"/api/posts/{r['post_id']}")
         # 답을 기다리는 방은 깨우지 않고, 그동안 아무 방도 새로 깨우지 않는다 — 그 방의 status 가 무엇이든
         asking = [k for k, r in here.items() if r.get("awaiting_input")]
         if asking:
             return [f"Waiting for your answer: {label(asking[0], models)}"]
         # 모델 단계의 차례인 건의, 지금 낼 것이 남은 참가자 → 할 일 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛
-        # 단계로 보지 않게). 오래된 건부터
+        # 단계로 보지 않게). 오래된 건부터. 그 사이 다른 단계로 간 건은 다음 바퀴에 — 지금의 폴더도 바뀌었다
+        now_in = {c["n"]: col["name"] for col in view["steps"] for c in col["cases"]}
         due: dict[Key, str] = {}
         for row in command(self.name, "todo").stdout.splitlines():
             n, who, job = row.split(" ", 2)
-            due[(int(n), *from_party(who))] = job
+            step, entrant = from_party(who)
+            if now_in.get(int(n)) == step:
+                due[(int(n), step, entrant)] = job
         now = time.monotonic()
         with self.woke_lock:
             # 그 일을 마쳤거나 건이 그 단계를 떠났으면 기억을 지운다
@@ -336,7 +383,9 @@ class Instance:
             if key[:2] == current and server not in servers:
                 servers.add(server)
                 title = label(key, models)
-                said.append(self.wake_room(key, here.get(key), title, due[key]))
+                of = files[key[0]]
+                copy = of and (source.get(key[0]), of["since"][key[1]])
+                said.append(self.wake_room(key, here.get(key), title, due[key], copy))
         if busy and not said:
             said = [f"A room is working: {label(busy[0], models)}"]
         ended = [k for k in woke if k not in busy]
@@ -345,13 +394,57 @@ class Instance:
             *([f"Ended without sending: {label(min(ended), models)}"] if ended else []),
         ]
 
-    def wake_room(self, key: Key, found: dict | None, title: str, job: str) -> str:
-        """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
-        "닿지 않는다" 는 정말 닿지 못했을 때만(loop)."""
+    def copied_room(
+        self, key: Key, found: dict | None, title: str, source: str | None, since: int
+    ) -> dict | None:
+        """글에서 시작한 건의 방 — 복사가 끝났으면 그 글, 아직이면 None(없으면 만들기 시작한다). 못 하면 `RoomError`."""
         case, step, entrant = key
-        if found is None:
+        made = (*key, since)
+        post_id = found["post_id"] if found else self.copying.get(made)
+        try:
+            job = post_id and board(self.board, "GET", f"/api/posts/{post_id}/clone")
+        except Refused:
+            job = None  # 보드가 그 작업을 모른다(다시 떴거나 오래됐다) — 다 복사됐는지 알 수 없다
+        if job and job["state"] == "failed":
+            raise RoomError(job["error"])
+        if job and job["state"] == "running":
+            return None
+        if job and found:
+            return found
+        if found:
+            board(self.board, "DELETE", f"/api/posts/{post_id}")
+        if source is None:
+            raise RoomError("the room that held the task's files is gone")
+        post = make_room(
+            self.board, self.name, step, entrant, case, title, source, since
+        )
+        self.copying[made] = post["post_id"]
+        return None
+
+    def wake_room(
+        self,
+        key: Key,
+        found: dict | None,
+        title: str,
+        job: str,
+        copy: tuple[str | None, int] | None,
+    ) -> str:
+        """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
+        "닿지 않는다" 는 정말 닿지 못했을 때만(loop). ``copy`` 는 글에서 시작한 건의 (복사할 글, 그 방의 since)."""
+        case, step, entrant = key
+        # 대화의 폴더가 없으면 한 번도 띄우지 않은 방이다(대화는 복사하지 않는다)
+        new = found is None or (
+            copy and not (Path(found["workspace"]) / ".agent-cli").is_dir()
+        )
+        if new:
             try:
-                port = new_room(self.board, self.name, step, entrant, case, title)
+                if copy:
+                    post = self.copied_room(key, found, title, *copy)
+                    if post is None:
+                        return f"Copying files for {title}"
+                else:
+                    post = make_room(self.board, self.name, step, entrant, case, title)
+                port = prepare_room(self.board, self.name, post, step, entrant, case)
             except (RoomError, Refused) as e:
                 return f"Could not create the room for {title}: {e}"
         elif found["status"] != "running":  # 내려가 있다 — 띄우고 다음 바퀴에 깨운다
