@@ -302,8 +302,8 @@ PASS = {
     "you send with `flow send` passes on.\n",
     "design/B": "- The step after this one starts from a copy of the folder of the result "
     "that is chosen.\n",
-    "build/A": "- When you send, the next step starts from a copy of this folder as you "
-    "leave it.\n",
+    "build/A": "- When you send the task forward, the step that gets it starts from a copy of "
+    "this folder as you leave it; a step you send it back to keeps its own folder.\n",
 }
 PLAIN = (
     "- This room's folder is yours alone, and it is removed when the task closes.\n",

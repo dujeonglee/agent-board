@@ -87,7 +87,8 @@ FOLDER_COPY = (
 )
 PASSES = "Other than that, only what you send with `flow send` passes between steps."
 PASSES_COPY = {  # 단계의 끝내는 법(모델이 하나면 "") → 문장
-    "": "When you send, the next step starts from a copy of this folder as you leave it.",
+    "": "When you send the task forward, the step that gets it starts from a copy of this folder "
+    "as you leave it; a step you send it back to keeps its own folder.",
     VOTE: "The step after this one starts from a copy of the folder of the result that is chosen.",
     MERGE: "Changes you make here stay here: other than the shared folder, "
     "only what you send with `flow send` passes on.",
