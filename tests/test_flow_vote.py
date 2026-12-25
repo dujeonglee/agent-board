@@ -482,6 +482,25 @@ def test_picking_stops_the_rooms_that_were_working(
         serve.close()
 
 
+def test_picking_leaves_the_next_steps_room_alone(
+    bench: Voting, board: RoomBoard
+) -> None:
+    """건이 간 곳의 방은 멈추지 않는다 — 고르자마자 바퀴가 그 방을 깨웠을 수 있다."""
+    n = bench.new()
+    bench.part("design/A", n, "result of A")
+    for post_id, step, entrant in (("p8", "design", "B"), ("p9", "build", "A")):
+        flow = {"name": "t", "step": step, "entrant": entrant, "case": n}
+        post = {"post_id": post_id, "topic": f"t #1 {step}", "flow": flow}
+        board.created.append(board.live(post, "working"))
+    serve = Serve(bench)
+    try:
+        assert serve.call("POST", f"/case/{n}/pick", {"to": "A"})[0] == 303
+        assert "POST p8:/api/stop" in board.requests
+        assert "POST p9:/api/stop" not in board.requests
+    finally:
+        serve.close()
+
+
 def test_the_task_screen_shows_the_votes_and_the_recommendation(bench: Voting) -> None:
     n = bench.new()
     bench.round(n, "ABC")

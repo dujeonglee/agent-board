@@ -212,7 +212,7 @@ class Instance:
         """사람의 결정 하나(send·accept·drop·note·pick) — 화면의 폼과 `/api/` 가 함께 쓰는 판정. 거절이면 그 문장.
 
         Accept 와 Pick(``to`` 는 고른 참가자)은 글을 받지 않고, 그 밖의 결정은 사유가 글이 된다(비면 거절). Drop 과 Pick 은
-        모델 단계의 건도 옮긴다 — 그 건의 일하던 방을 멈춘다(Stop 과 같은 요청). 의견(note)은 건을 움직이지 않는다 —
+        모델 단계의 건도 옮긴다 — 건이 떠난 단계의 일하던 방을 멈춘다(Stop 과 같은 요청). 의견(note)은 건을 움직이지 않는다 —
         뒤처리가 없다."""
         args = [verb, *([to] if verb in ("send", "pick") and to else [])]
         bare = verb in ("accept", "pick")
@@ -220,7 +220,7 @@ class Instance:
             return "Write a reason first."
         refused = self.human(*args, note="" if bare else note, case=n)
         if refused is None and verb in ("drop", "pick"):
-            self.stop_rooms(n)
+            self.stop_rooms(n, self.engine("view-case", case=n)["state"])
         return refused
 
     def switch(self, on: bool) -> None:
@@ -235,14 +235,17 @@ class Instance:
             started.unlink(missing_ok=True)
         self.wake.set()
 
-    def stop_rooms(self, case: int | None = None) -> list[str]:
-        """일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 요청) — ``case`` 를 주면 그 건의 방만. 못 한 것의 문장들."""
+    def stop_rooms(self, case: int | None = None, now_at: str = "") -> list[str]:
+        """일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 요청) — ``case`` 를 주면 그 건의 방 가운데 건이 지금 있는 ``now_at`` 이
+        아닌 단계의 것만(바퀴가 벌써 그 방을 깨웠을 수 있다). 못 한 것의 문장들."""
         failed = []
         try:
             working = [
                 r
                 for r in rooms(self.board, self.name)
-                if r["status"] == "working" and case in (None, r["case"])
+                if r["status"] == "working"
+                and case in (None, r["case"])
+                and r["step"] != now_at
             ]
         except OSError:
             return ["the board was not reachable to stop the rooms"]
