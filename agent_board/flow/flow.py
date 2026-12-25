@@ -305,6 +305,16 @@ def one_of(state: str, who: str) -> None:
         die(f"{state} has {', '.join(names)}")
 
 
+PICKED = "Picked: "  # 사람이 고른 `send` 사건의 글의 첫머리 — 뒤에 참가자의 이름
+
+
+def picked(event: dict) -> str | None:
+    """방문을 끝낸 사건이 사람의 `pick` 이면 고른 참가자 — 첫 줄은 엔진이 적은 것이다."""
+    if event["by"] != HUMAN or kind(event) != "send":
+        return None
+    return event["note"].splitlines()[0].removeprefix(PICKED).rstrip(".")
+
+
 def cmd_pick(args: list[str]) -> None:
     """End a vote step with one model's latest result (human only) — the task goes on with it."""
     case = case_now()
@@ -323,7 +333,7 @@ def cmd_pick(args: list[str]) -> None:
         results = [r.parts[who]["note"] for r in so_far if who in r.parts]
         if not results:
             die(f"{who} has not sent a result yet")
-        note = f"Picked: {who}.\n\n{results[-1]}"
+        note = f"{PICKED}{who}.\n\n{results[-1]}"
         LEDGER.add(n, ACTOR, f"{state} send", state, to, note)
     print(f"case #{n}: {state} send — now {to}")
 
@@ -557,13 +567,14 @@ def cmd_view(_args) -> None:
 
 
 def votes_of(step: dict, state: str, events: list[dict]) -> dict | None:
-    """투표 단계 ``step`` 의 바퀴들 — 건이 거기 있으면 이번 방문, 떠났으면 마지막 방문. 아직 낸 결과가 없으면 None."""
+    """투표 단계 ``step`` 의 바퀴들 — 건이 거기 있으면 이번 방문(``now``), 떠났으면 마지막 방문. 거기 온 적이 없으면 None."""
     stays = visits(events)
     here = [s for s in stays[:-1] if s[-1]["from_state"] == step["name"]]
-    stay = stays[-1] if state == step["name"] else (here or [[]])[-1]
-    so_far = rounds(stay)
-    if not so_far[0].parts:
+    now = turn(step, events) if state == step["name"] else None
+    if now is None and not here:
         return None
+    stay = stays[-1] if now else here[-1]
+    so_far = rounds(stay)
     voted = [r for r in so_far if r.votes]
     return {
         "step": step["name"],
@@ -573,6 +584,14 @@ def votes_of(step: dict, state: str, events: list[dict]) -> dict | None:
         "tally": voted[-1].tally() if voted else {},
         "said": {w: e["note"] for w, e in voted[-1].votes.items()} if voted else {},
         "recommended": voted[-1].agreed() if voted else None,
+        "picked": None if now else picked(stay[-1]),
+        "now": now
+        and {
+            "round": now.n,
+            "rounds": limit(step),
+            "voting": now.voting,
+            "stuck": now.stuck,
+        },
     }
 
 
@@ -595,10 +614,6 @@ def cmd_view_case(_args) -> None:
     if ballots:
         found = [votes_of(s, state, events) for s in ballots]
         view["votes"] = [v for v in found if v]
-        step = STEP.get(state, {})
-        stuck = step.get("ends") == VOTE and turn(step, events).stuck
-        # 상한까지 몰표가 없어 사람이 고를 결과들 — 아니면 비어 있다
-        view["picks"] = list(entrants(step)) if stuck else []
     print(json.dumps(view))
 
 

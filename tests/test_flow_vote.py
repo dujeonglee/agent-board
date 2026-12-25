@@ -290,7 +290,6 @@ def test_the_last_round_without_agreement_waits_for_the_person(bench: Voting) ->
     assert bench.part("design/A", n, "more", code=2) == said
     assert bench.vote("A", n, "A", code=2) == said
     seen = bench.view_case(n)
-    assert seen["picks"] == ["A", "B", "C"]
     assert seen["votes"] == [
         {
             "step": "design",
@@ -302,6 +301,8 @@ def test_the_last_round_without_agreement_waits_for_the_person(bench: Voting) ->
             "tally": {"A": 1, "B": 2, "C": 0},
             "said": {"A": "A likes A", "B": "B likes B", "C": "C likes B"},
             "recommended": None,
+            "picked": None,
+            "now": {"round": 2, "rounds": 2, "voting": False, "stuck": True},
         }
     ]
     assert bench.human(n, "pick", "C") == "case #1: design send — now build\n"
@@ -312,8 +313,8 @@ def test_the_last_round_without_agreement_waits_for_the_person(bench: Voting) ->
         "build",
         "Picked: C.\n\nresult of C",
     )
-    seen = bench.view_case(n)
-    assert (seen["picks"], seen["votes"][0]["recommended"]) == ([], None)
+    (votes,) = bench.view_case(n)["votes"]
+    assert (votes["now"], votes["picked"], votes["recommended"]) == (None, "C", None)
 
 
 def test_the_person_may_pick_before_the_rounds_end(bench: Voting) -> None:
@@ -330,7 +331,8 @@ def test_the_person_may_pick_before_the_rounds_end(bench: Voting) -> None:
 
 def test_the_votes_stay_on_the_case_after_it_has_gone_on(bench: Voting) -> None:
     n = bench.new()
-    assert bench.view_case(n)["votes"] == []
+    (votes,) = bench.view_case(n)["votes"]
+    assert (votes["results"], votes["now"]["round"]) == ([], 1)
     bench.round(n, "CCC")
     bench.as_("build/A", n, "send", "you", bench.note(bench.tmp / "f", "ok"))
     (votes,) = bench.view_case(n)["votes"]
@@ -407,12 +409,17 @@ def test_the_same_rooms_are_woken_for_results_votes_and_rounds(
             bench.part(f"design/{e}", n, f"better {e}")
         for e in "ABC":
             bench.vote(e, n, e)
-        serve.wait_until(lambda: said().endswith("waiting for your pick"), "the stop")
-        assert said() == "round 2 of 2 · waiting for your pick"
+        chip = "Fix the parser</a> <span class='chip you'>waiting for your pick</span>"
+        serve.wait_until(lambda: chip in serve.get("/"), "the stop")
+        assert "1" not in serve.state()["entrants"]
         # 멈춘 건은 다른 건을 막지 않는다
         serve.wait_until(lambda: f"#{second} design A" in _wakes(board), "task 2", 25)
         s = serve.state()
         assert (s["need_you"], s["ended"], s["waiting"]) == (1, {}, {})
+        # 도는 것과 사람을 기다리는 것을 함께 말한다
+        serve.wait_for(
+            f"A room is working: #{second} design A · Waiting for your pick: #1 design"
+        )
     finally:
         serve.close()
 
@@ -537,3 +544,89 @@ def test_the_task_screen_shows_the_votes_and_the_recommendation(bench: Voting) -
 
 def serve_case(serve: Serve, n: int) -> dict:
     return json.loads(serve.get(f"/api/case/{n}"))
+
+
+# ── 화면의 문장 ──
+
+
+def _outcome(serve: Serve, n: int) -> str:
+    """건 화면 맨 위의 한 줄 — 일(Task)보다 앞에 있다."""
+    page = serve.get(f"/case/{n}")
+    top = page[: page.index("<h2>Task</h2>")]
+    start = "<p class='sentence'>"
+    return top[top.index(start) + len(start) : top.index("</p>")]
+
+
+def test_the_task_screen_begins_with_how_the_vote_went(bench: Voting) -> None:
+    n = bench.new()
+    serve = Serve(bench)
+    try:
+        assert _outcome(serve, n) == "Round 1 of 2 — working."
+        assert "Votes at" not in serve.get(f"/case/{n}")  # 아직 표로 그릴 것이 없다
+        bench.round(n, "A")
+        assert _outcome(serve, n) == "Round 1 of 2 — voting."
+        bench.vote("B", n, "B")
+        bench.vote("C", n, "A")
+        assert _outcome(serve, n) == "Round 2 of 2 — revising."
+        page = serve.get(f"/case/{n}")
+        assert ">Round 1: split 2–1 → round 2</div>" in page
+        bench.round(n, "ABC")
+        assert (
+            _outcome(serve, n) == "No agreement after 2 rounds — waiting for your pick."
+        )
+        page = serve.get(f"/case/{n}")
+        assert ">Round 1: split 2–1 → round 2</div>" in page
+        assert ">Round 2: split 1–1–1 → your pick</div>" in page
+        bench.human(n, "pick", "B")
+        said = "Vote ended without agreement after round 2 — you picked B."
+        assert _outcome(serve, n) == said
+        assert ">Round 2: split 1–1–1 → your pick</div>" in serve.get(f"/case/{n}")
+        bench.as_("build/A", n, "send", "you", bench.note(bench.tmp / "f", "ok"))
+        assert _outcome(serve, n) == f"{said} Waiting for you at you."
+        # 되돌리면 새 방문이다
+        bench.human(n, "send", "design", note="again")
+        assert _outcome(serve, n) == "Round 1 of 2 — working."
+        bench.part("design/A", n, "third")
+        bench.human(n, "pick", "A")
+        assert _outcome(serve, n) == "Vote was ended in round 1 — you picked A."
+    finally:
+        serve.close()
+
+
+def test_a_unanimous_vote_is_said_at_the_top_and_under_the_table(bench: Voting) -> None:
+    n = bench.new()
+    bench.round(n, "ABA")
+    bench.round(n, "AAA")
+    dropped = bench.new("# Second")
+    bench.round(dropped, "A")
+    bench.human(dropped, "drop", note="no")
+    serve = Serve(bench)
+    try:
+        said = "Vote finished in round 2 — Recommended: A (3 of 3)."
+        assert _outcome(serve, n) == said
+        assert ">Round 2: 3 of 3 for A</div>" in serve.get(f"/case/{n}")
+        assert "class='sentence'" not in serve.get(f"/case/{dropped}")
+    finally:
+        serve.close()
+
+
+def test_the_flow_says_what_waits_for_the_person_while_a_room_works(
+    bench: Voting, board: RoomBoard
+) -> None:
+    done, _busy_one = bench.new(), bench.new("# Second")
+    bench.round(done, "AAA")
+    bench.as_("build/A", done, "send", "you", bench.note(bench.tmp / "f", "ok"))
+    serve = Serve(bench)
+    try:
+        serve.wait_until(lambda: len(_wakes(board)) == 2, "two wakes", 25)
+        _busy(board, "A", "C")
+        serve.wait_for(
+            "A room is working: #2 design A · Waiting for you: 1 task(s)", 25
+        )
+        page = serve.get("/")
+        assert (
+            "Fix the parser</a> <span class='chip you'>waiting for you</span>" in page
+        )
+        assert page.count(">waiting for you</span>") == 1
+    finally:
+        serve.close()

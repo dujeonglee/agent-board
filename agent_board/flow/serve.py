@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -138,8 +139,7 @@ class Instance:
             models = entrants(col)
             for c in col["cases"]:
                 n, doing = c["n"], {}
-                if c.get("pick"):
-                    said[str(n)] = f"{round_of(c)} · waiting for your pick"
+                if c.get("pick"):  # 방이 할 일은 없다 — 사람을 기다린다(칩)
                     continue
                 for e in models:
                     key = (n, col["name"], e)
@@ -171,7 +171,11 @@ class Instance:
                     )
                 line = [f"{e} {doing[e]}" for e in models]
                 if "round" in c:
-                    line = [round_of(c), *(["voting"] if c["voting"] else []), *line]
+                    line = [
+                        f"round {c['round']} of {c['rounds']}",
+                        *(["voting"] if c["voting"] else []),
+                        *line,
+                    ]
                 said[str(n)] = " · ".join(line)
         return {"waiting": waiting, "ended": ended, "entrants": said}
 
@@ -263,9 +267,22 @@ class Instance:
 
     # ── 배차 바퀴 ──
     def lap(self) -> str:
+        """한 바퀴 → 그 문장: 지금 도는 것과 사람을 기다리는 것을 함께(` · `)."""
         view = self.engine("view")
         if not view["running"]:
             return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
+        cases = [c for col in view["steps"] for c in col["cases"]]
+        picks = [f"#{c['n']} {c['state']}" for c in cases if c.get("pick")]
+        yours = view["need_you"] - len(picks)
+        said = [
+            *self.dispatch(view),
+            *([f"Waiting for your pick: {', '.join(picks)}"] if picks else []),
+            *([f"Waiting for you: {yours} task(s)"] if yours else []),
+        ]
+        return " · ".join(said) or "Nothing to do — add a task"
+
+    def dispatch(self, view: dict) -> list[str]:
+        """방을 지우고 깨운다 → 방들에 대한 한 문장(할 말이 없으면 빈 목록)."""
         # 단계 → 그 참가자들(사람 단계는 없음)
         models = {col["name"]: entrants(col) for col in view["steps"]}
         open_cases = {c["n"] for col in view["steps"] for c in col["cases"]}
@@ -279,7 +296,7 @@ class Instance:
         # 답을 기다리는 방은 깨우지 않고, 그동안 아무 방도 새로 깨우지 않는다 — 그 방의 status 가 무엇이든
         asking = [k for k, r in here.items() if r.get("awaiting_input")]
         if asking:
-            return f"Waiting for your answer: {label(asking[0], models)}"
+            return [f"Waiting for your answer: {label(asking[0], models)}"]
         # 모델 단계의 차례인 건의, 지금 낼 것이 남은 참가자 → 할 일 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛
         # 단계로 보지 않게). 오래된 건부터
         due: dict[Key, str] = {}
@@ -321,17 +338,12 @@ class Instance:
                 title = label(key, models)
                 said.append(self.wake_room(key, here.get(key), title, due[key]))
         if said:
-            return "; ".join(said)
+            return ["; ".join(said)]
         if busy:
-            return f"A room is working: {label(busy[0], models)}"
+            return [f"A room is working: {label(busy[0], models)}"]
         if woke:
-            return f"Ended without sending: {label(min(woke), models)}"
-        picks = [f"#{c['n']} {c['state']}" for c in cases if c.get("pick")]
-        if picks:
-            return f"Waiting for your pick: {picks[0]}"
-        if view["need_you"]:
-            return f"Waiting for you: {view['need_you']} task(s)"
-        return "Nothing to do — add a task"
+            return [f"Ended without sending: {label(min(woke), models)}"]
+        return []
 
     def wake_room(self, key: Key, found: dict | None, title: str, job: str) -> str:
         """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
@@ -420,9 +432,13 @@ WAITING, ENDED = (
 )  # 사람이 볼 방의 두 표시(7-2·7-4)
 
 
-def round_of(case: dict) -> str:
-    """투표로 끝나는 단계의 건이 몇째 바퀴인가."""
-    return f"round {case['round']} of {case['rounds']}"
+def your_turn_chip(case: dict, step: dict) -> str:
+    """사람을 기다리는 건의 칩 — 사람 단계에 있거나, 결과를 골라야 한다."""
+    if case.get("pick"):
+        return " <span class='chip you'>waiting for your pick</span>"
+    if step.get("by") == HUMAN:
+        return " <span class='chip you'>waiting for you</span>"
+    return ""
 
 
 def noted_chip(case: dict) -> str:
@@ -519,11 +535,12 @@ def flow_page(
         f"{stopped}</div></form></section>"
     )
 
-    def items(cases: list[dict]) -> str:
+    def items(cases: list[dict], step: dict) -> str:
         return (
             "".join(
                 f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(first(c['title'], 34))}</a>"
                 + noted_chip(c)
+                + your_turn_chip(c, step)
                 + room_link(s["waiting"].get(str(c["n"])), WAITING)
                 + room_link(s["ended"].get(str(c["n"])), ENDED)
                 + entrants_line(s["entrants"].get(str(c["n"])))
@@ -539,9 +556,9 @@ def flow_page(
         mark = " <span class='chip you'>you</span>" if you else ""
         cols += (
             f"<div class='col{' you' if you else ''}'><h2>{escape(st['name'])}{mark}</h2>"
-            f"<ul>{items(st['cases'])}</ul></div>"
+            f"<ul>{items(st['cases'], st)}</ul></div>"
         )
-    cols += f"<div class='col'><h2>done</h2><ul>{items(s['done'])}</ul></div>"
+    cols += f"<div class='col'><h2>done</h2><ul>{items(s['done'], {})}</ul></div>"
     notes = "".join(
         f"<div class='note'><b>{i}. {escape(st['name'])}</b> <span class='mute'>"
         f"{escape(done_by(st))} · sends to {escape(', '.join(st['to']) or 'the end')}</span>"
@@ -613,10 +630,13 @@ def case_page(
         for e, m in entrants(s).items()
     }
     chip = "done" if c["closed"] else state
-    picks = c.get("picks", [])
+    votes = c.get("votes", [])
+    asking = [v for v in votes if v["now"] and v["now"]["stuck"]]
+    picks = asking[0]["results"] if asking else []
     head = (
         f"<div class='bar'><h1>Task {n}</h1><span class='chip{' you' if c['human'] or picks else ''}'>"
         f"{escape(chip)}</span>{noted_chip(c)}{mark}</div>"
+        f"{outcome_line(c, votes)}"
         f"{entrants_line(seen['entrants'].get(str(n)))}"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
@@ -648,10 +668,9 @@ def case_page(
         )
         if picks:
             why = "Reason (needed for every button but Pick)"
-            after = len(next(v for v in c["votes"] if v["step"] == state)["rounds"])
             turn = (
-                f"<p style='margin:0'>No unanimous vote after {after} round{'s' if after > 1 else ''} — "
-                "pick the result that goes on.</p>"
+                "<p style='margin:0'>No unanimous vote after "
+                f"{plural(asking[0]['now']['round'])} — pick the result that goes on.</p>"
             )
         decision = (
             f"<section><h2>Your decision</h2>{turn}<form class='decide' method='post'>"
@@ -665,11 +684,69 @@ def case_page(
         )
         or "<p class='mute'>Nothing yet.</p>"
     )
-    votes = "".join(votes_section(v) for v in c.get("votes", []))
+    tables = "".join(votes_section(v) for v in votes if v["results"])
     body = (
-        head + decision + votes + f"<section><h2>Written so far</h2>{written}</section>"
+        head
+        + decision
+        + tables
+        + f"<section><h2>Written so far</h2>{written}</section>"
     )
     return page(f"Task {n}", crumbs(name, base, n), body, REFRESH)
+
+
+def plural(rounds_: int) -> str:
+    return f"{rounds_} round{'' if rounds_ == 1 else 's'}"
+
+
+def outcome(v: dict) -> str | None:
+    """투표 단계 하나가 어떻게 되었는가(또는 지금 어떤가)의 한 문장 — 표를 다 하기 전에 버린 건은 할 말이 없다."""
+    now, n = v["now"], len(v["rounds"])
+    if v["recommended"]:
+        total = len(v["results"])
+        return (
+            f"Vote finished in round {n} — Recommended: {v['recommended']} "
+            f"({total} of {total})."
+        )
+    if v["picked"]:
+        full = len(v["rounds"][-1]) == len(v["results"])
+        ended = "ended without agreement after" if full else "was ended in"
+        return f"Vote {ended} round {n} — you picked {v['picked']}."
+    if now is None:
+        return None
+    if now["stuck"]:
+        return f"No agreement after {plural(now['round'])} — waiting for your pick."
+    doing = "voting" if now["voting"] else "revising" if now["round"] > 1 else "working"
+    return f"Round {now['round']} of {now['rounds']} — {doing}."
+
+
+def outcome_line(c: dict, votes: list[dict]) -> str:
+    """건 화면 맨 위 — 투표가 어떻게 되었고 건이 사람을 기다리는가. 투표 단계가 여럿이면 문장 앞에 그 단계."""
+    said = [(v["step"], outcome(v)) for v in votes]
+    lines = [f"{s}: {o}" if len(votes) > 1 else o for s, o in said if o]
+    if lines and c["human"]:
+        lines.append(f"Waiting for you at {c['state']}.")
+    return f"<p class='sentence'>{escape(' '.join(lines))}</p>" if lines else ""
+
+
+def round_results(v: dict) -> list[str]:
+    """표를 다 낸 바퀴마다 결과 한 줄 — 갈렸으면 표가 어떻게 나뉘었고 그다음이 무엇이었나."""
+    out = []
+    for i, votes in enumerate(v["rounds"], 1):
+        if len(votes) < len(v["results"]):
+            continue
+        got = sorted(Counter(votes.values()).values(), reverse=True)
+        if len(got) == 1:
+            out.append(
+                f"Round {i}: {got[0]} of {got[0]} for {next(iter(votes.values()))}"
+            )
+            continue
+        then = ""
+        if i < len(v["rounds"]) or (v["now"] and not v["now"]["stuck"]):
+            then = f" → round {i + 1}"
+        elif v["picked"] or v["now"]:
+            then = " → your pick"
+        out.append(f"Round {i}: split {'–'.join(map(str, got))}{then}")
+    return out
 
 
 def votes_section(v: dict) -> str:
@@ -702,7 +779,12 @@ def votes_section(v: dict) -> str:
     return (
         f"<section><h2>Votes at {escape(v['step'])}</h2><p style='margin:0'>{tally}</p>"
         "<div style='overflow-x:auto'><table class='votes'><thead><tr><th>Model</th>"
-        f"{heads}</tr></thead><tbody>{rows}</tbody></table></div>{said}</section>"
+        f"{heads}</tr></thead><tbody>{rows}</tbody></table></div>"
+        + "".join(
+            f"<div class='mute' style='font-size:13px'>{line}</div>"
+            for line in round_results(v)
+        )
+        + f"{said}</section>"
     )
 
 
