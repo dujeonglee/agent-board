@@ -353,6 +353,28 @@
     if (!$posts.querySelector(".post")) {
       $posts.innerHTML = '<div class="empty">No posts yet. Create one.</div>';
     }
+    const ids = new Set(posts.map((p) => p.post_id));
+    [...rows.keys()].filter((id) => !ids.has(id)).forEach(forgetRow);
+    posts.forEach(seeRow);
+  }
+
+  // ── 알림 (v1.64.0) — 행이 어디서 왔든(스트림의 한 줄, load() 의 목록) 그린 뒤 여기로 온다.
+  const rows = new Map(); // post_id → 직전에 본 행
+
+  function seeRow(p) {
+    rows.set(p.post_id, p);
+    showTitle();
+  }
+
+  function forgetRow(id) {
+    rows.delete(id);
+    showTitle();
+  }
+
+  // 탭 제목의 숫자 — 답을 기다리는 방의 수. 언제나 켜져 있다.
+  function showTitle() {
+    const n = [...rows.values()].filter((p) => p.awaiting_input).length;
+    document.title = (n ? `(${n}) ` : "") + "agent-board";
   }
 
   // ── 흐름 (v1.53.0, 실험 기능) — 보드는 흐름의 거울이다: 흐름마다 한 줄(이름·사람을 기다리는 건·상태·
@@ -1265,11 +1287,13 @@
       if (empty) empty.remove();
       $posts.appendChild(fresh);
     }
+    seeRow(p);
   }
 
   function removeCard(postId) {
     const el = document.querySelector(`.post[data-id="${postId}"]`);
     if (el) el.remove();
+    forgetRow(postId);
     countRooms();
     if (!$posts.querySelector(".post")) {
       $posts.innerHTML =

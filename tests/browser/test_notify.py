@@ -53,11 +53,26 @@ def _open(board, page) -> None:
     page.wait_for_selector(".post")
 
 
-def test_the_title_stays_the_same_and_nothing_is_shown(board, page):
-    pid = board.seed_post(topic="room")
+def _title(page, title: str) -> None:
+    page.wait_for_function("(t) => document.title === t", arg=title, timeout=8000)
+
+
+def test_the_title_counts_the_rooms_that_need_a_reply(board, page):
+    a, b = board.seed_post(topic="a"), board.seed_post(topic="b")
     _open(board, page)
-    page.evaluate(HIDE, True)
-    _set(board, pid, awaiting_input=True)
-    page.wait_for_selector("text=Needs your reply")
     assert page.title() == "agent-board"
+    _set(board, a, awaiting_input=True)
+    _title(page, "(1) agent-board")
+    _set(board, b, awaiting_input=True)
+    _title(page, "(2) agent-board")
+    _set(board, a)
+    _title(page, "(1) agent-board")
+    board.store.delete(b)  # 지워진 글은 세지 않는다
+    _title(page, "agent-board")
+
+
+def test_a_room_already_waiting_is_counted_but_not_announced(board, page):
+    board.seed_post(topic="room", status={"awaiting_input": True})
+    _open(board, page)
+    _title(page, "(1) agent-board")
     assert page.evaluate("shown") == []
