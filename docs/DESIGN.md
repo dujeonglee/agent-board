@@ -61,6 +61,7 @@ agent_board/
   cron.py         ⏰ cron 식 엔진 (parse/next_fire/prev_fire/describe — 의존 0)
   scheduler.py    ⏰ 예약 발화 루프 (sleep-until-next + rearm; schedule-design.md §4)
   sched_contract.py ⏰ 에이전트 파일 계약 (schedule-requests.jsonl → state.json; §7)
+  side_run.py     보드가 모델에게 한 번 묻는 길 — agent-cli run 한 번 (FLOW.md "옆 실행")
   static/         보드 UI (index.html · app.js · style.css)
 ```
 
