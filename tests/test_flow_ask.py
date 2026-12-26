@@ -36,6 +36,8 @@ def _saved_preset(bench) -> dict:  # noqa: F811
 
 def test_a_new_room_gets_the_flows_ask(bench, rooms) -> None:  # noqa: F811
     bench.write_flow(ON)
+    (bench.dir / "state").mkdir(exist_ok=True)
+    (bench.dir / "state" / "started").touch()
     bench.new()
     assert Instance("t", rooms.url, "").lap() == "Woke #1 write"
     assert "ask" not in rooms.created[0]["knobs"]
