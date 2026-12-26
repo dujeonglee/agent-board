@@ -24,11 +24,13 @@ from string import Template
 
 from agent_board import osdep
 from agent_board.flow.definition import (
+    ASK,
     AUDIT_SUFFIX,
     AUDITOR,
     FLOW_FILE,
     HUMAN,
     as_preset,
+    may_ask,
     preset_problem,
 )
 from agent_board.flow.ledger import Ledger
@@ -267,6 +269,9 @@ class Audit:
 
     def finish(self, upto: int, preset: dict | None, why: str | None) -> None:
         if preset is not None:
+            # 사람이 정한 값이다 — 모델의 답이 아니라 흐름에서 가져온다
+            if may_ask(_read(self.dir / FLOW_FILE)):
+                preset[ASK] = True
             _write(self.preset, preset)
         _write(
             self.record,

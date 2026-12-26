@@ -1,6 +1,6 @@
 // 흐름의 모델 단계가 쓰는 모델 줄(`models`)의 칸 — 새 흐름 화면(flow-new.js)과 흐름 고치기 화면(flow-modify.js)이 함께 쓴다.
 // 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·빼기와 끝내는 법(`ends` — 머지면 줄마다 관점 `angle`, 투표면 바퀴의 상한 `rounds`)이
-// 붙는다. 흐름의 감사 모델(`auditor`)의 칸도 여기 있다.
+// 붙는다. 흐름의 `ask` 와 감사 모델(`auditor`)의 칸도 여기 있다.
 // 고를 수 있는 것은 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처 /api/endpoints·/api/models), 기본은 보드의 기본
 // 서버의 기본 모델(새 일 폼 flow-task.js 도 폴더로 만드는 글에 그것을 쓴다).
 window.FlowPick = (function () {
@@ -110,6 +110,22 @@ window.FlowPick = (function () {
     if (s.ends !== "vote") delete s.rounds;
   }
 
+  // 흐름 F 의 방이 사람에게 물을 수 있는가 — 끄면 정의에 열쇠가 없다
+  function askBox(F) {
+    return (
+      `<section><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-ask${F.ask ? " checked" : ""}>Rooms may ask you questions</label>` +
+      '<p class="mute" style="margin:8px 0 0;font-size:13px">Off: a room cannot ask you; it picks a reasonable default, goes on, and says what it assumed.</p></section>'
+    );
+  }
+
+  // 그 칸(change 의 대상 ``t``)이면 고침을 F 에 옮긴다 → 그 칸이었는가
+  function editAsk(F, t) {
+    if (t.dataset.ask === undefined) return false;
+    if (t.checked) F.ask = true;
+    else delete F.ask;
+    return true;
+  }
+
   // 흐름 F 의 감사 모델 — 고르지 않으면 정의에 열쇠가 없다
   function auditorPicker(F, name) {
     const a = F.auditor;
@@ -134,5 +150,5 @@ window.FlowPick = (function () {
     return true;
   }
 
-  return { esc, load, auditorPicker, editAuditor, pickList, options, picker, edit, entrant, def: () => DEFAULT };
+  return { esc, load, askBox, editAsk, auditorPicker, editAuditor, pickList, options, picker, edit, entrant, def: () => DEFAULT };
 })();

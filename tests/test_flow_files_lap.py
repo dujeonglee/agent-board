@@ -222,9 +222,10 @@ def _lab(tmp: Path, monkeypatch, flow: dict) -> Lab:
     for k, v in lab.env.items():
         monkeypatch.setenv(k, v)
     _servers(tmp)
-    # 시험의 노브 표에 없는 하나 — 흐름의 방은 자동 승인을 켠다
+    # 시험의 노브 표에 없는 둘 — 흐름의 방은 자동 승인을 켜고, 물을 수 있는지를 정한다
     approve = {"name": "auto_approve", "flag": "--auto-approve", "kind": "bool"}
-    spec = (*knobs_spec.load(""), approve)
+    ask = {"name": "ask", "flag": "--ask", "kind": "bool"}
+    spec = (*knobs_spec.load(""), approve, ask)
     monkeypatch.setattr(knobs_spec, "load", lambda _bin: spec)
     lab.board = LiveBoard(tmp)
     monkeypatch.setattr(instances, "stop_instance", LiveBoard.down)
@@ -670,3 +671,13 @@ def test_the_task_screen_says_where_the_files_are(lab: Lab, screen) -> None:
     assert lines().startswith("<div>Started from: a deleted post</div><section>")
     plain = lab.new()
     assert "Started from" not in screen(f"/case/{plain}")[1]
+
+
+def test_an_agent_cli_that_does_not_know_ask_is_said(lab: Lab, monkeypatch) -> None:
+    """agent-cli < 10.195.0, 또는 올린 뒤 보드를 다시 시작하지 않았다."""
+    old = tuple(k for k in knobs_spec.load("") if k["name"] != "ask")
+    monkeypatch.setattr(knobs_spec, "load", lambda _bin: old)
+    lab.new()
+    said = "Could not create the room for #1 read A: Bad knob value: unknown knob 'ask'"
+    assert said in lab.inst.lap()
+    assert lab.board.of_the_flow() == []

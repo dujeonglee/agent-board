@@ -67,9 +67,12 @@
   런이다.
 - `auditor`(없어도 된다)는 흐름의 감사 모델 — `{"endpoint": …, "model": …, "thinking": "on"}`. 있으면 흐름의 이름은 34자까지다
   (프리셋 `<이름>-audit` 도 이름 규칙에 맞아야 한다). 아래 "감사".
+- `ask`(없어도 된다, v1.72.0)는 이 흐름의 모든 방의 노브 `ask` — 방이 사람에게 물을 수 있는가. 없으면 `false` 다: agent-cli 가 그 방의 모델에게
+  그럴듯한 기본값을 골라 일하고 가정을 적으라고 한다(`STEP.md` 는 이 일을 말하지 않는다). 꺼도 방이 기다리는 길은 남는다 — 제자리를 맴돌면
+  agent-cli 가 Continue/Stop 을 묻는다.
 - `to` 는 다른 단계 이름의 목록. 비면 바로 아래 단계 하나, 마지막 단계의 빈 `to` 는 "보낼 곳 없음"(사람이 Accept 로 닫는다).
 - 판정은 `definition.problem(flow)` 하나다(초안의 검사 줄·Create·엔진이 읽을 때). 빠진 것 한 문장: 이름, 단계 이름(서로 다르게,
-  `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델·마지막 단계는 사람, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`·`rounds`, `auditor` 의 서버·모델, `to` 는 다른 단계.
+  `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델·마지막 단계는 사람, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`·`rounds`, `auditor` 의 서버·모델, `ask` 는 true·false, `to` 는 다른 단계.
   닿을 수 없는 단계·끝없이 도는 길은 보지 않는다.
 
 ## 명령 — 방 안의 `flow`
@@ -145,9 +148,10 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 방은 (건, 단계, 참가자)마다 하나 — 모델이 하나인 단계는 방 하나다. 제목은 `<흐름> #<건> <단계>`, 모델이 여럿이면 끝에
   참가자(`… analyze B`). 글의 `flow` 는 `{name, step, entrant, case}`. 건이 그 단계에 처음 올 때 만들고, 다시 오면 같은 방을 깨운다. 건이 닫히면 지운다.
   글에서 시작한 건은 다르다(아래).
-- 흐름을 고쳐도(아래 "흐름 고치기") 방은 지우지 않는다 — `STEP.md` 를 다시 쓰고, 서버·모델·사고가 바뀐 참가자의 방은
+- 흐름을 고쳐도(아래 "흐름 고치기") 방은 지우지 않는다 — `STEP.md` 를 다시 쓰고, 서버·모델·사고·`ask` 가 바뀐 참가자의 방은
   내려갔다가 새 값으로 다시 뜬다(보드는 늘 `--resume` 으로 띄우므로 대화·폴더는 그대로).
-- 서버·모델·사고는 그 참가자의 줄의 값, `auto_approve` 는 켠다. 방 폴더에는 `STEP.md` 와 `tmp/` 만 있다.
+- 서버·모델·사고는 그 참가자의 줄의 값, `ask` 는 흐름의 값, `auto_approve` 는 켠다. agent-cli 가 `ask` 를 모르면(10.195.0 미만, 또는 올린 뒤 보드를
+  다시 시작하지 않았으면) 방을 만들지 못하고 `Could not create the room for #3 build B: Bad knob value: unknown knob 'ask'` 라고 말한다. 방 폴더에는 `STEP.md` 와 `tmp/` 만 있다.
 - `STEP.md` = ① 단계의 `prompt` ② `## Your angle`(그 줄에 `angle` 이 있으면) ③ 명령 표(갈 곳마다 한 줄 — 머지면
   `<step>, when every model has sent`, 투표면 `flow send FILE`·`flow vote <model> FILE` 두 줄) ④ `common.md`(한 바퀴의 순서, 파일이 어디 남는지)와, 모델이 여럿이면 `several.md`(다른
   모델도 같은 일을 한다, 모두 보내기 전에는 서로의 글이 안 보인다, 공용 폴더에서 남의 파일을 고치지 않는다) 또는 `vote.md`(네가 누구인지
@@ -182,7 +186,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
   않는다. 보드가 도중에 다시 뜨면 다 복사됐는지 알 수 없으므로 그 방을 지우고 다시 만든다. 보낸 방이 아직 일하는 동안에는
   복사하지 않는다.
 - **Accept** 하면 지금의 폴더인 방이 보통 글이 된다(`POST /api/posts/{id}/release`): 제목은 일의 제목, `STEP.md` 는 지우고 `auto_approve` 는
-  끈다. `tmp/` 와 그 방의 대화는 남는다. 바퀴가 하고, 흐름이 멈춰 있어도 한다. 지금의 폴더가 고른 글 그대로면 새 글은 없다.
+  끄고 `ask` 는 켠다. `tmp/` 와 그 방의 대화는 남는다. 바퀴가 하고, 흐름이 멈춰 있어도 한다. 지금의 폴더가 고른 글 그대로면 새 글은 없다.
   Drop 은 모든 방을 지운다. 고른 글은 어떤 경우에도 고치지 않는다.
 - 장부의 표 `files` 에 고른 글과 결과 글의 id 가 있다(글에서 시작한 건에만 한 줄). `view`·`view-case` 의 건은 `files` 를 갖는다.
 - 건 화면: `Started from: <글>`, `Files now: design/B`(그 방으로 가는 링크), Accept 뒤 `Result: <새 글>`, 방마다 바뀐 파일로 가는 줄(아래).
@@ -317,7 +321,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 30 --no-recor
   전문), 앞선 감사의 프리셋이 있으면 `previous.json`. 그때 `cases/` 에는 그 프리셋에 반영되지 않은 사건이 있는 건만 있다. 프리셋을
   지웠으면 다음 감사는 전체 기록에서 다시 시작한다(지운 것만으로 돌지는 않는다).
 - 답은 그 폴더의 `answer.json` — 프리셋 모양에 보고 글 `audit` 과 바꾼 단계의 `why`. `definition.preset_problem` 을 통과해야 쓰고,
-  모델이 적은 `name`·`endpoint`·`model` 은 버린다. 통과하지 못하면 프리셋은 그대로다.
+  모델이 적은 `name`·`endpoint`·`model`·`ask` 는 버린다. `ask` 는 흐름의 것을 넣는다 — 사람이 정한 값이다. 통과하지 못하면 프리셋은 그대로다.
 - `state/audit.json` `{tried, seen, at, problem}`: `tried` 는 마지막 감사가 시작할 때의 마지막 사건 번호, `seen` 은 프리셋에 반영된 데까지,
   `problem` 은 통과하지 못한 까닭. 통과하지 못한 감사는 `tried` 만 올린다 — 같은 기록으로 다시 하지 않고, 그 건들은 다음 결정 뒤의
   감사가 읽는다. 인스턴스가 다시 떠도 여기서 잇는다. Stop 이나 인스턴스의 끝으로 멈춘 감사는 아무것도 적지 않아 Start 뒤에 다시 한다.
@@ -372,7 +376,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 30 --no-recor
   묻고(`Discard the draft`·`Keep editing`), 버리면 곧바로 시작 화면이다(보드 목록의 `Discard` 와 같은 요청).
 
 - 단계 카드: 번호, 이름, Model|You, ↑ ↓ ✕, `Server · model`(새 방 폼과 같은 출처 — 서버마다 방언이 정해진 모델),
-  `Thinking`, `+ Add model`, 프롬프트, `Sends the task to` 체크. 맨 아래에 흐름의 `Auditor`(첫 항목 `No auditor` 가 기본 — 고르지 않으면 정의에 열쇠가 없다)와 `Thinking`. 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·✕ 와 `Angle`(머지일 때만)이 붙고
+  `Thinking`, `+ Add model`, 프롬프트, `Sends the task to` 체크. 맨 아래에 `Rooms may ask you questions`(기본 꺼짐 — 끄면 정의에 열쇠가 없다)와 흐름의 `Auditor`(첫 항목 `No auditor` 가 기본 — 고르지 않으면 정의에 열쇠가 없다)와 `Thinking`. 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·✕ 와 `Angle`(머지일 때만)이 붙고
   `Ends by: Merge | Vote` 가 보인다. `Vote` 면 `Rounds` 칸과 `Each round runs every model twice.` 더한 줄은 위 줄의 서버·모델·사고를 물려받는다. 마지막 카드는 언제나 `You · always last`. 새 단계는 위 단계의
   첫 줄의 서버·모델·사고를 물려받는다(첫 단계는 기본 서버의 기본 모델).
 - `Create flow`: 검사가 None 일 때만. 흐름 폴더와 `shared/` 를 만들고 정의(`writer` 를 뺀 것)를 `flow.json` 으로 쓰고 `.draft` 를 지운다.
@@ -409,7 +413,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
 - 판정: 이름을 파일 이름으로, 모델 줄마다 서버·모델을 자리 채움 값으로 넣은 뒤 `definition.problem` 그대로. 문제가 있으면
   시작 화면의 그 줄이 흐리고 그 문장이 붙고 `Start` 가 꺼진다.
 - 고르면: `name` = 프리셋 이름, 모델 줄마다 보드의 기본 서버·기본 모델(빈 초안의 첫 단계와 같은 규칙), `thinking`·`angle`·`ends`·`rounds`·
-  `prompt`·`to`·`rules` 는 프리셋 그대로, `Prompt writer` 는 기본값. 같은 이름의 흐름이 이미 있으면 검사 줄이 말한다.
+  `prompt`·`to`·`rules`·`ask` 는 프리셋 그대로, `Prompt writer` 는 기본값. 같은 이름의 흐름이 이미 있으면 검사 줄이 말한다.
 - **Save as preset**: 흐름 화면의 `Steps and prompts` 안 버튼 — 보드가 받는다(`POST /f/<이름>/save-preset`). 흐름의
   `flow.json` 에서 `name`·`auditor` 와 모델 줄의 `endpoint`·`model` 을 뺀 것을 `flows/.presets/<흐름 이름>.json` 으로 쓴다. 같은
   이름의 내 프리셋이 있으면 버튼 글이 `Replace preset <이름>` 이고 덮어쓴다. 끝나면 그 흐름 화면으로 돌아온다.
@@ -422,7 +426,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
 
 **흐름은 멈춰 있을 때만 고칠 수 있고, 저장은 그 흐름의 모든 방을 새 정의에 맞춘다.**
 
-- 고칠 수 있는 것: 모델 단계의 모델 줄(서버·모델·사고·관점, 더하고 빼기)과 끝내는 법(`ends`·`rounds`), 프롬프트, 흐름의 `rules` 와 `auditor`. 단계의 수·순서·이름·누가·갈 곳과 흐름의 이름은
+- 고칠 수 있는 것: 모델 단계의 모델 줄(서버·모델·사고·관점, 더하고 빼기)과 끝내는 법(`ends`·`rounds`), 프롬프트, 흐름의 `rules`·`auditor`·`ask`. 단계의 수·순서·이름·누가·갈 곳과 흐름의 이름은
   바꿀 수 없다 — 구조를 바꾸려면 새 흐름을 만든다(`Save as preset` 으로 옮길 수 있다). 고치는 것은 흐름 자신의
   `flow.json` 이고 초안은 읽지도 쓰지도 않는다.
 - 줄을 더하고 빼는 것은 그 단계에 건이 없을 때만이다(`Step 1 (analyze): task #3 is at this step. Add or remove models when
@@ -430,9 +434,9 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
   건을 옮길 글이 더 오지 않는다. 앞선 방문에서 생긴 뺀 자리의 방은 Start 뒤의 바퀴가 지운다.
   끝내는 법도 같다(`… Change how it ends when it has moved on.`) — 이미 낸 결과와 표는 그 끝내는 법으로 읽힌다.
 - 화면 `/f/<이름>/modify`(보드가 그린다 — 서버·모델 목록과 저장이 보드의 것이다): 단계마다 이름·갈 곳(읽기만), 모델 단계는
-  `Server · model`·`Thinking`(새 흐름 화면과 같은 조각)·프롬프트, 사람 단계는 `Nothing to change.`, 맨 아래 `Rules` 와 `Auditor`.
+  `Server · model`·`Thinking`(새 흐름 화면과 같은 조각)·프롬프트, 사람 단계는 `Nothing to change.`, 맨 아래 `Rules`, `Rooms may ask you questions`, `Auditor`.
   `Review changes` 는 화면 안에 확인을 띄운다 — 단계마다 바뀌는 것(`server a → b`·`model a → b`·`thinking off → on`·
-  `ends by merge → vote`·`rounds 10 → 4`·`prompt edited`, `rules edited`, `auditor none → omlx · Qwen4 (thinking on)`, 모델이 여럿이면 앞에 참가자 — `B server a → b`·`B angle edited`·`model B added`·`model B
+  `ends by merge → vote`·`rounds 10 → 4`·`prompt edited`, `rules edited`, `rooms may ask you off → on`, `auditor none → omlx · Qwen4 (thinking on)`, 모델이 여럿이면 앞에 참가자 — `B server a → b`·`B angle edited`·`model B added`·`model B
   removed`)과 다시 뜰 방(`#<건> <단계>`, 모델이 여럿이면 끝에 참가자). 확인은 아무것도 쓰지 않는다(`POST /api/flows/<이름>/preview`
   → `{problem, restart}`). `Save` 뒤에는 멈춘 흐름 화면으로 돌아와 `Saved. N room(s) will restart with the new settings.
   Press Start to go on.` 을 보인다 — 저장이 흐름을 다시 돌리지 않는다. 거절은 한 문장이고 적던 것은 칸에 남는다.
@@ -442,9 +446,11 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
   옮긴 것이고(그 밖의 열쇠는 그대로), 옆에 쓰고 바꿔 넣는다.
 - 맞추기: 그 흐름의 방(글의 `flow.name`)마다 같은 두 가지를 한다 — 옛 정의와 새 정의를 견주지 않는다.
   ① 방 폴더의 `STEP.md` 를 그 건의 그 참가자의 지금 글(`flow step-text`)로 다시 쓴다(엔진은 깨울 때마다 `Read STEP.md` 라고 보낸다).
-  ② 글에 저장된 서버·모델·사고가 그 참가자의 줄과 다르면 방을 내린 **뒤** 저장값을 바꾼다(노브는 `model`·`thinking` 만,
+  ② 글에 저장된 서버·모델·사고·`ask` 가 새 정의의 값과 다르면 방을 내린 **뒤** 저장값을 바꾼다(노브는 `model`·`thinking`·`ask` 만,
   나머지는 그대로). 떠 있는 방이 보고한 노브는 보드가 거울처럼 저장값에 덮어쓰므로 순서가 중요하다. 다시 띄우는 것은
   엔진이다 — Start 뒤 내려가 있는 방을 평소대로 띄우고, 방은 앞선 대화를 가진 채 새 `STEP.md` 를 읽는다.
+  글에 `ask` 가 없으면 물을 수 있는 방으로 본다(agent-cli 의 기본값). 그래서 v1.72.0 전에 만든 방은, 다른 것을 고쳐 저장할 때 함께 내려갔다가
+  막힌 채로 다시 뜬다. 바꾼 것이 없으면 화면이 저장까지 가지 않는다.
 - `GET /api/flows/<이름>` → `{flow, running}`(고치기 화면이 읽는다).
 
 ## 옛 흐름 옮기기 (v1.64.0 이하 → v1.65.0)
