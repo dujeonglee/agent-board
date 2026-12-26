@@ -6,11 +6,11 @@
   const $root = document.getElementById("draft");
   // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, models: [{endpoint, model, thinking,
   // angle}], ends, rounds, prompt, to}]} 에
-  // 고르면 auditor(감사 모델 {endpoint, model, thinking}), 그리고
+  // 켜면 ask(방이 물을 수 있다), 고르면 auditor(감사 모델 {endpoint, model, thinking}), 그리고
   // 초안에만 있는 writer(프롬프트를 쓰는 모델 {endpoint, model, thinking}) 하나 — Create 가 흐름에 옮기지 않는다
   let D = null;
   // 서버·모델 고르기는 흐름 고치기 화면과 함께 쓴다(flow-pick.js) — 기본 서버·모델은 FlowPick.def()
-  const { esc, pickList, options, picker, edit, auditorPicker, editAuditor } = window.FlowPick;
+  const { esc, pickList, options, picker, edit, askBox, editAsk, auditorPicker, editAuditor } = window.FlowPick;
   let saved = { check: null, picture: "" };
   const prev = new Map(); // 단계 객체 → Write 전의 글(Undo 한 번), 저장하지 않는다
   const writing = new Set(); // 프롬프트를 쓰는 중인 단계 객체
@@ -25,6 +25,7 @@
       name: D.name,
       rules: D.rules,
       writer: D.writer,
+      ask: D.ask,
       auditor: D.auditor,
       steps: D.steps.map((s) =>
         s.by === "human"
@@ -152,6 +153,7 @@
       "</div></section>" +
       `<section><details${D.rules ? " open" : ""}><summary>Rules for every step (optional)</summary>` +
       `<textarea data-f="rules" placeholder="Added to every step's prompt. For example: answer in Korean; never push to main.">${esc(D.rules)}</textarea></details></section>` +
+      askBox(D) +
       auditorPicker(D, "") +
       '<section><div id="check"></div><div id="ask"></div><div id="actions"><div class="btns" style="margin-top:8px">' +
       '<button class="primary" id="create" data-act="create">Create flow</button>' +
@@ -220,7 +222,7 @@
       if (!t.checked && j >= 0) s.to.splice(j, 1);
     } else if (t.dataset.pick || t.dataset.think || t.dataset.ends !== undefined) {
       edit(D.steps, t);
-    } else if (editAuditor(D, t)) {
+    } else if (editAsk(D, t) || editAuditor(D, t)) {
       // 아래에서 다시 그리고 저장한다
     } else if (t.dataset.writer !== undefined) {
       const c = pickList(D.writer)[+t.value];
@@ -466,6 +468,7 @@
     D = {
       name: p.name,
       rules: p.flow.rules || "",
+      ask: p.flow.ask,
       writer: { ...DEFAULT, thinking: "off" },
       steps: p.flow.steps.map((s) =>
         s.by === "human"
