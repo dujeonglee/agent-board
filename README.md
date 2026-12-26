@@ -118,6 +118,7 @@ AGENT_BOARD_PORT=8080 AGENT_BOARD_HOME=~/agent-board-data agent-board
 ![건 화면](docs/images/flow-case.png)
 
 단계는 자유롭게 정한다. 질문으로 요구사항을 받는 첫 단계, 조건에 따라 건너뛰는 단계도 된다.
+일을 보드의 글에서 시작하면(`Start from`) 방마다 그 글의 파일에서 무엇을 바꿨는지 건 화면에서 볼 수 있다.
 자세한 것은 [docs/FLOW.md](docs/FLOW.md) 에 있다.
 
 ## 더 보기

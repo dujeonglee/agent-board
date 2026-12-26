@@ -30,6 +30,7 @@ from pathlib import Path
 from string import Template
 
 from agent_board import osdep
+from agent_board.flow.compare import against, capped, changes, find
 from agent_board.flow.definition import (
     CLOSED,
     FLOW_FILE,
@@ -43,6 +44,7 @@ from agent_board.flow.definition import (
     party,
     problem,
 )
+from agent_board.flow.dispatch import Refused, instance
 from agent_board.flow.ledger import Ledger, Moved
 from agent_board.flow.rounds import (
     BALLOT,
@@ -93,6 +95,13 @@ PASSES_COPY = {  # 단계의 끝내는 법(모델이 하나면 "") → 문장
     MERGE: "Changes you make here stay here: other than the shared folder, "
     "only what you send with `flow send` passes on.",
 }
+# 글에서 시작한 건의 방에만 한 줄 더 — 다른 모델의 것은 투표에서만 볼 때가 있다(머지는 모두 보내면 건이 떠난다)
+DIFF = (
+    "`flow diff` lists what this folder changes from the files the task started with."
+)
+DIFF_OTHERS = (
+    "`flow diff <model>` lists another model's changes, once every model has sent."
+)
 
 
 def die(msg: str) -> None:
@@ -467,15 +476,21 @@ def cmd_next(_args) -> None:
     print(line_for(case, events))
 
 
+def gathering(case: dict, events: list[dict]) -> Turn | None:
+    """건의 단계가 지금 모으는 중인 것(결과, 또는 표) — 다 모이기 전에는 남의 것을 방에 보이지 않는다(한 줄기로 쏠리지
+    않게). 숨길 것이 없으면 None: 사람이 묻거나, 모델 단계가 아니거나, 상한까지 갔다."""
+    if ACTOR == HUMAN or whose(case["state"]) not in STEP:
+        return None
+    now = turn(STEP[case["state"]], events)
+    return None if now.stuck else now
+
+
 def cmd_show(_args) -> None:
     """The task and everything written so far (who, from where to where, what)."""
     case = case_now()
     events = LEDGER.events(case["n"])
-    # 이번에 낼 것(결과, 또는 표)이 다 모이기 전에는 남이 낸 것을 방에 보이지 않는다(사람은 본다) — 한 줄기로 쏠리지 않게
-    hidden = []
-    if ACTOR != HUMAN and whose(case["state"]) in STEP:
-        done = turn(STEP[case["state"]], events).done.values()
-        hidden = [e["id"] for e in done if e["by"] != WHO]
+    now = gathering(case, events)
+    hidden = [e["id"] for e in now.done.values() if e["by"] != WHO] if now else []
     print(f"# case #{case['n']} {case['title']}\nnow at: {case['state']}\n")
     print(f"## The task\n{case['body']}")
     for e in events:
@@ -484,6 +499,72 @@ def cmd_show(_args) -> None:
         print(
             f"\n## {e['by']} — {e['name']} ({e['from_state']} → {e['to_state']}, {e['at']})\n{e['note']}"
         )
+
+
+def folders(n: int) -> dict:
+    """건의 폴더들 — 흐름 인스턴스에 묻는다(경로는 보드만 안다)."""
+    try:
+        return instance(NAME, f"/api/case/{n}/folders")
+    except Refused as e:
+        if str(e) == "HTTP 404":  # 까닭이 없는 404 — 이 요청을 모르는 옛 판이다
+            die("the flow's instance is from an older version and cannot compare")
+        die(f"the flow's instance answered: {e}")
+    except (OSError, ValueError):
+        die("the flow's instance is not answering; try again in a minute")
+
+
+def cmd_diff(args: list[str]) -> None:
+    """What a room's folder changes from the post the case started from: the changed files, or one file's diff."""
+    if not MODELS:
+        die("flow diff is for a model step's room (FLOW_STEP)")
+    case = case_now()
+    n = case["n"]
+    if LEDGER.files(n) is None:
+        die(f"case #{n} did not start from a post, so there is nothing to compare with")
+    if case["state"] == CLOSED:
+        die(f"case #{n} is closed")
+    me = ENTRANT or next(iter(MODELS))
+    if len(args) == 2:
+        who, file = args
+        one_of(ACTOR, who)
+    else:  # 인자 하나는 참가자의 이름이거나 파일이다
+        one = args[0] if args else me
+        who, file = (one, "") if one in MODELS else (me, one)
+    now = gathering(case, LEDGER.events(n))
+    # 폴더는 결과의 것이다 — 표를 모으는 동안에는 결과가 다 모여 있다
+    if who != me and now and case["state"] == ACTOR and not now.voting:
+        waiting = ", ".join(now.todo)
+        die(
+            f"another model's changes are shown when every model has sent (waiting for {waiting})"
+        )
+    told = folders(n)
+    source = told["source"]
+    if source is None:
+        die(
+            f"the post case #{n} started from is gone, so there is nothing to compare with"
+        )
+    there = [
+        r["workspace"]
+        for r in told["rooms"]
+        if (r["step"], r["entrant"]) == (ACTOR, who)
+    ]
+    if not there:
+        die(f"{party(STEP[ACTOR], who)} has no room now")
+    try:
+        found = changes(Path(source["workspace"]), Path(there[0]))
+    except OSError as e:
+        die(f"cannot compare the folders: {e}")
+    if file:
+        change = find(found, file)
+        if change is None:
+            models = f"a model here ({', '.join(MODELS)}) or " if len(args) == 1 else ""
+            die(f'"{file}" is not {models}a changed file; flow diff lists them')
+        rows, left = capped(change.diff())
+    else:
+        print(against(source["title"]))
+        shown, left = capped(found)
+        rows = [f"{c.kind:<8}  {c.path}  {c.size()}" for c in shown]
+    print("\n".join([*(rows or ["No files changed."]), *([left] if left else [])]))
 
 
 def cmd_status(args) -> None:
@@ -523,6 +604,10 @@ def cmd_step_text(_args) -> None:
     several = len(MODELS) > 1
     ends = STEP[ACTOR].get("ends", "")
     copied = CASE is not None and LEDGER.files(CASE) is not None
+    folder = FOLDER
+    if copied:
+        others = f" {DIFF_OTHERS}" if ends == VOTE else ""
+        folder = f"{FOLDER_COPY}\n- {DIFF}{others}"
     places = goes(ACTOR)
     head = "the task then goes to"
     if ends == VOTE:
@@ -545,7 +630,7 @@ def cmd_step_text(_args) -> None:
         Template(COMMON.read_text(encoding="utf-8"))
         .substitute(
             shared=str(SHARED),
-            folder=FOLDER_COPY if copied else FOLDER,
+            folder=folder,
             passes=PASSES_COPY[ends] if copied else PASSES,
         )
         .strip(),
@@ -683,6 +768,7 @@ def cmd_view_case(_args) -> None:
 READERS = {
     "next": (cmd_next, (0,), ""),
     "show": (cmd_show, (0,), ""),
+    "diff": (cmd_diff, (0, 1, 2), "[<model>] [FILE]"),
     "status": (cmd_status, (0, 1), "[all]"),
     "todo": (cmd_todo, (0,), ""),
     "view": (cmd_view, (0,), ""),

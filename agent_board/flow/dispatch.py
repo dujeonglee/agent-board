@@ -6,6 +6,7 @@
 - 방(`room`): 방의 loopback 포트(글의 `port`)로 직접 — 준비 확인(health)·깨우기(input)·멈춤(stop). 방은
   `--trust-local` 이라 loopback 요청에 토큰이 없다. 게이트웨이(board-proxy·caddy)는 브라우저의 길이라 거치지 않는다
   — 두 게이트웨이에서 같은 코드다.
+- 흐름 인스턴스(`instance`): 방 안의 `flow` 가 묻는 길 — 그 포트는 흐름 폴더의 `serve.json` 에 있다.
 - 엔진: `python -m agent_board.flow` 를 하위 프로세스로 부른다(엔진은 흐름·단계·참가자·건 번호를 환경 값에서 읽는다).
 """
 
@@ -35,8 +36,8 @@ READY_S = 30  # 새 방이 뜨기를 기다리는 상한
 
 
 class Refused(OSError):
-    """보드나 방이 답했지만 거절했다(4xx·5xx) — 글은 상대가 말한 까닭(`detail` 의 글, 사유 dict 면 그 `message`),
-    없으면 `HTTP <코드>`. 누가 거절했는지는 바퀴의 문장 앞부분이 말한다.
+    """보드나 방·흐름 인스턴스가 답했지만 거절했다(4xx·5xx) — 글은 상대가 말한 까닭(`detail` 의 글, 사유 dict 면 그
+    `message`, 인스턴스는 `error`), 없으면 `HTTP <코드>`. 누가 거절했는지는 바퀴의 문장 앞부분이 말한다.
 
     urllib 의 HTTPError 처럼 OSError 라 "말하지 못했다" 를 받는 곳은 그대로 받는다. 바퀴의 문장만 이것을
     먼저 잡아 "닿지 않는다" 와 가른다."""
@@ -60,6 +61,12 @@ def room(port: int, method: str, path: str, body: dict | None = None):
     return _ask(f"http://127.0.0.1:{port}", method, path, body)
 
 
+def instance(name: str, path: str):
+    """흐름 인스턴스에 한 번 묻는다(GET). 거절하면 `Refused`, 떠 있지 않거나 닿지 않으면 OSError."""
+    marker = json.loads((flow_dir(name) / "serve.json").read_text(encoding="utf-8"))
+    return _ask(f"http://127.0.0.1:{marker['port']}", "GET", path, None)
+
+
 def _ask(base: str, method: str, path: str, body: dict | None):
     """HTTP JSON 한 번 — 답의 JSON(없으면 None)."""
     req = urllib.request.Request(
@@ -73,7 +80,8 @@ def _ask(base: str, method: str, path: str, body: dict | None):
             raw = r.read()
     except urllib.error.HTTPError as e:
         try:
-            detail = json.loads(e.read() or b"null")["detail"]
+            said = json.loads(e.read() or b"null")
+            detail = said["error"] if "error" in said else said["detail"]
         except (ValueError, TypeError, KeyError):
             detail = None
         if isinstance(
@@ -85,9 +93,14 @@ def _ask(base: str, method: str, path: str, body: dict | None):
 
 
 def rooms(url: str, name: str) -> list[dict]:
-    """이 흐름의 방 — 글의 `flow` 소속에서 `case`·`step`·`entrant` 를 꺼내 붙인다."""
+    """이 흐름의 방."""
+    return rooms_among(board(url, "GET", "/api/posts"), name)
+
+
+def rooms_among(posts: list[dict], name: str) -> list[dict]:
+    """보드의 글들 가운데 이 흐름의 방 — 글의 `flow` 소속에서 `case`·`step`·`entrant` 를 꺼내 붙인다."""
     found = []
-    for post in board(url, "GET", "/api/posts"):
+    for post in posts:
         flow = post.get("flow")
         if flow and flow["name"] == name:
             who = {k: flow.get(k) for k in ("case", "step", "entrant", "since")}

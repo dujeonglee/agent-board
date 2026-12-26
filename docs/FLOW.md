@@ -20,7 +20,7 @@
 | 무엇 | 어디 |
 |---|---|
 | 정의 판정·갈 곳·그림 | `agent_board/flow/definition.py` — 부수효과 없음, 보드·엔진·인스턴스가 함께 쓴다 |
-| 엔진(방 안의 `flow`) | `agent_board/flow/flow.py`(명령), `rounds.py`(장부의 사건을 읽는 규칙 — 방문·바퀴·지금 누가 무엇을 낼 차례인가), `ledger.py`(장부, SQLite), `common.md`(모든 방의 `STEP.md` 에 붙는 글), `several.md`·`vote.md`(모델이 여럿인 단계의 방에만 더 붙는 글 — 머지·투표) |
+| 엔진(방 안의 `flow`) | `agent_board/flow/flow.py`(명령), `rounds.py`(장부의 사건을 읽는 규칙 — 방문·바퀴·지금 누가 무엇을 낼 차례인가), `ledger.py`(장부, SQLite), `compare.py`(두 폴더의 차이 — 인스턴스의 화면과 함께 쓴다), `common.md`(모든 방의 `STEP.md` 에 붙는 글), `several.md`·`vote.md`(모델이 여럿인 단계의 방에만 더 붙는 글 — 머지·투표) |
 | 흐름 인스턴스 | `agent_board/flow/serve.py`(바퀴·화면), `dispatch.py`(보드·엔진에 말하는 길), `look.py`(화면의 생김새) |
 | 초안 | `agent_board/drafts.py`, 화면 `static/flow-new.js`, 프롬프트 작성의 질의 틀 `flow/write_prompt.md` |
 | 흐름 고치기 | `agent_board/flow_modify.py`, 화면 `static/flow-modify.js` — 모델 줄의 칸 `static/flow-pick.js` 는 초안 화면과 함께 쓴다 |
@@ -91,6 +91,7 @@ FLOW_NAME=<이름> FLOW_STEP=human FLOW_CASE=<건> python -m agent_board.flow dr
 | `flow drop FILE` | 사람, 어느 상태에서든 | 건이 닫힌다(상한이 없으므로 도는 건을 사람이 끊는 길) |
 | `flow note FILE` | 사람, 닫히지 않은 건에 | 의견 하나를 남긴다. 건의 단계는 바뀌지 않는다 |
 | `flow result [<post>]` | 흐름 인스턴스 | Accept 한 건의 방이 보통 글이 되었다고 적는다 |
+| `flow diff [<참가자>] [FILE]` | 모델 단계의 방, 글에서 시작한 건에 | 읽기 — 그 방의 폴더가 시작한 글에서 바꾼 파일들, 또는 파일 하나의 차이(아래 "바뀐 파일 보기") |
 | `flow next`·`show`·`status [all]`·`todo`·`view`·`view-case`·`step-text`·`room-settings` | 읽기 | |
 
 FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. 사건 하나 = 명령 하나(`"<상태> send|accept|drop|note"`, 누가
@@ -174,9 +175,10 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
   끈다. `tmp/` 와 그 방의 대화는 남는다. 바퀴가 하고, 흐름이 멈춰 있어도 한다. 지금의 폴더가 고른 글 그대로면 새 글은 없다.
   Drop 은 모든 방을 지운다. 고른 글은 어떤 경우에도 고치지 않는다.
 - 장부의 표 `files` 에 고른 글과 결과 글의 id 가 있다(글에서 시작한 건에만 한 줄). `view`·`view-case` 의 건은 `files` 를 갖는다.
-- 건 화면: `Started from: <글>`, `Files now: design/B`(그 방으로 가는 링크), Accept 뒤 `Result: <새 글>`.
-- `STEP.md` 의 "Where files live" 에서 두 줄이 다르다 — 방의 폴더가 일의 파일의 복사본이라는 것과, 무엇이 다음 단계로 가는가(끝내는
-  법마다 한 문장). 문구는 `flow.py` 의 `FOLDER_COPY`·`PASSES_COPY`.
+- 건 화면: `Started from: <글>`, `Files now: design/B`(그 방으로 가는 링크), Accept 뒤 `Result: <새 글>`, 방마다 바뀐 파일로 가는 줄(아래).
+- `STEP.md` 의 "Where files live" 에서 두 줄이 다르고 한 줄이 는다 — 방의 폴더가 일의 파일의 복사본이라는 것, 무엇이 다음 단계로
+  가는가(끝내는 법마다 한 문장), 그리고 `flow diff`(투표 단계면 다른 모델의 것도). 문구는 `flow.py` 의 `FOLDER_COPY`·`PASSES_COPY`·`DIFF`·
+  `DIFF_OTHERS`.
 
 알아 둘 것:
 
@@ -186,6 +188,27 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 파일 안에 적힌 절대 경로(venv 등)는 복사본에서도 고른 글의 폴더를 가리킨다.
 - 고른 글이 일하는 중에 복사하면 쓰다 만 파일이 들어갈 수 있다.
 - 고른 글의 맨 위에 `STEP.md` 가 있으면 방에서는 엔진의 것으로 바뀌고, 결과 글에는 없다.
+
+### 바뀐 파일 보기 (v1.68.0)
+
+글에서 시작한 건의 방이 무엇을 바꿨는지 본다. 규칙은 하나다: **차이는 언제나 "일을 시작한 글의 폴더(지금의 모습)" 대비 "그 방의
+폴더" 다.** 그래서 뒤 단계의 차이에는 앞 단계가 바꾼 것도 들어 있고, 일을 시작한 뒤 그 글을 고치면 그것도 섞인다 — 화면과 명령의
+첫 줄이 `Compared with the post "<제목>" as it is now.` 라고 말한다. 셈은 `compare.py`, 부를 때만 한다.
+
+- **사람**: 건 화면에 방마다 `build — changed files`(지금의 폴더인 방은 끝에 `· files now`). 누르면 `build — 4 files changed` 와 파일마다
+  종류와 `+12 −3`, 파일을 누르면 그 차이. 건 화면은 몇 초마다 다시 그리므로 거기서는 비교하지 않고, 수는 목록을 열 때 센다.
+  시작한 글이 지워졌으면 줄 대신 `The starting post is gone — no comparison.`
+- **모델**: `flow diff`(내 방의 목록), `flow diff <참가자>`(같은 단계의 다른 모델의 것), 끝에 파일을 적으면 그 파일의 차이. 다른 모델의
+  것은 `flow show` 와 같은 판정으로 보인다(`flow.gathering`) — 결과를 모으는 동안(고치는 바퀴 포함)에는 거절하고, 표를 내는 동안과
+  상한 뒤에는 보인다. 머지는 모두 보내는 순간 건이 떠나므로 그 단계에서 남의 것을 볼 때가 없다.
+- 폴더의 경로는 보드만 안다. `flow diff` 는 흐름 인스턴스에 묻고(`serve.json` 의 포트, `GET /api/case/<n>/folders`) 비교는 자기가 한다.
+  인스턴스가 내려가 있으면 `the flow's instance is not answering; try again in a minute`.
+- 크기와 수정 시각이 같은 파일은 읽지 않고 같다고 본다. 시각만 다르면 내용으로 정한다. 실행 권한만 바뀐 것은 나오지 않는다.
+- 맨 위의 `.agent-cli/`·`STEP.md`·`tmp/` 는 뺀다(고른 글에 원래 있던 것이라도). 이름이 `.git`·`__pycache__`·`.pytest_cache`·`node_modules`·
+  `.venv`·`.mypy_cache`·`.ruff_cache` 인 폴더는 `__pycache__/ (38 files)` 한 줄로 접는다 — 크기와 시각만으로 세고, 머리의 `files changed` 에는
+  넣지 않는다.
+- 링크는 따라가지 않고 `link to <가리키는 곳>` 한 줄로 비교한다. UTF-8 로 읽히지 않는 파일은 `binary`, 2 MB 를 넘는 파일은
+  `too large to compare`. 목록도 차이도 한 번에 500 줄까지이고, 넘으면 끝에 `… 1,204 more lines`.
 
 ### 공용 폴더 `shared/`
 
@@ -207,13 +230,14 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 브라우저의 길이라 거치지 않는다 — 두 게이트웨이에서 같은 코드다. 방이 거절하면 방이 말한 까닭, 방에 닿지 못하면
 `Could not wake #<n> <step>: the room did not answer`(방이 내려갔다 — 다음 바퀴가 보드의 status 로 보고 다시 띄운다).
 
-**HTTP**(`--port`, 127.0.0.1 — 보드가 `/f/<이름>/…` 를 넘긴다): 화면과 폼 길(`/`, `/case/<n>`, `POST /task`,
+**HTTP**(`--port`, 127.0.0.1 — 보드가 `/f/<이름>/…` 를 넘긴다): 화면과 폼 길(`/`, `/case/<n>`, `/case/<n>/diff/<글 id>[?file=<경로>]`, `POST /task`,
 `POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`)과, JSON 으로 묻고 답하는 `/api/`:
 
 | 요청 | 하는 일 | 답 |
 |---|---|---|
 | `GET /api/state` | 엔진의 `view` + 바퀴의 한 문장 + 사람이 볼 방 | 200 JSON (열린 건마다 `noted`) |
 | `GET /api/case/<n>` | 엔진의 `view-case` 그대로 | 200 JSON, 없는 건이면 404 `{"error": …}` |
+| `GET /api/case/<n>/folders` | 글에서 시작한 열린 건의 폴더들 — 시작한 글(`source`, 지워졌으면 null)과 지금 쓰는 방마다 `workspace`. `flow diff` 가 묻는다 | 200 JSON, 그런 건이 아니면 404 `{"error": …}` |
 | `POST /api/case/<n>/send` | 본문 `{"to": "<step>", "note": "<글>"}` → `flow send [<to>] FILE` | 200 `{"state": …}`, 거절 409 `{"error": …}` |
 | `POST /api/case/<n>/note` | 본문 `{"note": "<글>"}` → `flow note FILE` | 위와 같다 |
 
