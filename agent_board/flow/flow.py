@@ -467,15 +467,21 @@ def cmd_next(_args) -> None:
     print(line_for(case, events))
 
 
+def gathering(case: dict, events: list[dict]) -> Turn | None:
+    """건의 단계가 지금 모으는 중인 것(결과, 또는 표) — 다 모이기 전에는 남의 것을 방에 보이지 않는다(한 줄기로 쏠리지
+    않게). 숨길 것이 없으면 None: 사람이 묻거나, 모델 단계가 아니거나, 상한까지 갔다."""
+    if ACTOR == HUMAN or whose(case["state"]) not in STEP:
+        return None
+    now = turn(STEP[case["state"]], events)
+    return None if now.stuck else now
+
+
 def cmd_show(_args) -> None:
     """The task and everything written so far (who, from where to where, what)."""
     case = case_now()
     events = LEDGER.events(case["n"])
-    # 이번에 낼 것(결과, 또는 표)이 다 모이기 전에는 남이 낸 것을 방에 보이지 않는다(사람은 본다) — 한 줄기로 쏠리지 않게
-    hidden = []
-    if ACTOR != HUMAN and whose(case["state"]) in STEP:
-        done = turn(STEP[case["state"]], events).done.values()
-        hidden = [e["id"] for e in done if e["by"] != WHO]
+    now = gathering(case, events)
+    hidden = [e["id"] for e in now.done.values() if e["by"] != WHO] if now else []
     print(f"# case #{case['n']} {case['title']}\nnow at: {case['state']}\n")
     print(f"## The task\n{case['body']}")
     for e in events:
