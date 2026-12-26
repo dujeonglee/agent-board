@@ -157,10 +157,17 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 ### 글에서 시작한 건 (v1.67.0)
 
-일을 만들 때 보드의 글을 하나 고를 수 있다(`New task` 의 `Start from`, 명령은 `flow new <post> FILE`). 규칙은 하나다:
+일을 만들 때 보드의 글을 하나 고를 수 있다(`New task` 의 `Files from`, 명령은 `flow new <post> FILE`). 규칙은 하나다:
 **건은 "지금의 폴더" 하나를 갖고, 방은 그 복사본에서 시작한다.** 고르지 않으면 지금의 폴더가 없고 방은 빈 폴더다 — 이 절의
 어느 것도 해당하지 않는다.
 
+- **이 컴퓨터의 폴더에서**(v1.71.0): `Files from` 의 `A folder on this computer…` 에 경로를 적으면(`~` 도 된다) 보드가 그 폴더를 복사해
+  보통 글을 먼저 만들고, 다 복사되면 그 글에서 시작하는 일을 만든다 — 그 뒤로는 고른 글과 다를 것이 없다. 글의 제목은 폴더의
+  이름, 서버·모델은 보드의 기본값이고, 일이 끝나도 남아 다음 일이 고를 수 있다. 복사하는 것은 글을 복사할 때와 같다 — 맨 위의
+  `.agent-cli` 만 빼고 전부, 링크는 링크로. 그래서 `.env`·`node_modules` 도 간다. 기다리는 곳은 폼이다(`Copying files… 43%`): 그동안
+  화면을 떠나면 글은 남고 일은 생기지 않는다. 복사에 실패하면 글도 일도 남지 않는다.
+  받지 않는 폴더: 절대 경로가 아닌 것, 없는 것, 읽을 수 없는 것, 보드의 자료 폴더와 겹치는 것(안이든 품든 — 품으면 사본이 자기
+  안으로 끝없이 들어간다), 맨 위의 `.git` 이 파일인 것(git worktree·submodule — 사본의 커밋이 원본 저장소로 간다).
 - **지금의 폴더** 는 마지막으로 파일을 넘긴 방이다. 모델이 하나인 단계의 `send` 는 그 방, 투표 단계는 넘어간 결과(몰표의 권고
   또는 사람의 `pick`)를 낸 참가자의 방. 머지 단계와 사람 단계의 `send` 는 글만 넘기므로 바꾸지 않는다. 아직 없으면 고른 글이다.
   장부의 사건에서 계산한다(`rounds.files_at`) — 정의를 보지 않으므로 흐름을 고쳐도 지난 방문의 뜻은 그대로다.
@@ -324,7 +331,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 30 --no-recor
   (이름 또는 `(unnamed flow)`, `Draft`, 검사의 한 문장, `Open`, `Discard`).
 - **흐름 화면** `/f/<이름>/`: 이름·Running/Stopped·Start/Stop·`Modify`(멈춰 있을 때만 — 돌고 있으면 눌리지 않고
   `Stop the flow to modify it.`)·`N open · N need you`, 바퀴의 한 문장(Stopped 에서는 감춘다 —
-  멈춤 메모가 붙으면 보인다), `New task`·`Start from`(보드의 보통 글 — 고르면 `1,204 files · 38 MB — copied for every room of this task`)·`Add task`(= `flow new`), 단계마다 열과 `done` 열, `Steps and prompts`(접힘 —
+  멈춤 메모가 붙으면 보인다), `New task`·`Files from`(`Nothing — rooms start empty`, 보드의 보통 글들, `A folder on this computer…` — 고르면 그 아래 줄이 파일 수와 크기, 무엇이 복사되는지를 말한다. 못 쓰는 폴더면 그 까닭이고 `Add task` 가 꺼진다)·`Add task`(= `flow new`), 단계마다 열과 `done` 열, `Steps and prompts`(접힘 —
   공용 폴더 경로, 그림, 단계마다 이름·모델·갈 곳·프롬프트, 모델이 여럿이면 줄마다 서버·모델·관점, 읽기만), `Delete flow…`(이름을 다시 적는다).
   모델이 여럿인 단계의 건 밑에는 참가자마다 지금 무엇을 하는지 한 줄 — `A sent · B working · C waiting for omlx`.
   투표면 앞에 바퀴가 붙는다 — `round 2 of 10 · voting · A voted · B working · C waiting`. 사람을 기다리는 건에는 칩이 붙는다 —
@@ -361,7 +368,8 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 30 --no-recor
 
 - **시작 화면**: 초안이 없을 때만 `Start from` 아래에 `Blank`(모델 단계 하나와 사람 단계 하나)와 프리셋들(아래 "프리셋")이
   선다. 하나를 고르면 초안이 만들어져 저장되고(`PUT /api/draft`) 편집 화면으로 넘어간다. 초안이 이미 있으면 곧바로
-  편집 화면이다 — 초안을 프리셋으로 덮어쓰는 길은 없다(다시 고르려면 `Discard` 뒤 `+ New flow`).
+  편집 화면이다 — 초안을 프리셋으로 덮어쓰는 길은 없다. 다시 고르려면 편집 화면 맨 아래의 `Discard`: 화면 안에서 한 번
+  묻고(`Discard the draft`·`Keep editing`), 버리면 곧바로 시작 화면이다(보드 목록의 `Discard` 와 같은 요청).
 
 - 단계 카드: 번호, 이름, Model|You, ↑ ↓ ✕, `Server · model`(새 방 폼과 같은 출처 — 서버마다 방언이 정해진 모델),
   `Thinking`, `+ Add model`, 프롬프트, `Sends the task to` 체크. 맨 아래에 흐름의 `Auditor`(첫 항목 `No auditor` 가 기본 — 고르지 않으면 정의에 열쇠가 없다)와 `Thinking`. 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·✕ 와 `Angle`(머지일 때만)이 붙고
