@@ -257,6 +257,8 @@ class NewPost(BaseModel):
     clone_paths: list[str] = []
     # ``clone_from`` 의 작업 폴더에서 대화(`.agent-cli`)만 빼고 전부 (v1.67.0) — ``clone_paths`` 대신.
     clone_files: bool = False
+    # 이 컴퓨터의 폴더에서 (v1.71.0) — 대화만 빼고 전부. 사람만(`Origin` 필수), 위의 셋과 함께 쓰지 않는다.
+    clone_folder: str | None = None
     # 모델 서버 (v1.48.0) — config.json 의 서버 이름. 비우면 지금의 기본 서버를 글에 박는다
     # (방은 이름을 기억하므로, 나중에 기본을 바꿔도 이 방은 그대로). 복제는 원본의 서버를 보낸다.
     endpoint: str | None = None
@@ -627,7 +629,7 @@ def create_app(
         return await flows.rows()
 
     def _need_origin(request: Request) -> None:
-        """사람만 하는 요청(초안의 Create·Discard, Delete flow) — 브라우저의 요청이어야 한다(`Origin` 이 꼭 있다)."""
+        """사람만 하는 요청(초안의 Create·Discard, Delete flow, 폴더에서 글 만들기) — 브라우저의 요청이어야 한다(`Origin` 이 꼭 있다)."""
         why = refusal(
             request.method,
             request.headers.get("host"),
@@ -1146,8 +1148,32 @@ def create_app(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
 
+    async def _folder(text: str) -> Path:
+        """사람이 적은 폴더 — 못 쓰면 409 와 그 문장. 크기를 물을 때와 글을 만들 때 같은 판정이다."""
+        own = [config.data_dir, config.workspaces_root]
+        try:
+            return await asyncio.to_thread(clone_mod.folder_at, text, own)
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+
+    async def _counted(folder: Path) -> dict:
+        """대화만 뺀 그 폴더의 ``{files, bytes}`` — 복사할 것과 같은 수."""
+
+        def count() -> tuple[int, int]:
+            return clone_mod.plan_paths(folder, clone_mod.work_paths(folder))
+
+        files, size = await asyncio.to_thread(count)
+        return {"files": files, "bytes": size}
+
+    @app.get("/api/folder")
+    async def folder_size(path: str):
+        """이 컴퓨터의 폴더 (v1.71.0) → ``{name, files, bytes}`` — ``clone_folder`` 가 복사할 것과 같은 수. 못 쓰는
+        폴더면 409 와 그 문장."""
+        folder = await _folder(path)
+        return {"name": folder.name, **await _counted(folder)}
+
     @app.post("/api/posts")
-    async def create_post(body: NewPost):
+    async def create_post(body: NewPost, request: Request):
         # clone 원본 검증 (선택). paths 있는데 원본 없으면 거절.
         if body.clone_paths and not body.clone_from:
             raise HTTPException(
@@ -1160,6 +1186,14 @@ def create_app(
             )
         if body.clone_from and store.get(body.clone_from) is None:
             raise HTTPException(status_code=404, detail="clone source not found")
+        folder = None
+        if body.clone_folder is not None:
+            if body.clone_from:
+                raise HTTPException(
+                    status_code=400, detail="clone_folder takes no clone_from"
+                )
+            _need_origin(request)
+            folder = await _folder(body.clone_folder)
         spec = await asyncio.get_event_loop().run_in_executor(
             None, knobs_spec.load, config.agent_cli_bin
         )
@@ -1192,21 +1226,25 @@ def create_app(
             store.delete(post.post_id)  # roll back the row (no orphan)
             raise HTTPException(status_code=500, detail=f"workspace: {e}") from e
 
-        if body.clone_from and (body.clone_paths or body.clone_files):
+        copy = None  # (복사할 폴더, 고른 경로들 — None 이면 대화만 빼고 전부, 그 글의 세션)
+        if folder is not None:
+            copy = (folder, None, None)
+        elif body.clone_from and (body.clone_paths or body.clone_files):
+            copy = (
+                config.workspace_for(body.clone_from),
+                None if body.clone_files else list(body.clone_paths),
+                store.get(body.clone_from).session_id,
+            )
+        if copy:
             # 복제는 백그라운드 작업 (v1.42.0) — 행·mkdir·작업 시작까지만 하고 바로
             # 돌려준다. 진행은 `GET /api/posts/{id}/clone` (모달·카드가 폴링).
             clones.start(post.post_id)
             # 전용 데몬 스레드 — 이벤트 루프의 기본 실행기에 맡기면 루프가 닫힐 때
             # (요청마다 루프를 여는 테스트 클라이언트) 작업이 끝날 때까지 응답이 묶인다.
+            src, paths, sid = copy
             threading.Thread(
                 target=_run_clone,
-                args=(
-                    post.post_id,
-                    config.workspace_for(body.clone_from),
-                    ws,
-                    None if body.clone_files else list(body.clone_paths),
-                    store.get(body.clone_from).session_id,
-                ),
+                args=(post.post_id, src, ws, paths, sid),
                 name=f"clone-{post.post_id}",
                 daemon=True,
             ).start()
@@ -1273,16 +1311,10 @@ def create_app(
         """대화만 뺀 작업 폴더의 ``{files, bytes}`` (v1.67.0) — ``clone_files`` 가 복사할 것과 같은 수."""
         if store.get(post_id) is None:
             raise HTTPException(status_code=404, detail="no such post")
-        ws = config.workspace_for(post_id)
-
-        def count() -> tuple[int, int]:
-            return clone_mod.plan_paths(ws, clone_mod.work_paths(ws))
-
         try:
-            files, size = await asyncio.to_thread(count)
+            return await _counted(config.workspace_for(post_id))
         except OSError as e:
             raise HTTPException(status_code=404, detail=str(e)) from e
-        return {"files": files, "bytes": size}
 
     @app.post("/api/posts/{post_id}/release")
     async def release_post(post_id: str, body: Release):
