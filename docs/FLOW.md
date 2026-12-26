@@ -176,8 +176,9 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
   Drop 은 모든 방을 지운다. 고른 글은 어떤 경우에도 고치지 않는다.
 - 장부의 표 `files` 에 고른 글과 결과 글의 id 가 있다(글에서 시작한 건에만 한 줄). `view`·`view-case` 의 건은 `files` 를 갖는다.
 - 건 화면: `Started from: <글>`, `Files now: design/B`(그 방으로 가는 링크), Accept 뒤 `Result: <새 글>`, 방마다 바뀐 파일로 가는 줄(아래).
-- `STEP.md` 의 "Where files live" 에서 두 줄이 다르다 — 방의 폴더가 일의 파일의 복사본이라는 것과, 무엇이 다음 단계로 가는가(끝내는
-  법마다 한 문장). 문구는 `flow.py` 의 `FOLDER_COPY`·`PASSES_COPY`.
+- `STEP.md` 의 "Where files live" 에서 두 줄이 다르고 한 줄이 는다 — 방의 폴더가 일의 파일의 복사본이라는 것, 무엇이 다음 단계로
+  가는가(끝내는 법마다 한 문장), 그리고 `flow diff`(투표 단계면 다른 모델의 것도). 문구는 `flow.py` 의 `FOLDER_COPY`·`PASSES_COPY`·`DIFF`·
+  `DIFF_OTHERS`.
 
 알아 둘 것:
 

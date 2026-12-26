@@ -95,6 +95,13 @@ PASSES_COPY = {  # 단계의 끝내는 법(모델이 하나면 "") → 문장
     MERGE: "Changes you make here stay here: other than the shared folder, "
     "only what you send with `flow send` passes on.",
 }
+# 글에서 시작한 건의 방에만 한 줄 더 — 다른 모델의 것은 투표에서만 볼 때가 있다(머지는 모두 보내면 건이 떠난다)
+DIFF = (
+    "`flow diff` lists what this folder changes from the files the task started with."
+)
+DIFF_OTHERS = (
+    "`flow diff <model>` lists another model's changes, once every model has sent."
+)
 
 
 def die(msg: str) -> None:
@@ -597,6 +604,10 @@ def cmd_step_text(_args) -> None:
     several = len(MODELS) > 1
     ends = STEP[ACTOR].get("ends", "")
     copied = CASE is not None and LEDGER.files(CASE) is not None
+    folder = FOLDER
+    if copied:
+        others = f" {DIFF_OTHERS}" if ends == VOTE else ""
+        folder = f"{FOLDER_COPY}\n- {DIFF}{others}"
     places = goes(ACTOR)
     head = "the task then goes to"
     if ends == VOTE:
@@ -619,7 +630,7 @@ def cmd_step_text(_args) -> None:
         Template(COMMON.read_text(encoding="utf-8"))
         .substitute(
             shared=str(SHARED),
-            folder=FOLDER_COPY if copied else FOLDER,
+            folder=folder,
             passes=PASSES_COPY[ends] if copied else PASSES,
         )
         .strip(),

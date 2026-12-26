@@ -305,6 +305,15 @@ PASS = {
     "build/A": "- When you send the task forward, the step that gets it starts from a copy of "
     "this folder as you leave it; a step you send it back to keeps its own folder.\n",
 }
+DIFF = (
+    "- `flow diff` lists what this folder changes from the files the task started with."
+)
+DIFFS = {
+    "read/A": f"{DIFF}\n",
+    "design/B": f"{DIFF} `flow diff <model>` lists another model's changes, once every "
+    "model has sent.\n",
+    "build/A": f"{DIFF}\n",
+}
 PLAIN = (
     "- This room's folder is yours alone, and it is removed when the task closes.\n",
     "- Other than that, only what you send with `flow send` passes between steps.\n",
@@ -312,9 +321,10 @@ PLAIN = (
 
 
 @pytest.mark.parametrize("who", list(PASS))
-def test_only_the_two_lines_about_files_differ(bench: Rooms, who: str) -> None:
+def test_only_the_lines_about_files_differ(bench: Rooms, who: str) -> None:
     n, plain = start(bench), bench.new()
     said = bench.as_(who, plain, "step-text")
     assert said.count(PLAIN[0]) == said.count(PLAIN[1]) == 1
-    expected = said.replace(PLAIN[0], COPY).replace(PLAIN[1], PASS[who])
+    assert "flow diff" not in said
+    expected = said.replace(PLAIN[0], COPY + DIFFS[who]).replace(PLAIN[1], PASS[who])
     assert bench.as_(who, n, "step-text") == expected
