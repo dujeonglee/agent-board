@@ -153,10 +153,12 @@
       `<section><details${D.rules ? " open" : ""}><summary>Rules for every step (optional)</summary>` +
       `<textarea data-f="rules" placeholder="Added to every step's prompt. For example: answer in Korean; never push to main.">${esc(D.rules)}</textarea></details></section>` +
       auditorPicker(D, "") +
-      '<section><div id="check"></div><div class="btns" style="margin-top:8px">' +
+      '<section><div id="check"></div><div id="ask"></div><div id="actions"><div class="btns" style="margin-top:8px">' +
       '<button class="primary" id="create" data-act="create">Create flow</button>' +
       '<button data-act="board">Back to the board</button>' +
-      '<span class="mute" style="font-size:13px">The draft is saved as you type.</span></div></section>';
+      '<button data-act="discard">Discard</button>' +
+      '<span class="mute" style="font-size:13px">The draft is saved as you type.</span></div>' +
+      '<div class="mute" style="font-size:13px;margin-top:6px">To start from a preset instead, discard this draft.</div></div></section>';
     $root.innerHTML = h;
     showSaved();
   }
@@ -292,6 +294,15 @@
       await flush();
       location.href = "/";
       return;
+    } else if (a === "discard") {
+      askDiscard(true);
+      return;
+    } else if (a === "keep") {
+      askDiscard(false);
+      return;
+    } else if (a === "discard-yes") {
+      await discard();
+      return;
     } else if (a === "create") {
       await create();
       return;
@@ -321,6 +332,7 @@
       said.set(s, String(err));
     }
     writing.delete(s);
+    if (!D || !D.steps.includes(s)) return; // 그 사이 초안을 버렸다 — 다시 저장하면 되살아난다
     if (got != null) {
       prev.set(s, s.prompt);
       s.prompt = got;
@@ -339,6 +351,42 @@
       return;
     }
     saved = { check: String(b.detail || "HTTP " + r.status), picture: saved.picture };
+    showSaved();
+  }
+
+  // Discard 의 확인 — 화면 안에서 한 번 묻는다
+  function askDiscard(on) {
+    document.getElementById("actions").style.display = on ? "none" : "";
+    document.getElementById("ask").innerHTML = on
+      ? '<div class="decide" style="margin-top:8px"><div>Discard this draft? What you typed here is removed.</div><div class="btns">' +
+        '<button class="primary" data-act="discard-yes">Discard the draft</button>' +
+        '<button data-act="keep">Keep editing</button></div></div>'
+      : "";
+  }
+
+  // 초안을 버리고 시작 화면으로. 저장을 먼저 끝낸다 — 버린 뒤에 닿으면 초안이 되살아난다
+  async function discard() {
+    const draft = D;
+    const kept = flush();
+    D = null;
+    $root.inert = true;
+    await kept;
+    let why = "";
+    try {
+      const r = await fetch("/api/draft", { method: "DELETE" });
+      if (!r.ok) why = String((await r.json().catch(() => ({}))).detail || "HTTP " + r.status);
+    } catch (err) {
+      why = String(err);
+    }
+    $root.inert = false;
+    if (!why) {
+      saved = { check: null, picture: "" };
+      await showPresets();
+      return;
+    }
+    D = draft;
+    saved = { check: "The draft was not discarded: " + why, picture: saved.picture };
+    askDiscard(false);
     showSaved();
   }
 
