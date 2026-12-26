@@ -600,26 +600,16 @@ setInterval(function () {
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
 
 
-# `Start from` 에서 글을 고르면 방마다 복사될 파일의 수와 크기 — 보드가 센다(`GET /api/posts/<id>/files`)
-SIZE = """<script>
-document.querySelector('select[name=from]').addEventListener('change', async function (e) {
-  var id = e.target.value, line = document.getElementById('from-size');
-  line.textContent = id ? 'Counting files…' : '';
-  if (!id) return;
-  var said = 'Could not count its files.';
-  try {
-    var r = await fetch('/api/posts/' + encodeURIComponent(id) + '/files');
-    if (r.ok) {
-      var f = await r.json(), units = ['B', 'KB', 'MB', 'GB'], size = f.bytes, u = 0;
-      while (size >= 1024 && u < 3) { size /= 1024; u += 1; }
-      said = f.files.toLocaleString('en-US') + (f.files === 1 ? ' file' : ' files') + ' · '
-        + (size < 10 && u ? size.toFixed(1) : Math.round(size)) + ' ' + units[u]
-        + ' — copied for every room of this task';
-    }
-  } catch (_) {}
-  if (e.target.value === id) line.textContent = said;
-});
-</script>"""
+# 새 일 폼의 `Files from` — 고른 것의 한 줄과 폴더에서 시작하기. 보드가 내준다
+TASK = (
+    "<script src='/static/flow-pick.js'></script>"
+    "<script src='/static/flow-task.js'></script>"
+)
+# 아무것도 고르지 않았을 때의 줄
+NOTHING = (
+    "Rooms start with <code>STEP.md</code> only. Use this when the task is text, "
+    "or when the steps fetch the files themselves."
+)
 
 
 def crumbs(name: str, base: str, case: int | None = None, at: str = "") -> str:
@@ -753,9 +743,12 @@ def flow_page(
     task = (
         f"<section><h2>New task</h2><form method='post' action='{base}/task'>"
         "<textarea name='task' placeholder='What should this flow do? The first step gets this text.'></textarea>"
-        "<div class='btns' style='margin-top:6px'><label>Start from <select name='from' style='max-width:100%'>"
-        f"<option value=''>Empty room</option>{options}</select></label>"
-        "<span id='from-size' class='mute' style='font-size:13px'></span></div>"
+        "<div class='btns' style='margin-top:6px'><label>Files from <select name='from' style='max-width:100%'>"
+        f"<option value=''>Nothing — rooms start empty</option>{options}"
+        "<option value='folder'>A folder on this computer…</option></select></label>"
+        "<input type='text' id='from-path' aria-label='Folder path' placeholder='/Users/you/project' "
+        "style='flex:1 1 240px;min-width:0' hidden></div>"
+        f"<div style='margin-top:6px'><span id='from-size' class='mute' style='font-size:13px'>{NOTHING}</span></div>"
         "<div class='btns' style='margin-top:6px'><button class='primary'>Add task</button>"
         f"{stopped}</div></form></section>"
     )
@@ -821,7 +814,7 @@ def flow_page(
         + steps
         + f"<section style='border-top:1px solid var(--line);padding-top:10px'>{delete}</section>"
     )
-    script = SIZE + ("" if asking else REFRESH)
+    script = TASK + ("" if asking else REFRESH)
     return page(s["name"], crumbs(s["name"], base), body, script)
 
 
