@@ -157,7 +157,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | GET | `/api/posts/{id}/clone` | 복제 작업 스냅샷 (v1.42.0) `{state: running·done·failed, bytes_done, bytes_total, files_done, files_total, current, error}` — 작업이 없으면(복제가 아닌 글·끝난 지 10분·보드 재시작) 404. 모달 250 ms·카드 1 s 폴링 |
 | GET | `/api/folder?path=<경로>` | 이 컴퓨터의 폴더 (v1.71.0) `{name, files, bytes}` — 새 글의 `clone_folder: <경로>`(사람만 — `Origin` 필수; 대화만 빼고 전부 복사, `clone_from` 과 함께 쓰면 400)가 복사할 것과 같은 수. 못 쓰는 폴더면 둘 다 409 와 그 문장([FLOW.md](FLOW.md)) |
 | GET | `/api/posts/{id}/files` | 대화(`.agent-cli`)만 뺀 작업 폴더의 `{files, bytes}` (v1.67.0) — 새 글의 `clone_files: true`(`clone_from` 에서 대화만 빼고 전부 복사, `clone_paths` 와 함께 쓰면 400)가 복사할 것과 같은 수. 폴더가 없으면 404 |
-| POST | `/api/posts/{id}/release` | `{topic}` — 흐름의 방을 보통 글로 (v1.67.0): 방을 내리고, 엔진이 쓴 `STEP.md` 를 지우고, 소속(`flow`)을 떼고 제목을 바꾸고 `auto_approve` 를 끈다. 흐름의 방이 아니면 409. 흐름 인스턴스가 부른다(FLOW.md) |
+| POST | `/api/posts/{id}/release` | `{topic}` — 흐름의 방을 보통 글로 (v1.67.0): 방을 내리고, 엔진이 쓴 `STEP.md` 를 지우고, 소속(`flow`)을 떼고 제목을 바꾸고 `auto_approve` 를 끄고 `ask` 를 켠다. 흐름의 방이 아니면 409. 흐름 인스턴스가 부른다(FLOW.md) |
 | DELETE | `/api/posts/{id}` | 글 삭제 + 그 글의 워크스페이스 디렉토리 삭제(보드 소유) |
 | POST | `/api/posts/{id}/open` | spawn-or-attach → 라우트 등록 → `{url}` 반환(프론트 리다이렉트). 복제 중이면 409 `{reason: "cloning"}`(재시작도 같음, v1.42.0) |
 | POST | `/api/posts/{id}/restart` | 강제 재시작 = stop + respawn → `{url}` 반환. **게이트 없음**(busy/viewer 무시 — 새로 설치한 agent-cli 반영 목적). **토큰 재사용**(열려 있던 뷰어 자동 재연결) + `--resume` 로 같은 세션 유지 |
@@ -419,6 +419,8 @@ PORT_RANGE       = (50000, 60000)                  # 인스턴스 포트 할당
   `endpoint`. 보드 v1.48.0 은 이것을 전제로 한다(낮으면 admin 안내, `--endpoint` 를 넘기지 않음). 서버 이름 규칙·
   옛 모양 판정·`.v1` 이름 바꾸기·`endpoint_host` 는 agent-cli `config` 의 것을 lazy import 로 쓴다 — 계약 테스트
   `tests/test_endpoints.py::TestAgentCliContract`.
+- **v10.195.0** — 노브 `ask`. 보드 v1.72.0 의 흐름은 방을 만들 때 언제나 이 노브를 넘긴다 — 모르는 agent-cli 면 새 방이 거절되고 그 까닭이
+  흐름의 한 문장에 보인다([FLOW.md](FLOW.md)). 보통 글은 상관없다.
 
 ## 15. v2+ (범위 밖, 설계 여지만)
 - 글별 권한/소유권, 기존 CLI 세션 노출, 검색/필터, presence, 멀티호스트.
