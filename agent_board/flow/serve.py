@@ -8,6 +8,7 @@
   한 번에 방 하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`, 새 일 `POST /task`,
   사람의 결정 `POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
+  방 안의 `flow diff` 는 `GET /api/case/<n>/folders` 로 폴더의 경로를 묻는다.
   바깥의 검토자는 JSON 으로: `GET /api/case/<n>`, `POST /api/case/<n>/send|note` — 판정은 폼과 같은 `decide` 하나,
   승인·버림은 `/api/` 에 없다(사람의 버튼으로만).
   보드가 `/f/<이름>/…` 를 이리로 넘긴다(앞을 떼고) — 화면의 링크·폼 주소는 `--base-path` 를 단다.
@@ -59,6 +60,7 @@ from agent_board.flow.dispatch import (
     prepare_room,
     room,
     rooms,
+    rooms_among,
 )
 from agent_board.flow.look import page
 from agent_board.flow.rounds import BALLOT, NOTE, PART, kind, voted_for
@@ -98,6 +100,23 @@ def is_at(room_: dict, files: dict) -> bool:
 def is_fresh(room_: dict, files: dict | None) -> bool:
     """건이 지금 그 단계에서 쓰는 방인가 — 글에서 시작한 건은 앞으로 들어올 때마다 새 방이다(`rounds.since`)."""
     return files is None or room_["since"] == files["since"].get(room_["step"])
+
+
+def files_now(view: dict, n: int) -> dict | None:
+    """엔진의 view 에서 건 ``n`` 의 파일 — 닫혔거나 빈 방에서 시작했으면 None."""
+    cases = (c for col in view["steps"] for c in col["cases"])
+    return next((c.get("files") for c in cases if c["n"] == n), None)
+
+
+def rooms_to_compare(posts: list[dict], name: str, n: int, files: dict) -> list[dict]:
+    """건 ``n`` 의, 시작한 글과 비교할 방들 — 지금 쓰는 방과 지금의 폴더인 방. 복사 중인 방은 아직 아니다."""
+    return [
+        r
+        for r in rooms_among(posts, name)
+        if r["case"] == n
+        and not r.get("cloning")
+        and (is_fresh(r, files) or is_at(r, files))
+    ]
 
 
 def label(key: Key, models: dict[str, dict]) -> str:
@@ -234,6 +253,25 @@ class Instance:
             return board(self.board, "GET", "/api/posts")
         except OSError:
             return None
+
+    def folders(self, n: int) -> dict:
+        """건 ``n`` 의 폴더들 — 시작한 글(지워졌으면 None)과, 지금 쓰는 방마다. 방 안의 `flow diff` 가 묻는다."""
+        files = files_now(self.engine("view"), n)
+        if files is None:
+            raise EngineError(f"case #{n} is closed or did not start from a post")
+        posts = self.posts()
+        if posts is None:
+            raise EngineError("the board is not reachable")
+        source = next((p for p in posts if p["post_id"] == files["source"]), None)
+        return {
+            "source": source
+            and {"title": source["topic"], "workspace": source["workspace"]},
+            "rooms": [
+                {k: r[k] for k in ("step", "entrant", "workspace")}
+                for r in rooms_to_compare(posts, self.name, n, files)
+                if is_fresh(r, files)
+            ],
+        }
 
     def new_task(self, text: str, source: str) -> str | None:
         """새 일 — ``source`` 는 고른 글의 id(없으면 빈 방에서). 거절이면 그 문장."""
@@ -1036,7 +1074,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
             parts = urllib.parse.urlsplit(self.path)
             path, query = parts.path, urllib.parse.parse_qs(parts.query)
             m = re.fullmatch(r"/case/(\d+)", path)
-            api = re.fullmatch(r"/api/case/(\d+)", path)
+            api = re.fullmatch(r"/api/case/(\d+)(/folders)?", path)
             try:
                 if path == "/":
                     asking = "delete" in query
@@ -1057,6 +1095,8 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     )
                 elif path == "/api/state":
                     self.send(200, json.dumps(inst.state()), "application/json")
+                elif api and api.group(2):
+                    self.send_json(200, inst.folders(int(api.group(1))))
                 elif api:  # 건 하나 — 엔진의 view-case 그대로
                     view = inst.engine("view-case", case=int(api.group(1)))
                     self.send(200, json.dumps(view), "application/json")
