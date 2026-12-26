@@ -102,8 +102,15 @@ def is_at(room_: dict, files: dict) -> bool:
 
 
 def is_fresh(room_: dict, files: dict | None) -> bool:
-    """건이 지금 그 단계에서 쓰는 방인가 — 글에서 시작한 건은 앞으로 들어올 때마다 새 방이다(`rounds.since`)."""
+    """건이 지금 그 단계에서 쓰는 방인가 — 글에서 시작한 건과 저장소를 함께 쓰는 건은 앞으로 들어올 때마다 새 방이다
+    (`rounds.since`)."""
     return files is None or room_["since"] == files["since"].get(room_["step"])
+
+
+def handed_on(view: dict) -> dict[int, dict | None]:
+    """열린 건마다 방에서 방으로 넘어가는 것 — 글에서 시작했으면 파일, 저장소를 함께 쓰면 브랜치, 빈 방에서 시작했으면 None."""
+    cases = (c for col in view["steps"] for c in col["cases"])
+    return {c["n"]: c.get("files") or c.get("repo") for c in cases}
 
 
 def files_now(view: dict, n: int) -> dict | None:
@@ -172,8 +179,8 @@ class Instance:
         now = time.monotonic()
         with self.woke_lock:
             woke = dict(self.woke)
-        files = {c["n"]: c.get("files") for col in view["steps"] for c in col["cases"]}
-        room_at = {key_of(r): r for r in here if is_fresh(r, files.get(r["case"]))}
+        passed = handed_on(view)
+        room_at = {key_of(r): r for r in here if is_fresh(r, passed.get(r["case"]))}
         waiting, ended, said = {}, {}, {}
         for col in view["steps"]:
             models = entrants(col)
@@ -402,19 +409,23 @@ class Instance:
         """방을 지우고 깨운다 → 문장들: 한 일이나 도는 것, 내지 않고 끝난 방(없으면 빈 목록)."""
         # 단계 → 그 참가자들(사람 단계는 없음)
         models = {col["name"]: entrants(col) for col in view["steps"]}
-        files = {c["n"]: c.get("files") for col in view["steps"] for c in col["cases"]}
+        passed = handed_on(view)
         here = {}
         # 글에서 시작한 건 → 새 방이 복사할 글: 지금의 폴더인 방, 없으면 고른 글
-        source = {n: f["source"] for n, f in files.items() if f and not f["at"]}
+        source = {
+            n: f["source"]
+            for n, f in passed.items()
+            if f and "source" in f and not f["at"]
+        }
         for r in rooms(self.board, self.name):
             # 방은 열린 건의, 지금 정의에 있는 참가자에게만 있다 — 고치기로 모델 줄이 빠졌으면 그 방도 지운다. 옛
             # 방(`is_fresh` 가 아닌 것)도 지우되, 지금의 폴더인 동안은 남긴다
-            of = files.get(r["case"])
+            of = passed.get(r["case"])
             now = of is not None and is_at(r, of)
             if now:
                 source[r["case"]] = r["post_id"]
             if (
-                r["case"] in files
+                r["case"] in passed
                 and r["entrant"] in models.get(r["step"], {})
                 and is_fresh(r, of)
             ):
@@ -476,9 +487,10 @@ class Instance:
             if key[:2] == current and server not in servers:
                 servers.add(server)
                 title = label(key, models)
-                of = files[key[0]]
-                copy = of and (source.get(key[0]), of["since"][key[1]])
-                said.append(self.wake_room(key, here.get(key), title, due[key], copy))
+                of, copy = passed[key[0]], source.get(key[0])
+                said.append(
+                    self.wake_room(key, here.get(key), title, due[key], of, copy)
+                )
         if busy and not said:
             said = [f"A room is working: {label(busy[0], models)}"]
         return [
@@ -519,23 +531,29 @@ class Instance:
         found: dict | None,
         title: str,
         job: str,
-        copy: tuple[str | None, int] | None,
+        of: dict | None,
+        source: str | None,
     ) -> str:
         """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
-        "닿지 않는다" 는 정말 닿지 못했을 때만(loop). ``copy`` 는 글에서 시작한 건의 (복사할 글, 그 방의 since)."""
+        "닿지 않는다" 는 정말 닿지 못했을 때만(loop). ``of`` 는 그 건의 :func:`handed_on`, ``source`` 는 글에서 시작한 건의
+        새 방이 복사할 글."""
         case, step, entrant = key
+        since = of and of["since"][step]
+        copies = of and "source" in of
         # 대화의 폴더가 없으면 한 번도 띄우지 않은 방이다(대화는 복사하지 않는다)
         new = found is None or (
-            copy and not (Path(found["workspace"]) / ".agent-cli").is_dir()
+            copies and not (Path(found["workspace"]) / ".agent-cli").is_dir()
         )
         if new:
             try:
-                if copy:
-                    post = self.copied_room(key, found, title, *copy)
+                if copies:
+                    post = self.copied_room(key, found, title, source, since)
                     if post is None:
                         return f"Copying files for {title}"
                 else:
-                    post = make_room(self.board, self.name, step, entrant, case, title)
+                    post = make_room(
+                        self.board, self.name, step, entrant, case, title, since=since
+                    )
                 port = prepare_room(self.board, self.name, post, step, entrant, case)
             except (RoomError, Refused) as e:
                 return f"Could not create the room for {title}: {e}"
