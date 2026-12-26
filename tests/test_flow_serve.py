@@ -524,7 +524,12 @@ def test_a_new_room_gets_the_steps_settings_and_step_md(bench: Bench) -> None:
     (post,) = rb.created
     assert post["flow"] == {"name": "t", "step": "review", "entrant": "A", "case": n}
     assert post["topic"] == f"t #{n} review"
-    assert post["knobs"] == {"model": "m2", "auto_approve": True, "thinking": "on"}
+    assert post["knobs"] == {
+        "model": "m2",
+        "auto_approve": True,
+        "thinking": "on",
+        "ask": False,
+    }
     assert post["endpoint"] == "local"
     ws = Path(post["workspace"])
     assert (ws / "STEP.md").read_text(encoding="utf-8") == bench.ok(

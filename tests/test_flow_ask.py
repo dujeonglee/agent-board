@@ -14,6 +14,7 @@ from test_flow_modify import (  # noqa: F401
 )
 from test_flow_serve import RoomBoard
 
+from agent_board.flow.definition import problem
 from agent_board.flow.serve import Instance
 
 ON = {**FLOW, "ask": True}
@@ -31,16 +32,38 @@ def _saved_preset(bench) -> dict:  # noqa: F811
     return json.loads(file.read_text(encoding="utf-8"))
 
 
+# ── 정의 ──
+
+
+@pytest.mark.parametrize("ask", ["yes", 1, 0, None])
+def test_ask_is_true_or_false(ask) -> None:
+    assert problem({**FLOW, "ask": ask}) == "The flow's ask is true or false."
+
+
+@pytest.mark.parametrize("flow", [FLOW, {**FLOW, "ask": False}, ON])
+def test_a_flow_may_leave_ask_out(flow) -> None:
+    assert problem(flow) is None
+
+
+def test_the_rooms_text_does_not_know_ask(bench) -> None:  # noqa: F811
+    """물을 수 없을 때 어떻게 하라는 말은 agent-cli 가 한다."""
+    bench.new()
+    before = bench.ok("step-text", step="write", case=1)
+    bench.write_flow(ON)
+    assert bench.ok("step-text", step="write", case=1) == before
+
+
 # ── 방 만들기 ──
 
 
-def test_a_new_room_gets_the_flows_ask(bench, rooms) -> None:  # noqa: F811
-    bench.write_flow(ON)
+@pytest.mark.parametrize(("flow", "ask"), [(FLOW, False), (ON, True)])
+def test_a_new_room_gets_the_flows_ask(bench, rooms, flow, ask) -> None:  # noqa: F811
+    bench.write_flow(flow)
     (bench.dir / "state").mkdir(exist_ok=True)
     (bench.dir / "state" / "started").touch()
     bench.new()
     assert Instance("t", rooms.url, "").lap() == "Woke #1 write"
-    assert "ask" not in rooms.created[0]["knobs"]
+    assert [post["knobs"]["ask"] for post in rooms.created] == [ask]
 
 
 # ── 보통 글이 될 때 ──

@@ -22,6 +22,7 @@ import urllib.request
 from pathlib import Path
 
 from agent_board import osdep
+from agent_board.flow.definition import ASK, FLOW_FILE, may_ask
 from agent_board.flow_env import (
     CASE_ENV,
     ENTRANT_ENV,
@@ -149,7 +150,7 @@ def make_room(
     source: str = "",
     since: int | None = None,
 ) -> dict:
-    """흐름의 방 하나를 만든다 → 그 글. 서버·모델·사고는 그 참가자의 값(`flow room-settings`).
+    """흐름의 방 하나를 만든다 → 그 글. 서버·모델·사고는 그 참가자의 값(`flow room-settings`), `ask` 는 흐름의 값.
 
     ``source`` 는 지금의 폴더인 글 — 있으면 그 파일을(대화만 빼고) 복사하는 작업이 보드에서 돌고, 끝나기 전에는 띄울 수
     없다. 없으면 빈 폴더다."""
@@ -157,6 +158,13 @@ def make_room(
     if settings.returncode != 0:
         raise RoomError(settings.stderr.strip().removeprefix("flow: "))
     endpoint, model, thinking = settings.stdout.split()
+    defined = json.loads((flow_dir(name) / FLOW_FILE).read_text(encoding="utf-8"))
+    knobs = {
+        "model": model,
+        "auto_approve": True,
+        "thinking": thinking,
+        ASK: may_ask(defined),
+    }
     flow = {"name": name, "step": step, "entrant": entrant, "case": case}
     copied = {}
     if source:
@@ -168,7 +176,7 @@ def make_room(
         "/api/posts",
         {
             "topic": f"{name} {title}",
-            "knobs": {"model": model, "auto_approve": True, "thinking": thinking},
+            "knobs": knobs,
             "endpoint": endpoint,
             "flow": flow,
             **copied,

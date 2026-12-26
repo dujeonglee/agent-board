@@ -10,6 +10,8 @@
 
 흐름의 `auditor`(`endpoint`·`model`·`thinking`, 없어도 된다)는 사람의 결정 뒤에 기록을 읽는 감사 모델이다(`audit`).
 
+흐름의 `ask`(true·false, 없으면 false)는 그 흐름의 모든 방의 노브 `ask` 다 — 방이 사람에게 물을 수 있는가(:func:`may_ask`).
+
 프리셋(초안의 시작값)은 같은 모양에서 `name`·`auditor` 와 모델 줄의 서버·모델을 뺀 것이다 — :func:`as_preset`,
 :func:`preset_problem`. 보드(`presets`)와 감사가 함께 쓴다.
 
@@ -31,6 +33,7 @@ MODEL, HUMAN, CLOSED = "model", "human", "closed"  # 단계를 누가 하는가 
 MERGE, VOTE = "merge", "vote"
 ROUNDS = 10  # 투표 바퀴의 상한(`rounds`)의 가장 큰 값이자 기본값
 AUDITOR = "auditor"  # 정의의 열쇠 — 감사 모델
+ASK = "ask"  # 정의의 열쇠이자 방의 노브 — 방이 사람에게 물을 수 있는가
 AUDIT_SUFFIX = "-audit"  # 감사가 쓰는 프리셋의 이름 = 흐름의 이름 + 이것
 #: 판정 때 모델 줄에 채우는 서버·모델 — 프리셋에는 없다(컴퓨터마다 다르다). 고르면 초안이 보드 기본값으로 채운다
 _FILLED = {"endpoint": "preset", "model": "preset"}
@@ -46,6 +49,8 @@ def problem(flow) -> str | None:
         return "Name the flow."
     if not isinstance(name, str) or not NAME.fullmatch(name):
         return "The flow name uses lowercase letters, digits and hyphens."
+    if type(flow.get(ASK, False)) is not bool:
+        return "The flow's ask is true or false."
     if AUDITOR in flow:
         auditor = flow[AUDITOR]
         if not _has_model(auditor):
@@ -156,6 +161,11 @@ def preset_problem(name: str, raw) -> str | None:
         return problem(raw)
     steps = [_with_lines(s, lambda m: {**m, **_FILLED}) for s in raw["steps"]]
     return problem({**raw, "name": name, "steps": steps})
+
+
+def may_ask(flow: dict) -> bool:
+    """이 흐름의 방이 사람에게 물을 수 있는가 — 적지 않았으면 아니다."""
+    return flow.get(ASK, False)
 
 
 def limit(step: dict) -> int:

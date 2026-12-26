@@ -222,9 +222,10 @@ def _lab(tmp: Path, monkeypatch, flow: dict) -> Lab:
     for k, v in lab.env.items():
         monkeypatch.setenv(k, v)
     _servers(tmp)
-    # 시험의 노브 표에 없는 하나 — 흐름의 방은 자동 승인을 켠다
+    # 시험의 노브 표에 없는 둘 — 흐름의 방은 자동 승인을 켜고, 물을 수 있는지를 정한다
     approve = {"name": "auto_approve", "flag": "--auto-approve", "kind": "bool"}
-    spec = (*knobs_spec.load(""), approve)
+    ask = {"name": "ask", "flag": "--ask", "kind": "bool"}
+    spec = (*knobs_spec.load(""), approve, ask)
     monkeypatch.setattr(knobs_spec, "load", lambda _bin: spec)
     lab.board = LiveBoard(tmp)
     monkeypatch.setattr(instances, "stop_instance", LiveBoard.down)

@@ -50,7 +50,7 @@ def test_an_empty_room_is_made_opened_and_woken_in_one_lap(
     ]
     assert board.bodies["/api/posts"] == {
         "topic": "t #1 write",
-        "knobs": {"model": "m", "auto_approve": True, "thinking": "off"},
+        "knobs": {"model": "m", "auto_approve": True, "thinking": "off", "ask": False},
         "endpoint": "local",
         "flow": {"name": "t", "step": "write", "entrant": "A", "case": n},
     }
