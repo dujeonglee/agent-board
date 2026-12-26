@@ -6,10 +6,11 @@
   const $root = document.getElementById("draft");
   // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, models: [{endpoint, model, thinking,
   // angle}], ends, rounds, prompt, to}]} 에
+  // 고르면 auditor(감사 모델 {endpoint, model, thinking}), 그리고
   // 초안에만 있는 writer(프롬프트를 쓰는 모델 {endpoint, model, thinking}) 하나 — Create 가 흐름에 옮기지 않는다
   let D = null;
   // 서버·모델 고르기는 흐름 고치기 화면과 함께 쓴다(flow-pick.js) — 기본 서버·모델은 FlowPick.def()
-  const { esc, pickList, options, picker, edit } = window.FlowPick;
+  const { esc, pickList, options, picker, edit, auditorPicker, editAuditor } = window.FlowPick;
   let saved = { check: null, picture: "" };
   const prev = new Map(); // 단계 객체 → Write 전의 글(Undo 한 번), 저장하지 않는다
   const writing = new Set(); // 프롬프트를 쓰는 중인 단계 객체
@@ -24,6 +25,7 @@
       name: D.name,
       rules: D.rules,
       writer: D.writer,
+      auditor: D.auditor,
       steps: D.steps.map((s) =>
         s.by === "human"
           ? { name: s.name, by: "human", to: s.to }
@@ -150,6 +152,7 @@
       "</div></section>" +
       `<section><details${D.rules ? " open" : ""}><summary>Rules for every step (optional)</summary>` +
       `<textarea data-f="rules" placeholder="Added to every step's prompt. For example: answer in Korean; never push to main.">${esc(D.rules)}</textarea></details></section>` +
+      auditorPicker(D, "") +
       '<section><div id="check"></div><div class="btns" style="margin-top:8px">' +
       '<button class="primary" id="create" data-act="create">Create flow</button>' +
       '<button data-act="board">Back to the board</button>' +
@@ -215,6 +218,8 @@
       if (!t.checked && j >= 0) s.to.splice(j, 1);
     } else if (t.dataset.pick || t.dataset.think || t.dataset.ends !== undefined) {
       edit(D.steps, t);
+    } else if (editAuditor(D, t)) {
+      // 아래에서 다시 그리고 저장한다
     } else if (t.dataset.writer !== undefined) {
       const c = pickList(D.writer)[+t.value];
       if (c) D.writer = { ...D.writer, endpoint: c.endpoint, model: c.model };
@@ -363,6 +368,18 @@
 
   // ── 시작 화면 (v1.60.0) — 초안이 없을 때만. 프리셋은 초안의 시작값이다: 고르면 초안에 복사되고, 그 뒤로는 관계가 없다.
   let PRESETS = [];
+  // 감사가 쓴 프리셋의 보고 글과 단계마다의 까닭 — 모델이 쓴 글이라 글자 그대로 보인다
+  function auditReport(p) {
+    const why = Object.entries(p.why).map(([step, text]) => `${step}: ${text}`);
+    if (!p.audit && !why.length) return "";
+    const text = (t) => `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(t)}</div>`;
+    return (
+      "<details><summary>Audit report</summary>" +
+      (p.audit ? text(p.audit) : "") +
+      (why.length ? `<b>Why the steps changed</b>${text(why.join("\n"))}` : "") +
+      "</details>"
+    );
+  }
   async function showPresets() {
     PRESETS = await fetch("/api/presets")
       .then((r) => (r.ok ? r.json() : []))
@@ -374,6 +391,7 @@
       (p.description ? `<span>${esc(p.description)}</span>` : "") +
       (p.steps.length ? `<span class="mute">${esc(p.steps.join(" → "))}</span>` : "") +
       (p.problem ? `<span class="err">${esc(p.problem)}</span>` : "") +
+      auditReport(p) +
       `</div><button data-act="preset" data-i="${i}"${p.problem ? " disabled" : ""}>Start</button>` +
       (p.yours ? `<button data-act="delete-preset" data-i="${i}">Delete</button>` : "") +
       "</div>";
