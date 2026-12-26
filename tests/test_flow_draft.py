@@ -257,8 +257,8 @@ def test_no_answer_leaves_the_text_and_says_why(client, monkeypatch):
     r = client.post("/api/draft/write-prompt", json={"step": 1})
     assert r.status_code == 409
     assert (
-        r.json()["detail"]
-        == "The model gave no prompt (agent-cli exit 1): no model answered"
+        r.json()["detail"] == "The model gave no prompt: there is no answer "
+        "(agent-cli exit 1: no model answered)."
     )
 
 
@@ -269,7 +269,7 @@ def test_a_slow_answer_is_cut_at_the_limit(client, monkeypatch):
     r = client.post("/api/draft/write-prompt", json={"step": 1})
     assert (r.status_code, r.json()["detail"]) == (
         409,
-        "The model did not answer in 1 seconds.",
+        "The model gave no prompt: it did not finish in 1 seconds.",
     )
 
 
@@ -278,20 +278,21 @@ def test_an_agent_cli_that_is_not_there(client, tmp_path):
     draft_with(client)
     r = client.post("/api/draft/write-prompt", json={"step": 1})
     assert r.status_code == 409
-    assert r.json()["detail"].startswith("agent-cli could not start: ")
+    said = r.json()["detail"]
+    assert said.startswith("The model gave no prompt: agent-cli could not start: ")
 
 
-def test_the_run_and_auto_approval(client, tmp_path, monkeypatch):
-    """보드의 환경이 자동 승인을 켜 두었을 때 — 끄는 인자가 있는가."""
+def test_the_run_may_not_approve_itself(client, tmp_path, monkeypatch):
+    """보드의 환경이 자동 승인을 켜 두었어도 끈다."""
     monkeypatch.setenv("FAKE_ANSWER", "x")
     draft_with(client)
     client.post("/api/draft/write-prompt", json={"step": 1})
     args = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"]
-    assert "--no-auto-approve" not in args
+    assert args[-2] == "--no-auto-approve"
 
 
 def test_a_board_that_ends_while_a_prompt_is_written(client, tmp_path, monkeypatch):
-    """런이 스스로 끝까지 갔는가(`done`)."""
+    """런을 끝내고 폴더를 지운 뒤에 끝난다 — 런이 끝까지 가기(`done`)를 기다리지 않는다."""
     temp = tmp_path / "temp"
     temp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(temp))
@@ -313,7 +314,7 @@ def test_a_board_that_ends_while_a_prompt_is_written(client, tmp_path, monkeypat
             time.sleep(0.02)
     assert not pid_alive(int((tmp_path / "pid").read_text()))
     assert list(temp.iterdir()) == []
-    assert (tmp_path / "done").exists()
+    assert not (tmp_path / "done").exists()
 
 
 @pytest.mark.parametrize(
@@ -354,6 +355,14 @@ def test_the_answers_checked_lines_are_not_part_of_the_prompt(client, monkeypatc
     assert (
         client.post("/api/draft/write-prompt", json={"step": 1}).json()["prompt"] == odd
     )
+
+
+def test_an_answer_of_checked_lines_only_is_no_prompt(client, monkeypatch):
+    monkeypatch.setenv("FAKE_ANSWER", "Checked: a.\nNot checked: b.\n")
+    draft_with(client)
+    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    said = "The model gave no prompt: the answer is empty."
+    assert (r.status_code, r.json()["detail"]) == (409, said)
 
 
 def test_the_prompt_writer_writes_the_prompt_not_the_steps_model(

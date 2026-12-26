@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -607,10 +608,15 @@ def create_app(
         finally:
             scanner.cancel()
             flows_up.cancel()
+            # 쓰던 프롬프트를 그만두고, 그 런과 임시 폴더가 치워질 때까지 기다린다
+            closing.set()
+            await asyncio.to_thread(writers.shutdown)
             if hasattr(router, "aclose"):
                 await router.aclose()  # release the router's httpx client
             await flows.aclose()  # 인스턴스는 남는다 — 방처럼 보드가 내려가도 돈다
 
+    # 프롬프트 써 주기(`drafts.write_prompt`)의 스레드들과, 보드가 끝난다는 표시
+    writers, closing = ThreadPoolExecutor(), threading.Event()
     flows = Flows(config)
     app = FastAPI(title="agent-board", lifespan=lifespan)
     app.add_middleware(_OriginGate, allowed=allowed_hosts(config.allowed_hosts))
@@ -701,7 +707,9 @@ def create_app(
         """모델 단계 하나의 글을 그 단계의 서버·모델로 프롬프트로 → ``{prompt}``. 못 하면 409 와 그 문장.
         초안 파일에는 쓰지 않는다 — 화면이 칸에 넣고(Undo 를 위해 앞 글을 쥔 채) 보통의 저장으로 저장한다."""
         try:
-            text = await asyncio.to_thread(drafts.write_prompt, config, body.step)
+            text = await asyncio.get_running_loop().run_in_executor(
+                writers, drafts.write_prompt, config, body.step, closing
+            )
         except drafts.DraftProblem as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
         return {"prompt": text}
