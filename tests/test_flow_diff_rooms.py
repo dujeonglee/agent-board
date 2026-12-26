@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import copy
+import http.client
 import json
 import threading
 from collections.abc import Iterator
@@ -267,3 +268,120 @@ def test_a_long_list_and_a_long_file_say_how_much_is_left(lab: Lab) -> None:
     assert len(said) == 502 and said[-1] == "… 6 more lines"
     said = lab.as_("read/A", n, "diff", "long.txt").splitlines()
     assert len(said) == 501 and said[-1] == "… 101 more lines"
+
+
+# ── 화면 ──
+
+
+def rows_of(lab: Lab, n: int) -> str:
+    page = get(lab, f"/case/{n}")[1]
+    return page[page.index("<div>Started from") : page.index("<h2>Task</h2>")]
+
+
+def test_the_task_screen_links_each_room_without_comparing(
+    lab: Lab, monkeypatch
+) -> None:
+    monkeypatch.setattr(serve, "changes", lambda *_a: pytest.fail("it compared"))
+    source = lab.board.post(PROJECT)
+    n = start(lab, source)
+    assert "changed files" not in rows_of(lab, n)
+    lab.read(n)
+    lab.design(n)
+    lab.woken("build/A")
+
+    def line(who: str, said: str, now: str = "") -> str:
+        where = f"/f/t/case/{n}/diff/{lab.room(who)}"
+        return f"<div>{said} — <a href='{where}'>changed files</a>{now}</div>"
+
+    lines = [
+        line("read/A", "read/A"),
+        line("read/B", "read/B"),
+        line("design/A", "design/A"),
+        line("design/B", "design/B", " · files now"),
+        line("build/A", "build"),
+    ]
+    assert "".join(lines) in rows_of(lab, n)
+    lab.board.store.delete(source)
+    seen = rows_of(lab, n)
+    assert "<div>The starting post is gone — no comparison.</div>" in seen
+    assert "changed files" not in seen
+    code, said = get(lab, f"/case/{n}/diff/{lab.room('build/A')}")
+    assert code == 404 and "The starting post is gone" in said
+    lab.human(n, "drop", note="no")
+    assert "comparison" not in rows_of(lab, n)
+    assert "changed files" not in get(lab, f"/case/{lab.new()}")[1]
+
+
+def test_the_old_room_that_still_holds_the_files_has_its_own_line(two_builds) -> None:
+    lab, n, old = two_builds
+    seen = rows_of(lab, n)
+    now = f"diff/{old}'>changed files</a> · files now</div>"
+    assert now in seen and seen.count(">changed files</a> · files now") == 1
+    assert f"diff/{lab.room('build/A')}'>changed files</a></div>" in seen
+    assert get(lab, f"/case/{n}/diff/{old}")[0] == 200
+
+
+def test_the_list_and_one_file(lab: Lab) -> None:
+    n = start(lab, lab.board.post(PROJECT, "A <b> project"))
+    lab.woken("read/A", "read/B")
+    room = lab.room("read/A")
+    where = f"/case/{n}/diff/{room}"
+    code, page = get(lab, where)
+    assert code == 200 and "<h1>read/A — no files changed</h1>" in page
+    assert "<script" not in page  # 다시 그리지 않는다
+    ws = lab.board.ws(room)
+    (ws / "main.py").write_text("<i>v1</i>\n")
+    (ws / "a & 'b'?.txt").write_text("x\n")
+    (ws / "blob").write_bytes(b"\xff")
+    (ws / "node_modules").mkdir()
+    (ws / "node_modules" / "x").write_text("1")
+    page = get(lab, where)[1]
+    assert "<h1>read/A — 3 files changed</h1>" in page
+    assert "the post &quot;A &lt;b&gt; project&quot; as it is now." in page
+    odd = "a%20%26%20%27b%27%3F.txt"
+    for row in (
+        f"<td class='mute'>added</td><td><a href='/f/t{where}?file={odd}'>",
+        ">a &amp; &#x27;b&#x27;?.txt</a></td><td>+1 −0</td>",
+        "<td class='mute'>changed</td><td>node_modules/</td><td>(1 file)</td>",
+        f"<a href='/f/t{where}?file=main.py'>main.py</a></td><td>+1 −1</td>",
+        "blob</a></td><td>binary</td>",
+    ):
+        assert row in page
+    assert "<h1>a &amp; &#x27;b&#x27;?.txt</h1>" in get(lab, f"{where}?file={odd}")[1]
+    page = get(lab, f"{where}?file=main.py")[1]
+    assert "<span class='del'>-v0</span>" in page
+    assert "<span class='add'>+&lt;i&gt;v1&lt;/i&gt;</span>" in page
+    assert f"<a href='/f/t/case/{n}'>Task {n}</a> › read/A changes" in page
+    assert "(binary)" in get(lab, f"{where}?file=blob")[1]
+
+
+def test_only_this_tasks_rooms_and_only_changed_files_are_shown(lab: Lab) -> None:
+    source = lab.board.post(PROJECT)
+    n = start(lab, source)
+    lab.woken("read/A", "read/B")
+    room = lab.room("read/A")
+    other = start(lab, source)
+    (lab.board.ws(room) / "out").symlink_to("/etc")
+    for path in (
+        f"/case/{n}/diff/{source}",  # 흐름의 방이 아니다
+        f"/case/{n}/diff/nope",
+        f"/case/{other}/diff/{room}",  # 다른 건의 방이다
+        f"/case/99/diff/{room}",
+        f"/case/{n}/diff/{room}?file=../{source}/main.py",
+        f"/case/{n}/diff/{room}?file=/etc/hosts",
+        f"/case/{n}/diff/{room}?file=out/hosts",
+        f"/case/{n}/diff/{room}?file=.agent-cli/talk",
+        f"/case/{n}/diff/{room}?file=main.py",  # 그대로다
+    ):
+        code, page = get(lab, path)
+        assert code == 404 and "<script" not in page, path
+    assert "+link to /etc" in get(lab, f"/case/{n}/diff/{room}?file=out")[1]
+
+
+def test_the_origin_rule_holds_for_the_new_paths(lab: Lab) -> None:
+    n = start(lab, lab.board.post(PROJECT))
+    for path in (f"/case/{n}/diff/x", f"/api/case/{n}/folders"):
+        conn = http.client.HTTPConnection("127.0.0.1", lab.http.port, timeout=10)
+        conn.request("GET", path, headers={"Host": "evil.example"})
+        assert conn.getresponse().status == 403
+        conn.close()

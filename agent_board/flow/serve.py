@@ -6,7 +6,7 @@
   단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 지금 낼 것이 남았고(결과, 또는 표) 그 서버에서 일하는 방이 없는
   것을 서버마다 하나씩 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
   한 번에 방 하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
-- HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, `GET /api/state`, 새 일 `POST /task`,
+- HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, 방의 바뀐 파일 `/case/<n>/diff/<글 id>[?file=…]`, `GET /api/state`, 새 일 `POST /task`,
   사람의 결정 `POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
   방 안의 `flow diff` 는 `GET /api/case/<n>/folders` 로 폴더의 경로를 묻는다.
   바깥의 검토자는 JSON 으로: `GET /api/case/<n>`, `POST /api/case/<n>/send|note` — 판정은 폼과 같은 `decide` 하나,
@@ -40,6 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from agent_board import osdep
+from agent_board.flow.compare import Change, against, capped, changes, find, n_files
 from agent_board.flow.definition import (
     FLOW_FILE,
     HUMAN,
@@ -254,24 +255,42 @@ class Instance:
         except OSError:
             return None
 
-    def folders(self, n: int) -> dict:
-        """건 ``n`` 의 폴더들 — 시작한 글(지워졌으면 None)과, 지금 쓰는 방마다. 방 안의 `flow diff` 가 묻는다."""
-        files = files_now(self.engine("view"), n)
+    def sides(self, n: int) -> tuple[dict, dict | None, list[dict]]:
+        """건 ``n`` 에서 비교할 두 쪽 — (엔진의 view, 시작한 글(지워졌으면 None), 방들)."""
+        view = self.engine("view")
+        files = files_now(view, n)
         if files is None:
             raise EngineError(f"case #{n} is closed or did not start from a post")
         posts = self.posts()
         if posts is None:
             raise EngineError("the board is not reachable")
         source = next((p for p in posts if p["post_id"] == files["source"]), None)
+        return view, source, rooms_to_compare(posts, self.name, n, files)
+
+    def folders(self, n: int) -> dict:
+        """건 ``n`` 의 폴더들 — 시작한 글과, 지금 쓰는 방마다. 방 안의 `flow diff` 가 묻는다."""
+        view, source, here = self.sides(n)
         return {
             "source": source
             and {"title": source["topic"], "workspace": source["workspace"]},
             "rooms": [
                 {k: r[k] for k in ("step", "entrant", "workspace")}
-                for r in rooms_to_compare(posts, self.name, n, files)
-                if is_fresh(r, files)
+                for r in here
+                if is_fresh(r, files_now(view, n))
             ],
         }
+
+    def compared(self, n: int, post_id: str) -> tuple[str, str, list[Change]]:
+        """방 하나의 (이름, 시작한 글의 제목, 바뀐 것들) — 이 건의 방이 아니면 거절한다."""
+        view, source, here = self.sides(n)
+        r = next((r for r in here if r["post_id"] == post_id), None)
+        if r is None:
+            raise EngineError(f"case #{n} has no such room now")
+        if source is None:
+            raise EngineError("The starting post is gone — no comparison.")
+        step = next(s for s in view["steps"] if s["name"] == r["step"])
+        found = changes(Path(source["workspace"]), Path(r["workspace"]))
+        return party(step, r["entrant"]), source["topic"], found
 
     def new_task(self, text: str, source: str) -> str | None:
         """새 일 — ``source`` 는 고른 글의 id(없으면 빈 방에서). 거절이면 그 문장."""
@@ -583,9 +602,11 @@ document.querySelector('select[name=from]').addEventListener('change', async fun
 </script>"""
 
 
-def crumbs(name: str, base: str, case: int | None = None) -> str:
-    """`Board › <흐름> › Task <n>` — Board 는 보드의 목록(base path 밖의 `/`)."""
+def crumbs(name: str, base: str, case: int | None = None, at: str = "") -> str:
+    """`Board › <흐름> › Task <n> › <at>` — Board 는 보드의 목록(base path 밖의 `/`)."""
     out = f"<a href='/'>Board</a> › <a href='{base}/'>{escape(name)}</a>"
+    if at:
+        return f"{out} › <a href='{base}/case/{case}'>Task {case}</a> › {escape(at)}"
     if case is not None:
         out += f" › Task {case}"
     return out
@@ -820,6 +841,7 @@ def case_page(
         f"{outcome_line(c, votes)}"
         f"{entrants_line(seen['entrants'].get(str(n)))}"
         f"{files_lines(c, name, seen['steps'], posts)}"
+        f"{changes_lines(n, name, base, seen, posts)}"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
@@ -905,6 +927,66 @@ def files_lines(c: dict, name: str, steps: list[dict], posts: list[dict] | None)
     if result:
         lines.append(f"Result: {link(result, result['topic'])}")
     return "".join(f"<div>{line}</div>" for line in lines)
+
+
+def changes_lines(
+    n: int, name: str, base: str, seen: dict, posts: list[dict] | None
+) -> str:
+    """글에서 시작한 열린 건 — 방마다 바뀐 파일의 목록으로 가는 줄. 여기서는 비교하지 않는다(몇 초마다 다시 그린다)."""
+    files = files_now(seen, n)
+    here = rooms_to_compare(posts or [], name, n, files) if files else []
+    if not here:
+        return ""
+    if files["source"] not in [p["post_id"] for p in posts]:
+        return "<div>The starting post is gone — no comparison.</div>"
+    names = {(s["name"], e): party(s, e) for s in seen["steps"] for e in entrants(s)}
+    order = list(names)
+    here = [r for r in here if (r["step"], r["entrant"]) in names]
+    here.sort(key=lambda r: order.index((r["step"], r["entrant"])))
+    return "".join(
+        f"<div>{escape(names[r['step'], r['entrant']])} — "
+        f"<a href='{base}/case/{n}/diff/{escape(r['post_id'])}'>changed files</a>"
+        f"{' · files now' if is_at(r, files) else ''}</div>"
+        for r in here
+    )
+
+
+def changes_page(who: str, title: str, found: list[Change], here: str) -> str:
+    """방 하나의 바뀐 파일들 — 무엇과 비교했는가, 파일마다 종류와 줄 수. ``here`` 는 이 화면의 주소."""
+    count = sum(not c.files for c in found)
+    shown, left = capped(found)
+
+    def named(c: Change) -> str:
+        if c.files:  # 접힌 폴더는 열지 않는다
+            return escape(c.path)
+        where = f"{here}?file={urllib.parse.quote(c.path, safe='/')}"
+        return f"<a href='{where}'>{escape(c.path)}</a>"
+
+    rows = "".join(
+        f"<tr><td class='mute'>{c.kind}</td><td>{named(c)}</td><td>{c.size()}</td></tr>"
+        for c in shown
+    )
+    return (
+        f"<div class='bar'><h1>{escape(who)} — "
+        f"{f'{n_files(count)} changed' if count else 'no files changed'}</h1></div>"
+        f"<p class='sentence mute'>{escape(against(title))}</p>"
+        f"<table class='changes'><tbody>{rows}</tbody></table>"
+        f"<div class='mute'>{left}</div>"
+    )
+
+
+def diff_page(who: str, title: str, change: Change, here: str) -> str:
+    """파일 하나의 차이 — 더한 줄과 뺀 줄은 줄머리의 `+`·`-` 와 바탕색으로."""
+    shown, left = capped(change.diff())
+    marks = {"+": " class='add'", "-": " class='del'"}
+    rows = "".join(f"<span{marks.get(x[0], '')}>{escape(x)}</span>" for x in shown)
+    return (
+        f"<div class='bar'><h1>{escape(change.path)}</h1>"
+        f"<span class='mute'>{change.kind} {change.size()}</span></div>"
+        f"<p class='sentence mute'>{escape(against(title))}</p>"
+        f"<p class='sentence'><a href='{here}'>All changed files of {escape(who)}</a></p>"
+        f"<pre class='diff'>{rows}</pre><div class='mute'>{left}</div>"
+    )
 
 
 def plural(rounds_: int) -> str:
@@ -1013,12 +1095,14 @@ def written_head(e: dict, angles: dict[str, str]) -> str:
     return f"<b>{escape(e['from_state'])}</b> <span class='mute'>→ {escape(e['to_state'])}</span>"
 
 
-def message_page(title: str, text: str, name: str, base: str) -> str:
+def message_page(
+    title: str, text: str, name: str, base: str, script: str = REFRESH
+) -> str:
     return page(
         title,
         crumbs(name, base),
         f"<div class='bar'><h1>{escape(title)}</h1></div><pre>{escape(text)}</pre>",
-        REFRESH,
+        script,
     )
 
 
@@ -1068,12 +1152,30 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 posts=posts,
             )
 
+        def diff(self, n: int, post_id: str, file: str) -> None:
+            """방 하나의 바뀐 파일들, ``file`` 이 있으면 그 파일의 차이 — 다시 그리지 않는다(열 때마다 비교한다)."""
+            here = f"{inst.base}/case/{n}/diff/{post_id}"
+            try:
+                who, title, found = inst.compared(n, post_id)
+            except OSError as e:
+                raise EngineError(f"Could not compare the folders: {e}") from None
+            if not file:
+                body = changes_page(who, title, found, here)
+            else:
+                change = find(found, file)
+                if change is None:
+                    raise EngineError(f'"{file}" is not a changed file of {who}.')
+                body = diff_page(who, title, change, here)
+            where = crumbs(inst.name, inst.base, n, f"{who} changes")
+            self.send(200, page(f"Task {n} — {who}", where, body, ""))
+
         def do_GET(self) -> None:
             if self.refused():
                 return
             parts = urllib.parse.urlsplit(self.path)
             path, query = parts.path, urllib.parse.parse_qs(parts.query)
             m = re.fullmatch(r"/case/(\d+)", path)
+            diff = re.fullmatch(r"/case/(\d+)/diff/([^/]+)", path)
             api = re.fullmatch(r"/api/case/(\d+)(/folders)?", path)
             try:
                 if path == "/":
@@ -1104,6 +1206,9 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                     view = inst.engine("view-case", case=int(m.group(1)))
                     body = self.case(view)
                     self.send(200, body)
+                elif diff:
+                    file = query.get("file", [""])[0]
+                    self.diff(int(diff.group(1)), diff.group(2), file)
                 else:
                     self.send(
                         404, message_page("Not found", path, inst.name, inst.base)
@@ -1114,8 +1219,9 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 elif api:  # 없는 건
                     self.send(404, json.dumps({"error": str(e)}), "application/json")
                 else:
-                    page_ = message_page("Engine", str(e), inst.name, inst.base)
-                    self.send(404 if m else 500, page_)
+                    again = "" if diff else REFRESH  # 비교는 열 때만 한다
+                    page_ = message_page("Engine", str(e), inst.name, inst.base, again)
+                    self.send(404 if m or diff else 500, page_)
 
         def do_POST(self) -> None:
             if self.refused():

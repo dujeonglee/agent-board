@@ -85,7 +85,7 @@ class Change:
     def size(self) -> str:
         """목록에서 이름 옆의 말 — `+12 −3`, `binary`…, 접힌 폴더면 `(38 files)`."""
         if self.files:
-            return f"({plural(self.files)})"
+            return f"({n_files(self.files)})"
         try:
             pair = self._both()
         except Unshown as e:
@@ -110,7 +110,7 @@ class Change:
         return out or ["(empty file)"]
 
 
-def plural(files: int) -> str:
+def n_files(files: int) -> str:
     return f"{files:,} file{'' if files == 1 else 's'}"
 
 
