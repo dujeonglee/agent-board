@@ -21,6 +21,8 @@ from test_flow_modify import (  # noqa: F401
 from test_flow_rewake import Laps
 from test_flow_vote import Voting
 
+from agent_board.flow.definition import problem
+
 
 def _with(flow: dict, at_once: dict | None) -> dict:
     flow = copy.deepcopy(flow)
@@ -77,6 +79,22 @@ def _said(lab: Laps) -> str:
     return lab.inst.state()["entrants"]["1"]
 
 
+# ── 정의 ──
+
+
+@pytest.mark.parametrize("n", [0, -1, True, "2", 1.5, None])
+def test_the_number_is_whole_and_from_one(n) -> None:
+    said = "The flow's at_once is a whole number from 1 for each server."
+    assert problem(_with(FLOW, {"far": 2, "local": n})) == said
+    assert problem({**FLOW, "at_once": n}) == said
+
+
+@pytest.mark.parametrize("at_once", [None, {}, {"local": 1}, {"local": 2, "gone": 9}])
+def test_a_flow_may_leave_it_out(at_once) -> None:
+    """쓰지 않는 서버의 이름은 거절하지 않는다."""
+    assert problem(_with(FLOW, at_once)) is None
+
+
 # ── 배차 ──
 
 
@@ -107,11 +125,12 @@ def _saved_preset(bench) -> dict:  # noqa: F811
     return json.loads(file.read_text(encoding="utf-8"))
 
 
-def test_save_as_preset(board, bench) -> None:  # noqa: F811
+def test_save_as_preset_leaves_it_out(board, bench) -> None:  # noqa: F811
     _cfg, _store, c = board
     bench.write_flow(_with(FLOW, {"local": 2}))
     c.post("/f/t/save-preset", headers=ORIGIN)
-    assert _saved_preset(bench)["at_once"] == {"local": 2}
+    saved = _saved_preset(bench)
+    assert "at_once" not in saved and saved["rules"] == FLOW["rules"]
 
 
 def test_modify_does_not_take_it(board, bench) -> None:  # noqa: F811
