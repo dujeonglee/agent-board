@@ -62,6 +62,7 @@ from agent_board.flow.rounds import (
     picked,
     rounds,
     since,
+    started_at,
     turn,
     visit,
     visits,
@@ -104,6 +105,30 @@ DIFF = (
 )
 DIFF_OTHERS = (
     "`flow diff <model>` lists another model's changes, once every model has sent."
+)
+
+# ── 저장소를 함께 쓰는 건의 방이 읽는 글 전부 — 실제 모델로 잰 문장이다. 글자를 바꾸면 다시 잰다 ──
+PASSES_REPO = {  # `PASSES_COPY` 의 자리
+    "": "When you send the task forward, the step that gets it starts from your branch; "
+    "a step you send it back to keeps its own.",
+    VOTE: "The step after this one starts from the branch of the result that is chosen.",
+    MERGE: "Your branch does not pass on: other than the shared folder, "
+    "only what you send with `flow send` does.",
+}
+REPO = Template("""## The repository
+
+This task works in the git repository at `$repo`.
+Your branch is `$branch`. Make your worktree once, from your room's folder:
+
+    $git worktree add "$$PWD/work" -b $branch $start
+
+Work only inside `work/` — read there too — and commit there. Do not switch branches, and do not touch another worktree or the repository's own folder. When you send, name your branch and your last commit.""")
+REPO_OTHERS = (  # 투표 단계에만 — 뒤에 다른 모델마다 명령 한 줄
+    "To judge another model's result, read its diff — do not check out its branch:"
+)
+REPO_DIFF = Template("    git -C work diff $start $branch")
+NO_BRANCH = Template(  # `flow send` 의 거절
+    "your branch $branch is not in $repo yet; make your worktree first, as STEP.md says"
 )
 
 
@@ -326,6 +351,11 @@ def cmd_send(args: list[str]) -> None:
     """Send this case on to one of the step's destinations, with what was done or why."""
     case = case_on_turn()
     state = case["state"]
+    shared = LEDGER.repo(case["n"]) if MODELS else None
+    if shared:  # 없는 브랜치를 넘기면 다음 방이 갈라질 곳이 없다
+        mine = my_branch(case["n"], ENTRANT or next(iter(MODELS)))
+        if repo.commit_of(Path(shared["path"]), mine) is None:
+            die(NO_BRANCH.substitute(branch=mine, repo=shared["path"]))
     places = goes(state)
     if not places:
         die(f"{state} is the last step: accept the task or drop it")
@@ -654,16 +684,46 @@ def several_text(ends: str) -> str:
     return text.substitute(entrant=ENTRANT).strip()
 
 
+def my_branch(n: int, entrant: str) -> str:
+    """이 방의 단계에서, 참가자 ``entrant`` 의 지금 방의 브랜치."""
+    nth = len(births(ORDER, ACTOR, LEDGER.events(n)))
+    return branch(NAME, n, ACTOR, entrant, nth)
+
+
+def repo_text(shared: dict) -> str:
+    """저장소를 함께 쓰는 건의 방이 읽는 절 — 이름과 시작점은 채워 넣은 글자다. 투표 단계면 다른 모델의 결과를 읽는 명령도."""
+    events = LEDGER.events(CASE)
+    came = started_at(ORDER, ACTOR, events)
+    start = branch_of(CASE, events, *came) if came else shared["start"]
+    me = ENTRANT or next(iter(MODELS))
+    text = REPO.substitute(
+        repo=shared["path"],
+        git=repo.git(shared["path"]),
+        branch=my_branch(CASE, me),
+        start=start,
+    )
+    if STEP[ACTOR].get("ends") != VOTE:
+        return text
+    diffs = [
+        REPO_DIFF.substitute(start=start, branch=my_branch(CASE, e))
+        for e in MODELS
+        if e != me
+    ]
+    return "\n".join([text, "", REPO_OTHERS, "", *diffs])
+
+
 def cmd_step_text(_args) -> None:
-    """이 방의 STEP.md — ① 단계의 프롬프트 ② 이 모델의 관점(있으면) ③ 명령 표(갈 곳마다 한 줄) ④ 공통 글(여럿이면 한 문단
-    더) ⑤ 흐름의 rules."""
+    """이 방의 STEP.md — ① 단계의 프롬프트 ② 이 모델의 관점(있으면) ③ 명령 표(갈 곳마다 한 줄) ④ 공통 글(저장소를 함께 쓰면 그
+    절, 여럿이면 한 문단 더) ⑤ 흐름의 rules."""
     if not MODELS:
         die("step-text is for a model step's room (FLOW_STEP)")
     several = len(MODELS) > 1
     ends = STEP[ACTOR].get("ends", "")
     copied = CASE is not None and LEDGER.files(CASE) is not None
-    folder = FOLDER
+    shared = None if CASE is None else LEDGER.repo(CASE)
+    folder, passes = FOLDER, PASSES_REPO[ends] if shared else PASSES
     if copied:
+        passes = PASSES_COPY[ends]
         others = f" {DIFF_OTHERS}" if ends == VOTE else ""
         folder = f"{FOLDER_COPY}\n- {DIFF}{others}"
     places = goes(ACTOR)
@@ -686,12 +746,9 @@ def cmd_step_text(_args) -> None:
         *([f"## Your angle\n\n{angle}"] if angle else []),
         f"## Your commands\n\n| command | {head} |\n|---|---|\n{rows}",
         Template(COMMON.read_text(encoding="utf-8"))
-        .substitute(
-            shared=str(SHARED),
-            folder=folder,
-            passes=PASSES_COPY[ends] if copied else PASSES,
-        )
+        .substitute(shared=str(SHARED), folder=folder, passes=passes)
         .strip(),
+        *([repo_text(shared)] if shared else []),
         *([several_text(ends)] if several else []),
     ]
     if str(FLOW.get("rules", "")).strip():

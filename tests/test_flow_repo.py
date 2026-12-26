@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import copy
 import random
+import shlex
 from pathlib import Path
 
 import pytest
@@ -198,3 +200,196 @@ def test_there_is_no_post_to_compare_with(bench, project) -> None:  # noqa: F811
     assert said == (
         f"flow: case #{n} did not start from a post, so there is nothing to compare with\n"
     )
+
+
+# ── STEP.md ──
+
+SECTION = """## The repository
+
+This task works in the git repository at `{repo}`.
+Your branch is `{branch}`. Make your worktree once, from your room's folder:
+
+    git -C '{repo}' worktree add "$PWD/work" -b {branch} {start}
+
+Work only inside `work/` — read there too — and commit there. Do not switch branches, and do not touch another worktree \
+or the repository's own folder. When you send, name your branch and your last commit.
+"""
+OTHERS = """
+To judge another model's result, read its diff — do not check out its branch:
+
+"""
+ENDS = {
+    "read/A": "- Your branch does not pass on: other than the shared folder, only what you send with `flow send` does.",
+    "design/B": "- The step after this one starts from the branch of the result that is chosen.",
+    "build/A": "- When you send the task forward, the step that gets it starts from your branch; a step you send it "
+    "back to keeps its own.",
+}
+PASSES = "- Other than that, only what you send with `flow send` passes between steps."
+
+
+def section(bench, who: str, n: int) -> str:  # noqa: F811
+    text = bench.as_(who, n, "step-text")
+    return text[text.index("## The repository") :].partition("\n## ")[0].rstrip() + "\n"
+
+
+def expected(project: Path, name: str, start: str) -> str:
+    return SECTION.format(repo=project.as_posix(), branch=f"flow/t-{name}", start=start)
+
+
+def arrive(bench, project: Path, step: str) -> int:  # noqa: F811
+    """새 건을 ``step`` 까지 데려간다 — design 의 결과는 B 의 것."""
+    n = share(bench, project)
+    for e in "AB":
+        _branch(project, f"{n}-read-{e}")
+        _branch(project, f"{n}-design-{e}")
+    if step != "read":
+        for e in "AB":
+            part(bench, f"read/{e}", n)
+    if step == "build":
+        vote(bench, n, "BB")
+        _branch(project, f"{n}-build-A")
+    return n
+
+
+def test_what_a_room_reads(bench, project) -> None:  # noqa: F811
+    start = git(project, "rev-parse", "HEAD")
+    n = arrive(bench, project, "read")
+    assert section(bench, "read/A", n) == expected(project, "1-read-A", start)
+    assert section(bench, "read/B", n) == expected(project, "1-read-B", start)
+    for e in "AB":
+        part(bench, f"read/{e}", n)
+    for me, other in ("AB", "BA"):
+        diff = f"    git -C work diff {start} flow/t-1-design-{other}\n"
+        said = expected(project, f"1-design-{me}", start) + OTHERS + diff
+        assert section(bench, f"design/{me}", n) == said
+    vote(bench, n, "BB")
+    said = expected(project, "1-build-A", "flow/t-1-design-B")
+    assert section(bench, "build/A", n) == said
+    # 되돌아온 방의 글은 그대로다 — 지금의 브랜치(build 의 것)가 아니라 그 방이 갈라진 곳
+    _branch(project, "1-build-A")
+    part(bench, "build/A", n, "design")
+    said = expected(project, "1-design-A", start) + OTHERS
+    assert section(bench, "design/A", n).startswith(said)
+    vote(bench, n, "AA")
+    said = expected(project, "1-build-A-2", "flow/t-1-design-A")
+    assert section(bench, "build/A", n) == said
+
+
+@pytest.mark.parametrize("who", list(ENDS))
+def test_the_rest_of_the_text_is_that_of_an_empty_room(bench, project, who) -> None:  # noqa: F811
+    n, plain = arrive(bench, project, who.partition("/")[0]), bench.new()
+    text = bench.as_(who, n, "step-text")
+    mine = section(bench, who, n)
+    assert text.count(mine) == 1
+    rest = text.replace(mine + "\n", "").replace("\n\n" + mine, "\n")
+    empty = bench.as_(who, plain, "step-text")
+    assert empty.count(PASSES) == 1 and "## The repository" not in empty
+    assert rest == empty.replace(PASSES, ENDS[who])
+    after = text[text.index(mine) + len(mine) :]
+    assert after.startswith("\n## Other models do this step too") or not after
+    before = text[: text.index(mine)]
+    assert before.endswith(ENDS[who] + "\n\n")
+
+
+def test_three_models_read_each_others_diffs(project, tmp_path) -> None:
+    flow = copy.deepcopy(FLOW)
+    del flow["steps"][0]
+    flow["steps"][0]["models"] *= 2
+    flow["steps"][0]["models"].pop()
+    flow["steps"][1]["to"], flow["steps"][2]["to"] = [], []
+    three = Rooms(tmp_path, flow)
+    n = share(three, project)
+    start = git(project, "rev-parse", "HEAD")
+    diffs = [f"    git -C work diff {start} flow/t-1-design-{e}\n" for e in "AC"]
+    assert section(three, "design/B", n).endswith(OTHERS + "".join(diffs))
+
+
+# ── 브랜치 없이 보내기 ──
+
+
+def test_a_room_sends_only_with_its_branch(bench, project) -> None:  # noqa: F811
+    n = share(bench, project)
+    said = part_refused(bench, "read/A", n)
+    assert said == (
+        f"flow: your branch flow/t-1-read-A is not in {project} yet; "
+        "make your worktree first, as STEP.md says\n"
+    )
+    _branch(project, "1-read-B")
+    part_refused(bench, "read/A", n)
+    assert bench.events(n) == []
+    _branch(project, "1-read-A")
+    git(project, "pack-refs", "--all")
+    part(bench, "read/A", n)
+    plain = bench.new()
+    part(bench, "read/A", plain)  # 저장소를 쓰지 않는 건
+
+
+def test_a_new_room_of_a_step_needs_its_own_branch(bench, project) -> None:  # noqa: F811
+    n = arrive(bench, project, "build")
+    part(bench, "build/A", n, "design")
+    vote(bench, n, "BB")
+    assert "flow/t-1-build-A-2 is not in" in part_refused(bench, "build/A", n, "you")
+
+
+def part_refused(bench, who: str, n: int, *to: str) -> str:  # noqa: F811
+    file = bench.note(bench.tmp / "r" / who, "x")
+    return bench.as_(who, n, "send", *to, file, code=2)
+
+
+# ── 적힌 명령을 그대로 ──
+
+
+class Room:
+    """방 하나 — `STEP.md` 에 적힌 명령을 글자 그대로 실행한다(셸이 하는 일은 낱말 나누기와 `$PWD` 뿐이다)."""
+
+    def __init__(self, bench, folder: Path, who: str, n: int) -> None:  # noqa: F811
+        self.folder = folder
+        folder.mkdir()
+        self.text = section(bench, who, n)
+        (command,) = [x for x in self.lines() if "worktree add" in x]
+        self.run(command)
+
+    def lines(self) -> list[str]:
+        return [x.strip() for x in self.text.splitlines() if x.startswith("    ")]
+
+    def run(self, command: str) -> str:
+        words = shlex.split(command.replace("$PWD", self.folder.as_posix()))
+        assert words.pop(0) == "git"
+        return git(self.folder, *words)
+
+    def commit(self, name: str) -> None:
+        commit(self.folder / "work", name)
+
+
+def test_the_written_commands_work(bench, project, tmp_path) -> None:  # noqa: F811
+    commit(project, "main.py", "v0")
+    (project / "main.py").write_text("not committed")
+    n = share(bench, project)
+    rooms = {}
+
+    def enter(*who: str) -> None:
+        for w in who:
+            folder = tmp_path / f"room{len(rooms)}"
+            rooms[w] = Room(bench, folder, w, n)
+
+    enter("read/A", "read/B")
+    assert (rooms["read/A"].folder / "work" / "main.py").read_text() == "v0"
+    for e in "AB":
+        part(bench, f"read/{e}", n)
+    enter("design/A", "design/B")
+    for e in "AB":
+        rooms[f"design/{e}"].commit(f"by-{e}")
+    a = rooms["design/A"]
+    diff = a.run(a.lines()[-1])  # B 의 결과를 checkout 없이 읽는다
+    assert "by-B" in diff and "by-A" not in diff
+    vote(bench, n, "BB")
+    enter("build/A")
+    work = rooms["build/A"].folder / "work"
+    assert (work / "by-B").exists() and not (work / "by-A").exists()
+    part(bench, "build/A", n, "design")
+    rooms["design/B"].commit("fixed")  # 되돌아온 방은 있던 worktree 에서
+    vote(bench, n, "BB")
+    enter("build/A")
+    assert (rooms["build/A"].folder / "work" / "fixed").exists()
+    # 사람의 checkout 은 그대로다
+    assert git(project, "status", "-sb").splitlines() == ["## main", " M main.py"]
