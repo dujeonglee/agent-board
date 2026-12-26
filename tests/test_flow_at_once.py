@@ -15,6 +15,7 @@ from test_flow_merge import Rooms
 from test_flow_modify import (  # noqa: F401
     ORIGIN,
     _on_disk,
+    _room,
     bench,
     board,
 )
@@ -209,8 +210,26 @@ def test_save_as_preset_leaves_it_out(board, bench) -> None:  # noqa: F811
     assert "at_once" not in saved and saved["rules"] == FLOW["rules"]
 
 
-def test_modify_does_not_take_it(board, bench) -> None:  # noqa: F811
+def test_modify_sets_and_removes_it_without_a_restart(board, bench) -> None:  # noqa: F811
+    cfg, store, c = board
+    room = _room(store, cfg, flow="t", step="write", case=1, knobs={"model": "m"})
+    before = store.get(room).knobs
+    new = {**FLOW, "at_once": {"local": 2}}
+    said = c.post("/api/flows/t/preview", json=new).json()
+    assert said == {"problem": None, "restart": []}
+    r = c.post("/f/t/modify", json=new, headers=ORIGIN)
+    assert r.json() == {"url": "/f/t/?saved=0"}
+    assert _on_disk(bench) == new and store.get(room).knobs == before
+    r = c.post("/f/t/modify", json={**FLOW, "at_once": {"local": 0}}, headers=ORIGIN)
+    assert r.status_code == 409 and _on_disk(bench) == new
+    c.post("/f/t/modify", json=FLOW, headers=ORIGIN)
+    assert _on_disk(bench) == FLOW
+
+
+def test_the_draft_carries_it_into_the_flow(board, bench) -> None:  # noqa: F811
     _cfg, _store, c = board
-    new = {**FLOW, "rules": "Be kind.", "at_once": {"local": 2}}
-    assert c.post("/f/t/modify", json=new, headers=ORIGIN).status_code == 200
-    assert "at_once" not in _on_disk(bench)
+    draft = {**FLOW, "name": "new", "at_once": {"local": 2}}
+    assert c.put("/api/draft", json=draft).json()["check"] is None
+    assert c.post("/api/draft/create", headers=ORIGIN).status_code == 200
+    made = bench.dir.parent / "new" / "flow.json"
+    assert json.loads(made.read_text()) == draft
