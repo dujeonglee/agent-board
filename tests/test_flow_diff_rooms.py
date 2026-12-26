@@ -155,6 +155,7 @@ def test_the_changes_of_earlier_steps_are_in_it(lab: Lab) -> None:
     for args in ((), ("A",)):
         said = lab.as_("build/A", n, "diff", *args)
         assert said == HEAD + "modified  main.py  +1 −1\n"
+    assert lab.as_("read/A", n, "diff") == HEAD + "No files changed.\n"  # 이름이 같은 A
     # 모델이 하나인 단계는 참가자를 말하지 않아도 된다
     assert "+design B" in lab.ok("diff", "main.py", step="build", case=n)
 
