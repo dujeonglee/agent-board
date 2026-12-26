@@ -184,6 +184,16 @@ def test_an_audit_takes_one_place(audited) -> None:
     assert lab.lap() == "Woke #1 write B"
 
 
+def test_an_audit_waits_when_rooms_take_every_place(audited) -> None:
+    lab = audited({"local": 2}, lines=2)
+    n = lab.bench.new()
+    lab.lap()
+    _status(lab, "A", "B")
+    lab.bench.human(n, "note", note="Keep it short.")
+    assert lab.lap() == "A room is working: #1 write A"
+    assert lab.runs() == []
+
+
 def test_an_audit_starts_beside_a_working_room(audited) -> None:
     lab = audited({"local": 2})
     n = lab.bench.new()
