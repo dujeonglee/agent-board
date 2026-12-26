@@ -5,14 +5,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import stat
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from test_app import FakeKeepalive, FakeOrch, _registry
@@ -307,15 +308,26 @@ def test_a_board_that_ends_while_a_prompt_is_written(client, tmp_path, monkeypat
         encoding="utf-8",
     )
     draft_with(client)
-    with client:
-        ask = {"url": "/api/draft/write-prompt", "json": {"step": 1}}
-        threading.Thread(target=client.post, kwargs=ask, daemon=True).start()
-        end = time.time() + 10
-        while not (tmp_path / "pid").exists():
-            assert time.time() < end, "no run started"
-            time.sleep(0.02)
-    assert not pid_alive(int((tmp_path / "pid").read_text()))
-    assert list(temp.iterdir()) == []
+    app = client.app
+
+    async def board() -> tuple[bool, list]:
+        """lifespan 이 끝난 바로 그때 — `TestClient` 는 도는 요청까지 기다려서 그때를 볼 수 없다."""
+        async with app.router.lifespan_context(app):
+            http = httpx.AsyncClient(
+                transport=httpx.ASGITransport(app), base_url=BOARD_URL
+            )
+            asking = asyncio.create_task(
+                http.post("/api/draft/write-prompt", json={"step": 1}, timeout=30)
+            )
+            end = time.time() + 10
+            while not (tmp_path / "pid").exists():
+                assert time.time() < end, "no run started"
+                await asyncio.sleep(0.02)
+        left = pid_alive(int((tmp_path / "pid").read_text())), list(temp.iterdir())
+        await asking
+        return left
+
+    assert asyncio.run(board()) == (False, [])
     assert not (tmp_path / "done").exists()
 
 
