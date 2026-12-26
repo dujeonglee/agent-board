@@ -30,6 +30,7 @@ from pathlib import Path
 from string import Template
 
 from agent_board import osdep
+from agent_board.flow.compare import against, capped, changes, find
 from agent_board.flow.definition import (
     CLOSED,
     FLOW_FILE,
@@ -43,6 +44,7 @@ from agent_board.flow.definition import (
     party,
     problem,
 )
+from agent_board.flow.dispatch import Refused, instance
 from agent_board.flow.ledger import Ledger, Moved
 from agent_board.flow.rounds import (
     BALLOT,
@@ -492,6 +494,72 @@ def cmd_show(_args) -> None:
         )
 
 
+def folders(n: int) -> dict:
+    """건의 폴더들 — 흐름 인스턴스에 묻는다(경로는 보드만 안다)."""
+    try:
+        return instance(NAME, f"/api/case/{n}/folders")
+    except Refused as e:
+        if str(e) == "HTTP 404":  # 까닭이 없는 404 — 이 요청을 모르는 옛 판이다
+            die("the flow's instance is from an older version and cannot compare")
+        die(f"the flow's instance answered: {e}")
+    except (OSError, ValueError):
+        die("the flow's instance is not answering; try again in a minute")
+
+
+def cmd_diff(args: list[str]) -> None:
+    """What a room's folder changes from the post the case started from: the changed files, or one file's diff."""
+    if not MODELS:
+        die("flow diff is for a model step's room (FLOW_STEP)")
+    case = case_now()
+    n = case["n"]
+    if LEDGER.files(n) is None:
+        die(f"case #{n} did not start from a post, so there is nothing to compare with")
+    if case["state"] == CLOSED:
+        die(f"case #{n} is closed")
+    me = ENTRANT or next(iter(MODELS))
+    if len(args) == 2:
+        who, file = args
+        one_of(ACTOR, who)
+    else:  # 인자 하나는 참가자의 이름이거나 파일이다
+        one = args[0] if args else me
+        who, file = (one, "") if one in MODELS else (me, one)
+    now = gathering(case, LEDGER.events(n))
+    # 폴더는 결과의 것이다 — 표를 모으는 동안에는 결과가 다 모여 있다
+    if who != me and now and case["state"] == ACTOR and not now.voting:
+        waiting = ", ".join(now.todo)
+        die(
+            f"another model's changes are shown when every model has sent (waiting for {waiting})"
+        )
+    told = folders(n)
+    source = told["source"]
+    if source is None:
+        die(
+            f"the post case #{n} started from is gone, so there is nothing to compare with"
+        )
+    there = [
+        r["workspace"]
+        for r in told["rooms"]
+        if (r["step"], r["entrant"]) == (ACTOR, who)
+    ]
+    if not there:
+        die(f"{party(STEP[ACTOR], who)} has no room now")
+    try:
+        found = changes(Path(source["workspace"]), Path(there[0]))
+    except OSError as e:
+        die(f"cannot compare the folders: {e}")
+    if file:
+        change = find(found, file)
+        if change is None:
+            models = f"a model here ({', '.join(MODELS)}) or " if len(args) == 1 else ""
+            die(f'"{file}" is not {models}a changed file; flow diff lists them')
+        rows, left = capped(change.diff())
+    else:
+        print(against(source["title"]))
+        shown, left = capped(found)
+        rows = [f"{c.kind:<8}  {c.path}  {c.size()}" for c in shown]
+    print("\n".join([*(rows or ["No files changed."]), *([left] if left else [])]))
+
+
 def cmd_status(args) -> None:
     """Open cases; with `all`, closed ones too."""
     if args not in ([], ["all"]):
@@ -689,6 +757,7 @@ def cmd_view_case(_args) -> None:
 READERS = {
     "next": (cmd_next, (0,), ""),
     "show": (cmd_show, (0,), ""),
+    "diff": (cmd_diff, (0, 1, 2), "[<model>] [FILE]"),
     "status": (cmd_status, (0, 1), "[all]"),
     "todo": (cmd_todo, (0,), ""),
     "view": (cmd_view, (0,), ""),
