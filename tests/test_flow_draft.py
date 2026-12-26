@@ -297,8 +297,10 @@ def test_a_board_that_ends_while_a_prompt_is_written(client, tmp_path, monkeypat
     temp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(temp))
     (tmp_path / "fake-agent-cli").write_text(
-        f"#!{sys.executable}\nimport os, pathlib, time\n"
+        f"#!{sys.executable}\nimport os, pathlib, signal, sys, time\n"
         f"here = pathlib.Path({str(tmp_path)!r})\n"
+        # 끝내라고 하면 정리에 잠시 걸린다 — 보드가 그것까지 기다리는가
+        "signal.signal(signal.SIGTERM, lambda *_: (time.sleep(0.7), sys.exit(0)))\n"
         "(here / 'pid.part').write_text(str(os.getpid()))\n"
         "os.replace(here / 'pid.part', here / 'pid')\n"
         "time.sleep(3)\n(here / 'done').touch()\n",
