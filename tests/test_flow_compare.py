@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 from pathlib import Path
@@ -188,3 +189,32 @@ def test_the_cap_says_how_much_is_left() -> None:
 def test_a_missing_folder_is_an_error(two, tmp_path) -> None:
     with pytest.raises(FileNotFoundError):
         changes(tmp_path / "gone", two[1])
+
+
+def test_a_name_that_is_not_utf8_can_still_be_written(two, monkeypatch) -> None:
+    """macOS 는 그런 이름의 파일을 만들지 못한다 — 걷기가 준 것으로 본다."""
+    a, b = two
+    write(b, {"main.py": "new\n", "x/__pycache__/a": "1"})
+    real, bad = (
+        {root: list(compare.walk(root)) for root in two},
+        b"\xc7\xd1".decode("utf-8", "surrogateescape"),
+    )
+
+    def walk(root: Path):
+        for path, item in real[root]:
+            if root == b and path == "main.py":
+                yield f"{bad}.py", item
+            elif item.folded == "x/__pycache__":
+                yield path, dataclasses.replace(item, folded=bad)
+            else:
+                yield path, item
+
+    monkeypatch.setattr(compare, "walk", walk)
+    assert said(two) == [
+        "added ??.py +1 −0",
+        "changed ??/ (1 file)",
+        "deleted main.py +0 −3",
+    ]
+    assert find(changes(a, b), "??.py").diff() == ["@@ -0,0 +1 @@", "+new"]
+    item = compare.Item(b, 0, 0, bad, "")
+    assert item.lines() == ["link to ??\n"]

@@ -55,7 +55,7 @@ class Item:
     def lines(self) -> list[str]:
         """줄들(줄바꿈을 단 채로) — 링크는 한 줄이다."""
         if self.link is not None:
-            return [f"link to {self.link}\n"]
+            return [f"link to {legible(self.link)}\n"]
         if self.size > MAX_BYTES:
             raise Unshown("too large to compare")
         try:
@@ -108,6 +108,11 @@ class Change:
             if not line.endswith("\n"):
                 out.append("\\ No newline at end of file")
         return out or ["(empty file)"]
+
+
+def legible(name: str) -> str:
+    """UTF-8 이 아닌 이름(Linux — 옛 인코딩의 파일)도 적을 수 있게 — 못 읽는 글자는 `?` 로."""
+    return name.encode("utf-8", "replace").decode("utf-8")
 
 
 def n_files(files: int) -> str:
@@ -167,8 +172,10 @@ def changes(before: Path, after: Path) -> list[Change]:
             folds[folded] += 1
         else:
             kind = "modified" if old and new else "added" if new else "deleted"
-            out.append(Change(path, kind, old, new))
-    out += [Change(f"{path}/", "changed", files=n) for path, n in folds.items()]
+            out.append(Change(legible(path), kind, old, new))
+    out += [
+        Change(f"{legible(path)}/", "changed", files=n) for path, n in folds.items()
+    ]
     return sorted(out, key=lambda c: c.path)
 
 
