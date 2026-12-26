@@ -1,6 +1,6 @@
 // 흐름의 모델 단계가 쓰는 모델 줄(`models`)의 칸 — 새 흐름 화면(flow-new.js)과 흐름 고치기 화면(flow-modify.js)이 함께 쓴다.
 // 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·빼기와 끝내는 법(`ends` — 머지면 줄마다 관점 `angle`, 투표면 바퀴의 상한 `rounds`)이
-// 붙는다.
+// 붙는다. 흐름의 감사 모델(`auditor`)의 칸도 여기 있다.
 // 고를 수 있는 것은 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처 /api/endpoints·/api/models), 기본은 보드의 기본
 // 서버의 기본 모델.
 window.FlowPick = (function () {
@@ -110,5 +110,29 @@ window.FlowPick = (function () {
     if (s.ends !== "vote") delete s.rounds;
   }
 
-  return { esc, load, pickList, options, picker, edit, entrant, def: () => DEFAULT };
+  // 흐름 F 의 감사 모델 — 고르지 않으면 정의에 열쇠가 없다
+  function auditorPicker(F, name) {
+    const a = F.auditor;
+    return (
+      '<section><h2>Auditor</h2><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">' +
+      `<select data-auditor aria-label="Auditor" style="width:auto;flex:1 1 200px;min-width:0"><option value="">No auditor</option>${a || CHOICES.length ? options(a || {}) : ""}</select>` +
+      `<label style="display:flex;gap:4px;align-items:center;font-size:12px"><input type="checkbox" data-auditor-think${a ? "" : " disabled"}${a && a.thinking === "on" ? " checked" : ""}>Thinking</label></div>` +
+      '<p class="mute" style="margin:8px 0 0;font-size:13px">After each of your decisions the auditor reads the records and writes a better version of this flow as the preset ' +
+      `${esc(name || "<name>")}-audit. The flow itself does not change.</p></section>`
+    );
+  }
+
+  // 감사 모델의 칸(change 의 대상 ``t``)이면 그 고침을 F 에 옮긴다 → 그 칸이었는가
+  function editAuditor(F, t) {
+    if (t.dataset.auditor !== undefined) {
+      const c = t.value === "" ? null : pickList(F.auditor || {})[+t.value];
+      if (c) F.auditor = { endpoint: c.endpoint, model: c.model, thinking: (F.auditor || {}).thinking || "off" };
+      else delete F.auditor;
+    } else if (t.dataset.auditorThink !== undefined) {
+      F.auditor.thinking = t.checked ? "on" : "off";
+    } else return false;
+    return true;
+  }
+
+  return { esc, load, auditorPicker, editAuditor, pickList, options, picker, edit, entrant, def: () => DEFAULT };
 })();

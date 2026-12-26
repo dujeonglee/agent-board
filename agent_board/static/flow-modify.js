@@ -1,12 +1,12 @@
 // 흐름 고치기 화면 (v1.61.0) — 멈춘 흐름의 flow.json 을 그 자리에서. 고칠 수 있는 것은 모델 단계의 모델 줄(서버·모델·
-// 사고·관점, 더하고 빼기)·끝내는 법·프롬프트와 흐름의 rules 뿐이고, 단계의 이름·갈 곳은 읽기만 한다(구조 칸이 없다 — 저장도 구조가 다르면 거절한다).
+// 사고·관점, 더하고 빼기)·끝내는 법·프롬프트와 흐름의 rules·감사 모델(auditor)뿐이고, 단계의 이름·갈 곳은 읽기만 한다(구조 칸이 없다 — 저장도 구조가 다르면 거절한다).
 // Review changes → 저장 전 확인(바뀌는 것, 다시 뜰 방 — POST /api/flows/<이름>/preview, 쓰지 않는다) → Save
 // (POST /f/<이름>/modify) → 멈춘 흐름 화면. 거절은 한 문장으로, 적던 내용은 칸에 남는다.
 (function () {
   "use strict";
   const $root = document.getElementById("modify");
   const NAME = $root.dataset.flow;
-  const { esc, picker, edit, entrant } = window.FlowPick;
+  const { esc, picker, edit, entrant, auditorPicker, editAuditor } = window.FlowPick;
   let ORIG = null; // 불러온 정의 — 바뀐 것을 보이는 데만 쓴다
   let F = null; // 고치는 정의
   let RUNNING = false;
@@ -21,7 +21,7 @@
   function render() {
     let h =
       `<div class="bar"><h1>Modify ${esc(NAME)}</h1><span class="chip ${RUNNING ? "run" : "stop"}">${RUNNING ? "Running" : "Stopped"}</span></div>` +
-      '<p class="mute" style="margin:0 0 8px">You can change each step\'s models (server, model, thinking, angle), how several models end, the prompt, and the rules. ' +
+      '<p class="mute" style="margin:0 0 8px">You can change each step\'s models (server, model, thinking, angle), how several models end, the prompt, the rules and the auditor. ' +
       "To change the steps themselves, make a new flow.</p>" +
       '<section><div class="steps">';
     F.steps.forEach((s, i) => {
@@ -39,6 +39,7 @@
     h +=
       "</div></section>" +
       `<section><h2>Rules</h2><textarea data-f="rules" placeholder="Added to every step's prompt.">${esc(F.rules || "")}</textarea></section>` +
+      auditorPicker(F, NAME) +
       '<section><div id="confirm"></div><div class="btns" id="actions" style="margin-top:8px">' +
       '<button class="primary" data-act="review">Review changes</button>' +
       `<button data-act="cancel">Cancel</button><span class="err" id="err">${RUNNING ? esc("The flow is running. Stop it to save these changes.") : ""}</span>` +
@@ -48,7 +49,8 @@
 
   // 단계마다 바뀐 것 — "server a → b", "model a → b", "thinking off → on", "prompt edited"; 모델이 여럿이면 참가자의 이름을
   // 앞에 달고, 더하거나 뺀 줄은 "model C added"·"model C removed", 끝내는 법은 "ends by
-  // merge → vote"·"rounds 10 → 4"; 그리고 "rules edited"
+  // merge → vote"·"rounds 10 → 4"; 그리고 "rules edited",
+  // "auditor none → 서버 · 모델 (thinking on)"
   function changes() {
     const out = [];
     F.steps.forEach((s, i) => {
@@ -74,6 +76,8 @@
       if (what.length) out.push(`${s.name}: ${what.join(", ")}`);
     });
     if ((F.rules || "") !== (ORIG.rules || "")) out.push("rules edited");
+    const auditor = (x) => (x ? `${x.endpoint} · ${x.model} (thinking ${x.thinking || "off"})` : "none");
+    if (auditor(F.auditor) !== auditor(ORIG.auditor)) out.push(`auditor ${auditor(ORIG.auditor)} → ${auditor(F.auditor)}`);
     return out;
   }
 
@@ -150,6 +154,7 @@
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
+    if (editAuditor(F, t)) return render(); // 확인도 함께 닫힌다
     if (!t.dataset.pick && !t.dataset.think && t.dataset.ends === undefined) return;
     edit(F.steps, t);
     if (t.dataset.ends !== undefined) return render();

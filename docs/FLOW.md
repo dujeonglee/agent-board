@@ -22,9 +22,10 @@
 | 정의 판정·갈 곳·그림 | `agent_board/flow/definition.py` — 부수효과 없음, 보드·엔진·인스턴스가 함께 쓴다 |
 | 엔진(방 안의 `flow`) | `agent_board/flow/flow.py`(명령), `rounds.py`(장부의 사건을 읽는 규칙 — 방문·바퀴·지금 누가 무엇을 낼 차례인가), `ledger.py`(장부, SQLite), `compare.py`(두 폴더의 차이 — 인스턴스의 화면과 함께 쓴다), `common.md`(모든 방의 `STEP.md` 에 붙는 글), `several.md`·`vote.md`(모델이 여럿인 단계의 방에만 더 붙는 글 — 머지·투표) |
 | 흐름 인스턴스 | `agent_board/flow/serve.py`(바퀴·화면), `dispatch.py`(보드·엔진에 말하는 길), `look.py`(화면의 생김새) |
+| 감사 | `agent_board/flow/audit.py`, 질의 `flow/audit.md` |
 | 초안 | `agent_board/drafts.py`, 화면 `static/flow-new.js`, 프롬프트 작성의 질의 틀 `flow/write_prompt.md` |
 | 흐름 고치기 | `agent_board/flow_modify.py`, 화면 `static/flow-modify.js` — 모델 줄의 칸 `static/flow-pick.js` 는 초안 화면과 함께 쓴다 |
-| 흐름 하나 | `<보드 데이터 폴더>/flows/<이름>/` — `flow.json`(정의), `shared/`(공용 폴더), `state/`(`ledger.db`·`started`), `serve.json`(인스턴스가 떠 있는 동안) |
+| 흐름 하나 | `<보드 데이터 폴더>/flows/<이름>/` — `flow.json`(정의), `shared/`(공용 폴더), `state/`(`ledger.db`·`started`·`audit.json`), `serve.json`(인스턴스가 떠 있는 동안) |
 | 초안 하나 | `<보드 데이터 폴더>/flows/.draft/flow.json` |
 | 프리셋 | 딸려 오는 것 `agent_board/flow/presets/<이름>.json`, 사용자의 것 `<보드 데이터 폴더>/flows/.presets/<이름>.json` — 읽기·저장·지우기는 `agent_board/presets.py` |
 | 방의 환경 이름 | `agent_board/flow_env.py` |
@@ -64,9 +65,11 @@
   표가 모이지 않는다.
 - `rounds` 는 투표의 바퀴 상한, 정수 1~10, 없으면 10. `ends` 가 `"vote"` 일 때만 적는다. 한 건이 많게는 `rounds × 모델 수 × 2` 번의
   런이다.
+- `auditor`(없어도 된다)는 흐름의 감사 모델 — `{"endpoint": …, "model": …, "thinking": "on"}`. 있으면 흐름의 이름은 34자까지다
+  (프리셋 `<이름>-audit` 도 이름 규칙에 맞아야 한다). 아래 "감사".
 - `to` 는 다른 단계 이름의 목록. 비면 바로 아래 단계 하나, 마지막 단계의 빈 `to` 는 "보낼 곳 없음"(사람이 Accept 로 닫는다).
 - 판정은 `definition.problem(flow)` 하나다(초안의 검사 줄·Create·엔진이 읽을 때). 빠진 것 한 문장: 이름, 단계 이름(서로 다르게,
-  `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델·마지막 단계는 사람, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`·`rounds`, `to` 는 다른 단계.
+  `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델·마지막 단계는 사람, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`·`rounds`, `auditor` 의 서버·모델, `to` 는 다른 단계.
   닿을 수 없는 단계·끝없이 도는 길은 보지 않는다.
 
 ## 명령 — 방 안의 `flow`
@@ -248,6 +251,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 **바퀴**(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방과 정의에 없는 참가자의 방을 지우고 →
 답을 기다리는 방(보드의 `awaiting_input`)이 있으면 그 방을 깨우지 않고 아무것도 진행하지 않는다(`Waiting for your answer: #<n> <step>`) →
+사람의 결정이 밀렸으면 감사를 시작하고(아래 "감사") →
 진행 중인 건·단계의 참가자 가운데 지금 낼 것(결과, 또는 표)이 남았고 그 서버에서 일하는 방이 없는 것을, 서버마다 하나씩 (방이 없으면
 만들어) 깨운다. 진행 중인 것이 없으면 모델 단계의 차례인 가장 오래된 건이다.
 **한 번에 건 하나가 진행하고, 서버 하나에서는 방 하나가 일한다** — 모델이 하나인 단계는 방 하나가 일한다. 다른 건은 그
@@ -276,7 +280,8 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 답을 기다리는 방이 먼저다 — 한 건에 `waiting for your answer` 와 `ended without sending` 이 함께 보이지 않는다.
 
 - `state/started` 가 스위치다. Stopped 면 방을 깨우지 않는다 — 화면과 사람의 명령은 된다(새 일도 생긴다).
-- Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 `POST /api/stop`, 방의 포트로).
+- Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈추고(방 화면의 ■ 와 같은 `POST /api/stop`, 방의 포트로), 도는 감사는 다음 바퀴가
+  끝낸다.
 - Drop 은 그 건의 방이 일하고 있으면 같은 길로 멈추고, 다음 바퀴가 방을 지운다. Pick 은 건이 떠난 단계의 일하던 방만 멈춘다(방은 남는다).
 - 자기 `flow.json` 이 없어지면(Delete 가 옮겼다) 스스로 끝난다.
 - 보드가 거절하면(4xx·5xx) 문장은 보드가 말한 까닭이다 — `Could not create the room for #<n> <step>: <까닭>`,
@@ -284,6 +289,33 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 답을 기다리는 방: agent-cli 의 질문은 런을 막지 않으므로 그 방은 `running`(물은 뒤 런을 끝냄)이나
   `working`(제자리 대기)으로 보고된다. 바퀴는 status 가 아니라 `awaiting_input` 을 본다. 그 건은 `need you` 에 세고,
   흐름 화면의 건 옆과 건 화면에 그 방으로 가는 링크 `waiting for your answer` 를 단다. 답은 그 방의 질문 칸으로만 간다.
+
+### 감사 (v1.70.0)
+
+**감사 모델(`auditor`)이 있는 흐름은 사람의 결정이 생길 때마다 기록을 읽혀 고친 정의를 프리셋 `<흐름 이름>-audit` 으로 다시 쓴다.
+흐름 자신은 바뀌지 않는다.** 쓰려면 새 흐름의 시작 화면에서 그 프리셋을 고른다.
+
+- 사람의 결정: 장부에 `human` 으로 남는 것 전부 — Accept, Drop, 되돌리기와 보내기, Pick, Add a note. 바깥의 검토자가 `/api/` 로 한
+  되돌리기와 의견도 같다(장부가 가르지 않는다).
+- 때: 마지막 감사가 시작한 뒤에 사람의 결정이 있으면 밀린 것이다. 도는 동안 생긴 결정은 몇이든 그다음 감사 한 번이 읽는다.
+- 서버마다 하나: 감사가 도는 동안 그 서버의 방은 깨우지 않고, 그 서버에서 일하는 방이 있으면 감사가 기다린다. 밀렸고 서버가 비었으면
+  방보다 먼저다. 다른 서버의 방은 그대로 간다. 답을 기다리는 방이 있으면 새 감사를 시작하지 않는다.
+- 묻는 법: 빈 임시 폴더에 읽을 것을 쓰고 그 폴더에서 `agent-cli` 를 한 번 돌린다(600 초 상한, `stdin` 은 닫는다). 끝나면 폴더를 지운다.
+
+```
+agent-cli run --endpoint E --model M --thinking on|off --max-turns 30 --no-record-turns --no-auto-approve "<질의>"
+```
+
+- 읽을 것: `flow.json`(`auditor` 를 뺀 정의), `summary.md`(전체 기록의 수와 사람의 결정들), `cases/<n>.md`(건마다 일의 글과 사건의
+  전문), 앞선 감사의 프리셋이 있으면 `previous.json`. 그때 `cases/` 에는 그 프리셋에 반영되지 않은 사건이 있는 건만 있다. 프리셋을
+  지웠으면 다음 감사는 전체 기록에서 다시 시작한다(지운 것만으로 돌지는 않는다).
+- 답은 그 폴더의 `answer.json` — 프리셋 모양에 보고 글 `audit` 과 바꾼 단계의 `why`. `definition.preset_problem` 을 통과해야 쓰고,
+  모델이 적은 `name`·`endpoint`·`model` 은 버린다. 통과하지 못하면 프리셋은 그대로다.
+- `state/audit.json` `{tried, seen, at, problem}`: `tried` 는 마지막 감사가 시작할 때의 마지막 사건 번호, `seen` 은 프리셋에 반영된 데까지,
+  `problem` 은 통과하지 못한 까닭. 통과하지 못한 감사는 `tried` 만 올린다 — 같은 기록으로 다시 하지 않고, 그 건들은 다음 결정 뒤의
+  감사가 읽는다. 인스턴스가 다시 떠도 여기서 잇는다. Stop 이나 인스턴스의 끝으로 멈춘 감사는 아무것도 적지 않아 Start 뒤에 다시 한다.
+- 화면: 도는 동안 흐름의 한 문장에 `Auditing…`, 끝나면 한 줄 `Audit: preset <이름>-audit updated 12-26 14:03.` 또는
+  `The last audit gave no flow definition: <까닭>.`
 
 ## 화면
 
@@ -332,7 +364,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
   편집 화면이다 — 초안을 프리셋으로 덮어쓰는 길은 없다(다시 고르려면 `Discard` 뒤 `+ New flow`).
 
 - 단계 카드: 번호, 이름, Model|You, ↑ ↓ ✕, `Server · model`(새 방 폼과 같은 출처 — 서버마다 방언이 정해진 모델),
-  `Thinking`, `+ Add model`, 프롬프트, `Sends the task to` 체크. 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·✕ 와 `Angle`(머지일 때만)이 붙고
+  `Thinking`, `+ Add model`, 프롬프트, `Sends the task to` 체크. 맨 아래에 흐름의 `Auditor`(첫 항목 `No auditor` 가 기본 — 고르지 않으면 정의에 열쇠가 없다)와 `Thinking`. 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·✕ 와 `Angle`(머지일 때만)이 붙고
   `Ends by: Merge | Vote` 가 보인다. `Vote` 면 `Rounds` 칸과 `Each round runs every model twice.` 더한 줄은 위 줄의 서버·모델·사고를 물려받는다. 마지막 카드는 언제나 `You · always last`. 새 단계는 위 단계의
   첫 줄의 서버·모델·사고를 물려받는다(첫 단계는 기본 서버의 기본 모델).
 - `Create flow`: 검사가 None 일 때만. 흐름 폴더와 `shared/` 를 만들고 정의(`writer` 를 뺀 것)를 `flow.json` 으로 쓰고 `.draft` 를 지운다.
@@ -361,28 +393,28 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
 
 **프리셋은 초안의 시작값이다. 고르면 초안에 복사되고, 그 뒤로 프리셋과 흐름은 아무 관계가 없다.**
 
-- 모양: `flow.json` 과 같되 `name` 이 없고 `models` 의 줄마다 `endpoint`·`model` 이 없다(컴퓨터마다 다르다). `description` 한 줄은
-  고르는 화면에만 쓰이고 초안으로 옮기지 않는다. **파일 이름(확장자 뺀 것)이 프리셋의 이름**이고 흐름 이름의 시작값이다.
+- 모양: `flow.json` 과 같되 `name`·`auditor` 가 없고 `models` 의 줄마다 `endpoint`·`model` 이 없다(컴퓨터마다 다르다). `description` 한 줄과
+  감사가 쓴 `audit`·단계의 `why`(시작 화면의 `Audit report` 를 펴면 보인다)는 고르는 화면에만 쓰이고 초안으로 옮기지 않는다. **파일 이름(확장자 뺀 것)이 프리셋의 이름**이고 흐름 이름의 시작값이다.
   변수·치환은 없다.
-- 폴더 둘: 딸려 오는 것 `agent_board/flow/presets/`(지금 `sw-improve` 하나), 사용자의 것 `flows/.presets/`. 같은 이름이면
+- 폴더 둘: 딸려 오는 것 `agent_board/flow/presets/`(지금 `sw-improve` 하나), 사용자의 것 `flows/.presets/`(`Save as preset` 과 감사가 쓴다). 같은 이름이면
   사용자의 것만 보이고, 그것을 지우면 딸려 온 것이 다시 보인다.
 - 판정: 이름을 파일 이름으로, 모델 줄마다 서버·모델을 자리 채움 값으로 넣은 뒤 `definition.problem` 그대로. 문제가 있으면
   시작 화면의 그 줄이 흐리고 그 문장이 붙고 `Start` 가 꺼진다.
 - 고르면: `name` = 프리셋 이름, 모델 줄마다 보드의 기본 서버·기본 모델(빈 초안의 첫 단계와 같은 규칙), `thinking`·`angle`·`ends`·`rounds`·
   `prompt`·`to`·`rules` 는 프리셋 그대로, `Prompt writer` 는 기본값. 같은 이름의 흐름이 이미 있으면 검사 줄이 말한다.
 - **Save as preset**: 흐름 화면의 `Steps and prompts` 안 버튼 — 보드가 받는다(`POST /f/<이름>/save-preset`). 흐름의
-  `flow.json` 에서 `name` 과 모델 줄의 `endpoint`·`model` 을 뺀 것을 `flows/.presets/<흐름 이름>.json` 으로 쓴다. 같은
+  `flow.json` 에서 `name`·`auditor` 와 모델 줄의 `endpoint`·`model` 을 뺀 것을 `flows/.presets/<흐름 이름>.json` 으로 쓴다. 같은
   이름의 내 프리셋이 있으면 버튼 글이 `Replace preset <이름>` 이고 덮어쓴다. 끝나면 그 흐름 화면으로 돌아온다.
 - 시작 화면의 내 프리셋 줄(`· yours`)에 `Delete` — 파일을 `flows/.trash/<이름>-<날짜시각>.json` 으로 옮긴다(흐름의 Delete 와
   같은 규칙, `DELETE /api/presets/<이름>`). 딸려 온 프리셋은 지우지 못한다.
-- 목록 `GET /api/presets` `[{name, yours, description, steps, problem, flow}]`(이름 순). 저장·삭제는 브라우저의 요청만
+- 목록 `GET /api/presets` `[{name, yours, description, audit, why, steps, problem, flow}]`(이름 순). 저장·삭제는 브라우저의 요청만
   받는다(`Origin` 필수 — Create·Discard 와 같은 규칙).
 
 ## 흐름 고치기
 
 **흐름은 멈춰 있을 때만 고칠 수 있고, 저장은 그 흐름의 모든 방을 새 정의에 맞춘다.**
 
-- 고칠 수 있는 것: 모델 단계의 모델 줄(서버·모델·사고·관점, 더하고 빼기)과 끝내는 법(`ends`·`rounds`), 프롬프트, 흐름의 `rules`. 단계의 수·순서·이름·누가·갈 곳과 흐름의 이름은
+- 고칠 수 있는 것: 모델 단계의 모델 줄(서버·모델·사고·관점, 더하고 빼기)과 끝내는 법(`ends`·`rounds`), 프롬프트, 흐름의 `rules` 와 `auditor`. 단계의 수·순서·이름·누가·갈 곳과 흐름의 이름은
   바꿀 수 없다 — 구조를 바꾸려면 새 흐름을 만든다(`Save as preset` 으로 옮길 수 있다). 고치는 것은 흐름 자신의
   `flow.json` 이고 초안은 읽지도 쓰지도 않는다.
 - 줄을 더하고 빼는 것은 그 단계에 건이 없을 때만이다(`Step 1 (analyze): task #3 is at this step. Add or remove models when
@@ -390,14 +422,14 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
   건을 옮길 글이 더 오지 않는다. 앞선 방문에서 생긴 뺀 자리의 방은 Start 뒤의 바퀴가 지운다.
   끝내는 법도 같다(`… Change how it ends when it has moved on.`) — 이미 낸 결과와 표는 그 끝내는 법으로 읽힌다.
 - 화면 `/f/<이름>/modify`(보드가 그린다 — 서버·모델 목록과 저장이 보드의 것이다): 단계마다 이름·갈 곳(읽기만), 모델 단계는
-  `Server · model`·`Thinking`(새 흐름 화면과 같은 조각)·프롬프트, 사람 단계는 `Nothing to change.`, 맨 아래 `Rules`.
+  `Server · model`·`Thinking`(새 흐름 화면과 같은 조각)·프롬프트, 사람 단계는 `Nothing to change.`, 맨 아래 `Rules` 와 `Auditor`.
   `Review changes` 는 화면 안에 확인을 띄운다 — 단계마다 바뀌는 것(`server a → b`·`model a → b`·`thinking off → on`·
-  `ends by merge → vote`·`rounds 10 → 4`·`prompt edited`, `rules edited`, 모델이 여럿이면 앞에 참가자 — `B server a → b`·`B angle edited`·`model B added`·`model B
+  `ends by merge → vote`·`rounds 10 → 4`·`prompt edited`, `rules edited`, `auditor none → omlx · Qwen4 (thinking on)`, 모델이 여럿이면 앞에 참가자 — `B server a → b`·`B angle edited`·`model B added`·`model B
   removed`)과 다시 뜰 방(`#<건> <단계>`, 모델이 여럿이면 끝에 참가자). 확인은 아무것도 쓰지 않는다(`POST /api/flows/<이름>/preview`
   → `{problem, restart}`). `Save` 뒤에는 멈춘 흐름 화면으로 돌아와 `Saved. N room(s) will restart with the new settings.
   Press Start to go on.` 을 보인다 — 저장이 흐름을 다시 돌리지 않는다. 거절은 한 문장이고 적던 것은 칸에 남는다.
 - 저장(`POST /f/<이름>/modify`, 사람만 — `Origin` 필수): 받을 때 다시 판정한다 — 돌고 있으면(`state/started`)
-  `The flow is running. Stop it to save these changes.`, 구조가 다르면 그 한 문장, 그다음 `definition.problem`, 건이 있는 단계의 모델 수와 끝내는 법, 모델 줄마다
+  `The flow is running. Stop it to save these changes.`, 구조가 다르면 그 한 문장, 그다음 `definition.problem`, 건이 있는 단계의 모델 수와 끝내는 법, 모델 줄과 `auditor` 의
   서버·모델이 있나(방을 만들 때의 판정). 하나라도 걸리면 409 이고 아무것도 쓰지 않는다. 쓰는 것은 지금의 정의에 고칠 칸만
   옮긴 것이고(그 밖의 열쇠는 그대로), 옆에 쓰고 바꿔 넣는다.
 - 맞추기: 그 흐름의 방(글의 `flow.name`)마다 같은 두 가지를 한다 — 옛 정의와 새 정의를 견주지 않는다.
@@ -431,4 +463,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record
 ## 알림 (고치지 않는다)
 
 - 닿을 수 없는 단계, 끝없이 도는 길은 검사하지 않는다. 건을 한꺼번에 많이 넣으면 방도 그만큼 뜬다(일은 하나씩).
+- 감사: 서버마다 하나는 흐름 하나 안에서다 — 다른 흐름과 보드의 방은 보지 않는다. Modify 로 고친 흐름의 옛 기록은 옛 정의가 낳은 것이다.
+  첫 감사는 기록 전부를 읽는다(상한 없음). `<이름>-audit` 으로 만든 흐름을 감사하면 `<이름>-audit-audit` 이 된다. 감사 모델이 임시 폴더
+  밖을 읽는 것과 셸로 하는 일은 막지 않는다 — 격리가 아니다.
 - 방의 폴더는 따로다 — 건을 넘어 남길 것은 공용 폴더에, 그 밖에 넘길 것은 `flow send` 의 글에 적는다.

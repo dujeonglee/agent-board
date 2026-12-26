@@ -8,12 +8,18 @@
 `ends` 가 끝내는 법을 말한다(갈 곳은 하나): `"merge"` = 모두 보내면 그 글이 전부 다음 단계로 간다. `"vote"` = 모두 결과를
 내고 모두 표를 내기를 되풀이해, 모든 표가 간 결과 하나가 다음 단계로 간다 — `rounds` 는 그 바퀴의 상한(1~10, 없으면 10).
 
+흐름의 `auditor`(`endpoint`·`model`·`thinking`, 없어도 된다)는 사람의 결정 뒤에 기록을 읽는 감사 모델이다(`audit`).
+
+프리셋(초안의 시작값)은 같은 모양에서 `name`·`auditor` 와 모델 줄의 서버·모델을 뺀 것이다 — :func:`as_preset`,
+:func:`preset_problem`. 보드(`presets`)와 감사가 함께 쓴다.
+
 규칙 하나: 단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다 — `to` 가 비면 바로 아래 단계 하나,
 마지막 단계의 빈 `to` 는 "보낼 곳 없음"(사람이 Accept 로 닫는다).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from html import escape
 from string import ascii_uppercase
 
@@ -24,6 +30,10 @@ MODEL, HUMAN, CLOSED = "model", "human", "closed"  # 단계를 누가 하는가 
 # 모델이 여럿인 단계를 끝내는 법(`ends`) — 보낸 것이 전부 다음으로 / 모든 표가 간 결과 하나가 다음으로
 MERGE, VOTE = "merge", "vote"
 ROUNDS = 10  # 투표 바퀴의 상한(`rounds`)의 가장 큰 값이자 기본값
+AUDITOR = "auditor"  # 정의의 열쇠 — 감사 모델
+AUDIT_SUFFIX = "-audit"  # 감사가 쓰는 프리셋의 이름 = 흐름의 이름 + 이것
+#: 판정 때 모델 줄에 채우는 서버·모델 — 프리셋에는 없다(컴퓨터마다 다르다). 고르면 초안이 보드 기본값으로 채운다
+_FILLED = {"endpoint": "preset", "model": "preset"}
 RESERVED = (HUMAN, CLOSED)  # 단계 이름으로 쓸 수 없다 — 사람의 이름이자 닫힌 상태
 
 
@@ -36,6 +46,15 @@ def problem(flow) -> str | None:
         return "Name the flow."
     if not isinstance(name, str) or not NAME.fullmatch(name):
         return "The flow name uses lowercase letters, digits and hyphens."
+    if AUDITOR in flow:
+        auditor = flow[AUDITOR]
+        if not _has_model(auditor):
+            return "The auditor needs a server and a model."
+        if not NAME.fullmatch(name + AUDIT_SUFFIX):
+            return (
+                "The flow name is too long for its audit preset. "
+                "Use 34 characters or fewer, or remove the auditor."
+            )
     steps = flow["steps"]
     if len(steps) < 2:
         return "A flow has a model step and your step at least."
@@ -77,6 +96,10 @@ def problem(flow) -> str | None:
     return None
 
 
+def _has_model(line) -> bool:
+    return isinstance(line, dict) and bool(line.get("endpoint") and line.get("model"))
+
+
 def _models_problem(step: dict) -> str | None:
     """모델 단계의 `models`·`ends` 가 맞지 않으면 "Step n (이름)" 뒤에 올 말(맞으면 None)."""
     models = step.get("models")
@@ -86,7 +109,7 @@ def _models_problem(step: dict) -> str | None:
         return f"has more than {len(ascii_uppercase)} models."
     several = len(models) > 1
     for name, m in zip(ascii_uppercase, models, strict=False):
-        if not isinstance(m, dict) or not m.get("endpoint") or not m.get("model"):
+        if not _has_model(m):
             return f"needs a server and a model{f' for {name}' if several else ''}."
     ends = step.get("ends")
     if several and ends not in (MERGE, VOTE):
@@ -106,6 +129,33 @@ def _models_problem(step: dict) -> str | None:
         )
         return f"{does}, so it sends to one step."
     return None
+
+
+def _with_lines(step, change: Callable[[dict], dict]):
+    """모델 단계의 `models` 줄마다 ``change`` 를 한 단계 — 그 모양이 아니면 그대로(:func:`problem` 이 말한다)."""
+    models = step.get("models") if isinstance(step, dict) else None
+    if not isinstance(models, list):
+        return step
+    lines = [change(m) if isinstance(m, dict) else m for m in models]
+    return {**step, "models": lines}
+
+
+def as_preset(flow: dict) -> dict:
+    """흐름의 정의를 프리셋으로 — 이름·감사 모델과 모델 줄의 서버·모델을 뺀다."""
+    out = {k: v for k, v in flow.items() if k not in ("name", AUDITOR)}
+    out["steps"] = [
+        _with_lines(s, lambda m: {k: v for k, v in m.items() if k not in _FILLED})
+        for s in flow["steps"]
+    ]
+    return out
+
+
+def preset_problem(name: str, raw) -> str | None:
+    """프리셋 ``name`` 의 판정 — 이름을 넣고 모델 줄에 서버·모델을 자리 채움으로 넣은 뒤 :func:`problem`."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("steps"), list):
+        return problem(raw)
+    steps = [_with_lines(s, lambda m: {**m, **_FILLED}) for s in raw["steps"]]
+    return problem({**raw, "name": name, "steps": steps})
 
 
 def limit(step: dict) -> int:

@@ -3,7 +3,7 @@
 규칙 하나: **흐름은 멈춰 있을 때만 고칠 수 있고, 저장은 그 흐름의 모든 방을 새 정의에 맞춘다.**
 
 - 고칠 수 있는 것: 모델 단계의 ``models``(줄마다 서버·모델·사고·관점, 줄을 더하고 뺄 수 있다)·``ends``·``rounds``·``prompt`` 와 흐름의
-  ``rules``. 단계의 수·순서·
+  ``rules``·``auditor``. 단계의 수·순서·
   ``name``·``by``·``to`` 와 흐름의 ``name`` 은 받은 정의에서 지금 것과 다르면 거절한다(화면에 칸이 없어도 여기서 지킨다).
   저장하는 것은 지금의 정의에 고칠 수 있는 칸만 옮긴 것이다 — 그 밖의 열쇠는 그대로 남는다.
 - 판정: 멈춰 있나(배차 스위치 ``state/started`` 가 없나 — 엔진의 ``view`` 가 보는 같은 파일) → 구조 → 정의의 판정
@@ -28,13 +28,14 @@ from pathlib import Path
 
 from agent_board import osdep
 from agent_board.config import Config
-from agent_board.flow.definition import FLOW_FILE, MODEL, limit, problem
+from agent_board.flow.definition import AUDITOR, FLOW_FILE, MODEL, limit, problem
 from agent_board.flow_env import CASE_ENV, ENTRANT_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
 
 EDITABLE = ("models", "ends", "rounds", "prompt")  # 모델 단계에서 고칠 수 있는 칸
 RUNNING = "The flow is running. Stop it to save these changes."
 FIXED = (
-    "Only the models (server, model, thinking, angle), how several models end, prompts and rules can change here. "
+    "Only the models (server, model, thinking, angle), how several models end, prompts, rules and the auditor "
+    "can change here. "
     "To change the steps, make a new flow."
 )
 
@@ -84,6 +85,9 @@ def merged(current: dict, new) -> dict:
                     mine[k] = theirs[k]
     if "rules" in new or "rules" in out:
         out["rules"] = new.get("rules", "")
+    out.pop(AUDITOR, None)
+    if AUDITOR in new:
+        out[AUDITOR] = new[AUDITOR]
     return out
 
 
@@ -136,6 +140,10 @@ def check(
                 said = model_message(m["endpoint"], m["model"])
                 if said:
                     raise ModifyProblem(f"Step {n} ({s['name']}): {said}")
+    if AUDITOR in flow:
+        said = model_message(flow[AUDITOR]["endpoint"], flow[AUDITOR]["model"])
+        if said:
+            raise ModifyProblem(f"Auditor: {said}")
     return flow
 
 

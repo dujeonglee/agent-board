@@ -5,7 +5,7 @@
 - 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): Accept 한 건의 파일이 든 방을 보통 글로 바꾸고, 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
   단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 지금 낼 것이 남았고(결과, 또는 표) 그 서버에서 일하는 방이 없는
   것을 서버마다 하나씩 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
-  한 번에 방 하나가 일한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
+  한 번에 방 하나가 일한다. 사람의 결정이 생겼으면 감사(`audit`)도 여기서 시작한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, 방의 바뀐 파일 `/case/<n>/diff/<글 id>[?file=…]`, `GET /api/state`, 새 일 `POST /task`,
   사람의 결정 `POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
   방 안의 `flow diff` 는 `GET /api/case/<n>/folders` 로 폴더의 경로를 묻는다.
@@ -16,7 +16,8 @@
   `flow.json` 을 보고, 없으면(지워졌거나 .trash 로 옮겨졌다) 스스로 끝난다.
 
 `state/started` 가 "배차를 도는가" 의 스위치다. 없으면(Stopped) 방을 깨우지 않는다 — 화면과 사람의 명령은 된다.
-Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈춘다(방 화면의 ■ 와 같은 `POST /api/stop`, 방의 포트로 직접).
+Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈추고(방 화면의 ■ 와 같은 `POST /api/stop`, 방의 포트로 직접), 도는
+감사는 다음 바퀴가 끝낸다.
 
 화면의 값은 모두 엔진의 `flow view`·`flow view-case`(JSON)에서 오고, 사람의 명령은 `flow` 를 그대로 부른다
 (`FLOW_STEP=human`) — 이 파일에는 판정 규칙이 없다. 그림은 `definition.picture` 하나(초안 화면과 같은 것).
@@ -40,6 +41,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from agent_board import osdep
+from agent_board.flow.audit import AUDITING, Audit
 from agent_board.flow.compare import Change, against, capped, changes, find, n_files
 from agent_board.flow.definition import (
     FLOW_FILE,
@@ -147,6 +149,7 @@ class Instance:
         # 복사해 만들고 있는 방(건·단계·참가자·since) → 그 글. 복사가 실패하면 보드가 그 글을 지우므로, 까닭은 이
         # id 로 묻는다. 메모리에만 — Start 가 지운다(다시 해 본다)
         self.copying: dict[tuple, str] = {}
+        self.audit = Audit(name, self.dir, self.wake.set)
         # 요청 출처 규칙 — 보드와 같은 판정, 같은 설정(`AGENT_BOARD_ALLOWED_HOSTS`)
         self.allowed = allowed_hosts(
             names_from_env(os.environ.get(ALLOWED_HOSTS_ENV, ""))
@@ -201,6 +204,7 @@ class Instance:
                 if len(models) < 2:
                     continue
                 busy = {models[e]["endpoint"] for e in doing if doing[e] == "working"}
+                busy.add(self.audit.server)
                 for e, m in models.items():
                     server = m["endpoint"]
                     doing.setdefault(
@@ -227,9 +231,11 @@ class Instance:
             here = []
         view = self.engine("view")
         seen = self.look(here, view)
+        audit = self.audit.line() if self.audit.auditor() else ""
         return {
             **view,
             **seen,
+            **({"audit": audit} if audit else {}),
             "need_you": view["need_you"] + len({*seen["waiting"], *seen["ended"]}),
             "sentence": self.sentence,
         }
@@ -361,6 +367,8 @@ class Instance:
     def lap(self) -> str:
         """한 바퀴 → 그 문장: 지금 도는 것과 사람을 기다리는 것을 함께(` · `)."""
         view = self.engine("view")
+        if not view["running"]:
+            self.audit.stop()
         self.keep_results(view)
         if not view["running"]:
             return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
@@ -369,6 +377,7 @@ class Instance:
         yours = view["need_you"] - len(picks)
         said = [
             *self.dispatch(view),
+            *([AUDITING] if self.audit.server else []),
             *([f"Waiting for your pick: {', '.join(picks)}"] if picks else []),
             *([f"Waiting for you: {yours} task(s)"] if yours else []),
         ]
@@ -454,8 +463,13 @@ class Instance:
         ]
         now_at = (busy or begun or ready)[:1]
         current = now_at[0][:2] if now_at else None
-        # 서버마다 하나씩
+        # 서버마다 하나씩 — 감사도 그 하나다. 방보다 먼저 본다: 뒤에 보면 일이 이어지는 동안 방이 늘 그 서버를 먼저 잡는다
         servers = {models[s][e]["endpoint"] for _n, s, e in busy}
+        auditor = self.audit.auditor()
+        free = auditor and not self.audit.server and auditor["endpoint"] not in servers
+        if free and self.audit.due():
+            self.audit.start(auditor)
+        servers.add(self.audit.server)
         said = []
         for key in ready:
             server = models[key[1]][key[2]]["endpoint"]
@@ -718,6 +732,12 @@ def flow_page(
         + (
             f"<p class='sentence'>{saved_sentence(saved)}</p>"
             if saved is not None and not s["running"]
+            else ""
+        )
+        # 도는 감사는 바퀴의 문장이 말한다
+        + (
+            f"<p class='sentence mute'>{escape(s['audit'])}</p>"
+            if s.get("audit") and s["audit"] not in s["sentence"]
             else ""
         )
     )
@@ -1329,4 +1349,5 @@ def main(args: list[str]) -> None:
         threading.Thread(target=inst.loop, args=(server.shutdown,), daemon=True).start()
         server.serve_forever()
     finally:
+        inst.audit.stop()
         marker.unlink(missing_ok=True)
