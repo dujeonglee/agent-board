@@ -1,0 +1,65 @@
+"""흐름 정의의 `ask` — 그 흐름의 모든 방의 노브 `ask` (v1.72.0)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+
+import pytest
+from test_flow_engine import FLOW
+from test_flow_modify import (  # noqa: F401
+    ORIGIN,
+    bench,
+    board,
+)
+from test_flow_serve import RoomBoard
+
+from agent_board.flow.serve import Instance
+
+ON = {**FLOW, "ask": True}
+
+
+@pytest.fixture
+def rooms(bench) -> Iterator[RoomBoard]:  # noqa: F811
+    made = RoomBoard(bench.tmp / "ws")
+    yield made
+    made.close()
+
+
+def _saved_preset(bench) -> dict:  # noqa: F811
+    file = bench.dir.parent / ".presets" / "t.json"
+    return json.loads(file.read_text(encoding="utf-8"))
+
+
+# ── 방 만들기 ──
+
+
+def test_a_new_room_gets_the_flows_ask(bench, rooms) -> None:  # noqa: F811
+    bench.write_flow(ON)
+    bench.new()
+    assert Instance("t", rooms.url, "").lap() == "Woke #1 write"
+    assert "ask" not in rooms.created[0]["knobs"]
+
+
+# ── 보통 글이 될 때 ──
+
+
+def test_a_released_room_may_ask(board) -> None:  # noqa: F811
+    _cfg, store, c = board
+    flow = {"name": "t", "step": "write", "entrant": "A", "case": 1}
+    post = store.create_post(topic="t #1 write", knobs={"ask": False}, flow=flow)
+    url = f"/api/posts/{post.post_id}/release"
+    assert c.post(url, json={"topic": "Mine"}).status_code == 200
+    assert store.get(post.post_id).knobs["ask"] is False
+
+
+# ── 프리셋 ──
+
+
+def test_a_preset_keeps_ask(board, bench) -> None:  # noqa: F811
+    _cfg, _store, c = board
+    bench.write_flow(ON)
+    c.post("/f/t/save-preset", headers=ORIGIN)
+    assert _saved_preset(bench)["ask"] is True
+    rows = {p["name"]: p["flow"] for p in c.get("/api/presets").json()}
+    assert "ask" not in rows["t"]
