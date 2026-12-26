@@ -1,6 +1,6 @@
 // 흐름의 모델 단계가 쓰는 모델 줄(`models`)의 칸 — 새 흐름 화면(flow-new.js)과 흐름 고치기 화면(flow-modify.js)이 함께 쓴다.
 // 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·빼기와 끝내는 법(`ends` — 머지면 줄마다 관점 `angle`, 투표면 바퀴의 상한 `rounds`)이
-// 붙는다. 흐름의 `ask` 와 감사 모델(`auditor`)의 칸도 여기 있다.
+// 붙는다. 흐름의 `ask`, 감사 모델(`auditor`), 서버마다 동시에 일하는 방의 수(`at_once`)의 칸도 여기 있다.
 // 고를 수 있는 것은 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처 /api/endpoints·/api/models), 기본은 보드의 기본
 // 서버의 기본 모델(새 일 폼 flow-task.js 도 폴더로 만드는 글에 그것을 쓴다).
 window.FlowPick = (function () {
@@ -150,5 +150,32 @@ window.FlowPick = (function () {
     return true;
   }
 
-  return { esc, load, askBox, editAsk, auditorPicker, editAuditor, pickList, options, picker, edit, entrant, def: () => DEFAULT };
+  // 흐름 F 의 방과 감사가 쓰는 서버마다 `at_once` — 1 이면 정의에 없고, 하나도 없으면 열쇠가 없다
+  const atOnce = (F, server) => (F.at_once || {})[server] ?? 1;
+  function atOnceBox(F) {
+    const lines = F.steps.filter((s) => s.by !== "human").flatMap((s) => s.models);
+    const servers = new Set([...lines, F.auditor].map((m) => m && m.endpoint).filter(Boolean));
+    const row = (sv) =>
+      `<label style="display:flex;gap:6px;align-items:center;font-size:13px">${esc(sv)}` +
+      `<input type="number" data-at-once="${esc(sv)}" aria-label="Rooms at once on ${esc(sv)}" min="1" value="${esc(atOnce(F, sv))}" style="width:56px"></label>`;
+    return (
+      `<section><h2>Rooms at once</h2><div style="display:flex;flex-wrap:wrap;gap:6px 16px">${[...servers].map(row).join("")}</div>` +
+      '<p class="mute" style="margin:8px 0 0;font-size:13px">How many rooms of this flow may work on a server at the same time. The auditor counts as one. ' +
+      "This matters when a step has several models or the flow has an auditor; the flow still does one task at a time. " +
+      "Raise it only if the server can run that many models at once.</p></section>"
+    );
+  }
+
+  // 그 칸(input 의 대상 ``t``)이면 고침을 F 에 옮긴다 → 그 칸이었는가
+  function editAtOnce(F, t) {
+    const server = t.dataset.atOnce;
+    if (server === undefined) return false;
+    const { [server]: _was, ...rest } = F.at_once || {};
+    if (Number(t.value) !== 1) rest[server] = Number(t.value);
+    if (Object.keys(rest).length) F.at_once = rest;
+    else delete F.at_once;
+    return true;
+  }
+
+  return { esc, load, askBox, editAsk, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, pickList, options, picker, edit, entrant, def: () => DEFAULT };
 })();
