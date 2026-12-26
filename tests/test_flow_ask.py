@@ -131,4 +131,5 @@ def test_a_preset_keeps_ask(board, bench) -> None:  # noqa: F811
     c.post("/f/t/save-preset", headers=ORIGIN)
     assert _saved_preset(bench)["ask"] is True
     rows = {p["name"]: p["flow"] for p in c.get("/api/presets").json()}
-    assert "ask" not in rows["t"]
+    assert rows["t"]["ask"] is True
+    assert "ask" not in rows["sw-improve"]

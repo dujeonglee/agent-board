@@ -448,3 +448,19 @@ def test_the_flow_screen_says_the_last_audit_once() -> None:
     assert "definition: &lt;b&gt;x&lt;/b&gt;.</p>" in page
     running = {**state, "sentence": "Auditing…", "audit": "Auditing…"}
     assert serve.flow_page(running, "/f/t").count("Auditing…") == 1
+
+
+@pytest.mark.parametrize("ask", [False, True])
+@pytest.mark.parametrize("said", [{}, {"ask": True}, {"ask": False}])
+def test_the_audit_preset_takes_ask_from_the_flow(
+    tmp_path, monkeypatch, ask, said
+) -> None:
+    """감사 모델이 무엇을 적든 — 묻게 할지는 사람이 정한다."""
+    flow = {**_flow(), **({"ask": True} if ask else {})}
+    for lab in _made(tmp_path, monkeypatch, flow):
+        lab.says({**ANSWER, **said})
+        lab.decided()
+        lab.lap()
+        lab.started(1)
+        lab.end()
+        assert json.loads(lab.preset.read_text()).get("ask", False) is ask
