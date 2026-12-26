@@ -124,6 +124,36 @@ def files_at(order: list[str], events: list[dict]) -> tuple[str, str, int] | Non
     return None
 
 
+# ── 저장소를 함께 쓰는 건 — 방마다 브랜치 하나. 이름도 시작점도 적어 두지 않고 사건에서 계산한다 ──
+
+
+def births(order: list[str], step: str, events: list[dict]) -> list[int]:
+    """``step`` 의 방이 새로 생긴 때마다 그 사건의 id — 처음 왔을 때와, 앞으로 들어올 때마다. 첫 단계의 첫 방은 0.
+
+    :func:`since` 와 같은 규칙이다: 마지막 것이 지금의 방이고, 뒤로 오면 늘지 않는다."""
+    at = order.index(step)
+    out = [] if at else [0]
+    came = [e for e in events if moved(e) and e["to_state"] == step]
+    for e in came:
+        if not out or order.index(e["from_state"]) < at:
+            out.append(e["id"])
+    return out
+
+
+def started_at(
+    order: list[str], step: str, events: list[dict]
+) -> tuple[str, str, int] | None:
+    """``step`` 의 지금 방이 어느 방에서 갈라졌는가 — 그 방이 생긴 때의 :func:`files_at`. 뒤로 되돌아온 방에서는 지금의
+    :func:`files_at` 과 다르다(그것은 뒤 단계의 방이다)."""
+    born = births(order, step, events)[-1]
+    return files_at(order, [e for e in events if e["id"] <= born])
+
+
+def branch(flow: str, n: int, step: str, entrant: str, nth: int = 1) -> str:
+    """방의 브랜치 — ``nth`` 는 그 단계의 몇째 방인가. 둘째부터 끝에 붙는다."""
+    return f"flow/{flow}-{n}-{step}-{entrant}" + (f"-{nth}" if nth > 1 else "")
+
+
 @dataclass
 class Turn:
     """모델 단계의 지금 — ``n`` 째 바퀴, 표를 낼 때인가, 이번에 낸 참가자 → 그 사건, 아직 낼 참가자, 상한까지 몰표가 없어
