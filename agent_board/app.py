@@ -39,6 +39,7 @@ from agent_board import (
     models_registry,
     osdep,
     presets,
+    repo,
     session_schedules,
     sessions,
 )
@@ -1167,10 +1168,20 @@ def create_app(
 
     @app.get("/api/folder")
     async def folder_size(path: str):
-        """이 컴퓨터의 폴더 (v1.71.0) → ``{name, files, bytes}`` — ``clone_folder`` 가 복사할 것과 같은 수. 못 쓰는
-        폴더면 409 와 그 문장."""
+        """이 컴퓨터의 폴더 (v1.71.0) → ``{name, path, files, bytes, repo}`` — 수는 ``clone_folder`` 가 복사할 것과 같다.
+        ``repo`` 는 git 저장소면 지금의 ``{branch, commit}``(브랜치가 없으면 "", 커밋을 읽지 못하면 null), 아니면 null.
+        못 쓰는 폴더면 409 와 그 문장."""
         folder = await _folder(path)
-        return {"name": folder.name, **await _counted(folder)}
+        shared = None
+        if (folder / ".git").is_dir():
+            branch, commit = repo.head(folder) or ("", None)
+            shared = {"branch": branch, "commit": commit}
+        return {
+            "name": folder.name,
+            "path": str(folder),
+            **await _counted(folder),
+            "repo": shared,
+        }
 
     @app.post("/api/posts")
     async def create_post(body: NewPost, request: Request):
