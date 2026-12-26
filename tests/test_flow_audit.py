@@ -9,6 +9,7 @@ import copy
 import json
 import os
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -427,6 +428,27 @@ def test_an_instance_that_ends_takes_its_audit_along(tmp_path, monkeypatch) -> N
     assert not pid_alive(pid)
     assert list(lab.temp.iterdir()) == []
     assert not (lab.bench.dir / "serve.json").exists()
+
+
+def test_an_instance_that_ends_while_an_audit_starts(lab: Audited, monkeypatch) -> None:
+    """바퀴가 읽을 것을 만드는 사이에 메인 스레드가 인스턴스를 끝낸다."""
+    lab.decided()
+    held, go = threading.Event(), threading.Event()
+    inputs = lab.inst.audit.inputs
+
+    def slow(*args):
+        held.set()
+        assert go.wait(10)
+        return inputs(*args)
+
+    monkeypatch.setattr(lab.inst.audit, "inputs", slow)
+    lap = threading.Thread(target=lab.lap)
+    lap.start()
+    assert held.wait(10)
+    lab.inst.audit.stop()
+    go.set()
+    lap.join(timeout=10)
+    assert pid_alive(lab.started(1)["pid"])  # 혼자 남는다
 
 
 def test_the_flow_screen_says_the_last_audit_once() -> None:

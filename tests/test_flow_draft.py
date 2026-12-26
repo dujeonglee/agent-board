@@ -8,6 +8,9 @@ from __future__ import annotations
 import json
 import stat
 import sys
+import tempfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -18,6 +21,7 @@ from test_flow_engine import FLOW
 from agent_board import drafts
 from agent_board.app import create_app
 from agent_board.config import Config
+from agent_board.instances import pid_alive
 from agent_board.store import Store
 
 BOARD_URL = "http://localhost"
@@ -267,6 +271,49 @@ def test_a_slow_answer_is_cut_at_the_limit(client, monkeypatch):
         409,
         "The model did not answer in 1 seconds.",
     )
+
+
+def test_an_agent_cli_that_is_not_there(client, tmp_path):
+    (tmp_path / "fake-agent-cli").unlink()
+    draft_with(client)
+    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    assert r.status_code == 409
+    assert r.json()["detail"].startswith("agent-cli could not start: ")
+
+
+def test_the_run_and_auto_approval(client, tmp_path, monkeypatch):
+    """보드의 환경이 자동 승인을 켜 두었을 때 — 끄는 인자가 있는가."""
+    monkeypatch.setenv("FAKE_ANSWER", "x")
+    draft_with(client)
+    client.post("/api/draft/write-prompt", json={"step": 1})
+    args = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"]
+    assert "--no-auto-approve" not in args
+
+
+def test_a_board_that_ends_while_a_prompt_is_written(client, tmp_path, monkeypatch):
+    """런이 스스로 끝까지 갔는가(`done`)."""
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    (tmp_path / "fake-agent-cli").write_text(
+        f"#!{sys.executable}\nimport os, pathlib, time\n"
+        f"here = pathlib.Path({str(tmp_path)!r})\n"
+        "(here / 'pid.part').write_text(str(os.getpid()))\n"
+        "os.replace(here / 'pid.part', here / 'pid')\n"
+        "time.sleep(3)\n(here / 'done').touch()\n",
+        encoding="utf-8",
+    )
+    draft_with(client)
+    with client:
+        ask = {"url": "/api/draft/write-prompt", "json": {"step": 1}}
+        threading.Thread(target=client.post, kwargs=ask, daemon=True).start()
+        end = time.time() + 10
+        while not (tmp_path / "pid").exists():
+            assert time.time() < end, "no run started"
+            time.sleep(0.02)
+    assert not pid_alive(int((tmp_path / "pid").read_text()))
+    assert list(temp.iterdir()) == []
+    assert (tmp_path / "done").exists()
 
 
 @pytest.mark.parametrize(
