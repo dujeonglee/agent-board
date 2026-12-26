@@ -19,6 +19,7 @@ import pytest
 from test_flow_engine import Bench
 
 from agent_board import osdep
+from agent_board.flow.serve import LAP_SECONDS, WAKE_GRACE_SECONDS
 
 BASE = "/f/t"  # 보드가 흐름 t 를 넘기는 길 — 화면의 링크·폼 주소가 단다
 
@@ -839,12 +840,12 @@ def test_the_boards_detail_is_the_reason(bench: Bench) -> None:
         rb.close()
 
 
-def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> None:
+def test_a_room_that_ended_without_sending_is_woken_once_more(bench: Bench) -> None:
     """명세 7-4 — 가짜 보드의 방은 깨우면 곧 일을 마친 것처럼 보인다(running), 건은 그 단계에 그대로.
 
     ① Start 직후 바퀴가 곧바로 다시 돌아도(재현한 경합) 유예 안이라 같은 방을 또 깨우지 않는다 ② 유예 뒤에는
-    "보내지 않고 끝났다" — 다시 깨우지 않고 need you 에 세고 링크, 다른 건은 진행 ③ 사람이 말을 걸어 working 이면
-    일하는 방이다 ④ 답을 기다리면 7-2 가 먼저 ⑤ Stop → Start 는 다시 깨운다."""
+    한 번 더 깨우고, 그래도 "보내지 않고 끝났다" — 이제 깨우지 않고 need you 에 세고 링크, 다른 건은 진행 ③ 사람이 말을
+    걸어 working 이면 일하는 방이다 ④ 답을 기다리면 7-2 가 먼저 ⑤ Stop → Start 는 다시 깨운다."""
     rb = RoomBoard(bench.tmp / "ws")
     bench.board_url = rb.url
     bench.new()
@@ -855,7 +856,15 @@ def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> N
             "A room is working: #1 write", 4
         )  # 유예 안 — 깨운 방은 일하는 중
         assert rb.requests.count("POST p1:/api/input") == 1
-        serve.wait_for("Ended without sending: #1 write", 15)
+        again = "POST p1:/api/input"
+        serve.wait_until(lambda: rb.requests.count(again) == 2, "the second wake", 20)
+        assert rb.bodies["p1:/api/input"]["content"] == (
+            "The last cycle ended without sending. If work is left, finish it; "
+            "then run `flow next` and end the cycle as it says."
+        )
+        s = serve.state()  # 사람에게는 아직 보이지 않는다
+        assert (s["need_you"], s["ended"]) == (0, {})
+        serve.wait_for("Ended without sending: #1 write", 20)
         s = serve.state()
         assert (s["need_you"], s["ended"], s["waiting"]) == (1, {"1": "p1"}, {})
         link = "<a class='chip you' href='/s/p1/'>ended without sending</a>"
@@ -868,12 +877,12 @@ def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> N
             "A room is working: #2 write · Ended without sending: #1 write", 6
         )
         assert rb.requests.count("POST p2:/api/input") == 1
-        assert rb.requests.count("POST p1:/api/input") == 1
+        assert rb.requests.count("POST p1:/api/input") == 2
         # 사람이 그 방에 말을 걸었다 — working 이면 일하는 방이다(한 번에 방 하나)
         rb.created[0]["status"] = "working"
-        serve.wait_for(
-            "A room is working: #1 write · Ended without sending: #2 write", 15
-        )
+        time.sleep(WAKE_GRACE_SECONDS + LAP_SECONDS + 1)  # 건 2 의 유예가 지난다
+        assert serve.state()["sentence"] == "A room is working: #1 write"
+        assert rb.requests.count("POST p2:/api/input") == 1 and len(rb.created) == 2
         rb.created[0]["status"] = "running"
         rb.created[0]["awaiting_input"] = True  # 답을 기다리면 7-2 가 먼저
         serve.wait_for("Waiting for your answer: #1 write", 8)
@@ -884,9 +893,9 @@ def test_a_room_that_ended_without_sending_is_not_woken_again(bench: Bench) -> N
         serve.call("POST", "/stop")
         serve.call("POST", "/start")
         end = time.time() + 15
-        while rb.requests.count("POST p1:/api/input") < 2 and time.time() < end:
+        while rb.requests.count("POST p1:/api/input") < 3 and time.time() < end:
             time.sleep(0.2)
-        assert rb.requests.count("POST p1:/api/input") == 2
+        assert rb.requests.count("POST p1:/api/input") == 3
     finally:
         serve.close()
         rb.close()

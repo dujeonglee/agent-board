@@ -32,6 +32,11 @@ from agent_board.flow_env import (
 )
 
 WAKE = "Read STEP.md and run one cycle."
+# 낼 것을 내지 않고 끝난 방을 한 번 더 깨우는 말
+WAKE_AGAIN = (
+    "The last cycle ended without sending. If work is left, finish it; "
+    "then run `flow next` and end the cycle as it says."
+)
 READY_S = 30  # 새 방이 뜨기를 기다리는 상한
 
 

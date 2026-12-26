@@ -368,8 +368,8 @@ def test_a_model_that_ends_without_sending_does_not_stop_the_others(
     n = bench.new()
     serve = Serve(bench)
     try:
-        serve.wait_until(lambda: len(_wakes(board)) == 3, "three wakes", 40)
-        assert _wakes(board) == ["#1 analyze A", "#1 analyze C", "#1 analyze B"]
+        serve.wait_until(lambda: len(_wakes(board)) == 6, "six wakes", 60)
+        assert [w[-1] for w in _wakes(board)] == list("ACACBB")
         serve.wait_for("Ended without sending: #1 analyze A", 25)
         s = serve.state()
         assert s["entrants"]["1"] == (
@@ -377,7 +377,7 @@ def test_a_model_that_ends_without_sending_does_not_stop_the_others(
             "C ended without sending"
         )
         assert s["need_you"] == 1 and s["ended"] == {"1": "p1"}
-        assert bench.state(n) == "analyze" and len(_wakes(board)) == 3
+        assert bench.state(n) == "analyze" and len(_wakes(board)) == 6
         # B 의 방이 사람에게 물으면 새로 깨우지 않는다
         board.created[2]["awaiting_input"] = True
         serve.wait_for("Waiting for your answer: #1 analyze B")

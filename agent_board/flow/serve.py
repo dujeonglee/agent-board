@@ -52,6 +52,7 @@ from agent_board.flow.definition import (
 )
 from agent_board.flow.dispatch import (
     WAKE,
+    WAKE_AGAIN,
     Refused,
     RoomError,
     board,
@@ -136,10 +137,10 @@ class Instance:
         self.sentence = "Starting"
         self.stop_note = ""  # Stop 이 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
         self.wake = threading.Event()
-        # 이 인스턴스가 깨운 방 → 깨운 때(monotonic). 메모리에만 — 인스턴스가 다시 뜨면 한 번 더 깨운다.
-        # 그때의 할 일(`flow next` 의 말)도 함께 둔다 — 그 일을 마쳤거나 건이 그 단계를 떠나면 지우고, Start 는 모두
-        # 지운다(명세 7-4). 투표에서는 마지막 결과를 낸 방에 곧바로 다음 일(표)이 생긴다: 말이 다르면 다른 일이다
-        self.woke: dict[Key, tuple[float, str]] = {}
+        # 이 인스턴스가 깨운 방 → (깨운 때(monotonic), 그때의 할 일(`flow next` 의 말), 다시 깨운 것인가). 메모리에만 —
+        # 인스턴스가 다시 뜨면 처음부터다. 그 일을 마쳤거나 건이 그 단계를 떠나면 지우고, Start 는 모두 지운다(명세 7-4).
+        # 투표에서는 마지막 결과를 낸 방에 곧바로 다음 일(표)이 생긴다: 말이 다르면 다른 일이다
+        self.woke: dict[Key, tuple[float, str, bool]] = {}
         self.woke_lock = (
             threading.Lock()
         )  # 바퀴(지움·더함)와 Start(모두 지움)가 함께 고친다
@@ -163,8 +164,8 @@ class Instance:
         (문자열) → 그 방의 글 id(여럿이면 첫 참가자의 것), ``entrants`` 는 모델이 여럿인 단계의 건 번호 → 참가자마다 지금
         무엇을 하는가의 한 줄.
 
-        답을 기다리는 방(7-2)이 먼저다. 끝난 방(7-4)은 이 인스턴스가 지금 할 일로 깨웠고, 유예가 지났고, working 이 아니고, 아직
-        내지 않은 방이다."""
+        답을 기다리는 방(7-2)이 먼저다. 끝난 방(7-4)은 이 인스턴스가 지금 할 일로 다시 깨웠고, 유예가 지났고, working 이 아니고,
+        아직 내지 않은 방이다."""
         now = time.monotonic()
         with self.woke_lock:
             woke = dict(self.woke)
@@ -180,7 +181,7 @@ class Instance:
                 for e in models:
                     key = (n, col["name"], e)
                     r = room_at.get(key)
-                    at, job = woke.get(key, (None, ""))
+                    at, job, again = woke.get(key, (None, "", False))
                     if c.get("next", job) != job:
                         at = (
                             None  # 앞의 일로 깨웠다 — 지금 할 일로는 아직 깨우지 않았다
@@ -194,7 +195,7 @@ class Instance:
                         at is not None and now - at < WAKE_GRACE_SECONDS
                     ):
                         doing[e] = "working"
-                    elif r and at is not None:
+                    elif r and at is not None and again:
                         doing[e] = ENDED
                         ended.setdefault(str(n), r["post_id"])
                 if len(models) < 2:
@@ -428,24 +429,28 @@ class Instance:
         with self.woke_lock:
             # 그 일을 마쳤거나 건이 그 단계를 떠났으면 기억을 지운다
             self.woke = {k: w for k, w in self.woke.items() if due.get(k) == w[1]}
-            woke = {k: at for k, (at, _job) in self.woke.items()}
+            woke = {k: (at, again) for k, (at, _job, again) in self.woke.items()}
         # 일하는 방 — 유예 안의 깨운 방은 working 이 아니어도 일하는 중이다
         busy = [k for k, r in here.items() if r["status"] == "working"]
         busy += [
             k
-            for k, at in woke.items()
+            for k, (at, _again) in woke.items()
             if now - at < WAKE_GRACE_SECONDS and k not in busy
         ]
-        # 유예가 지난 깨운 방은 보내지 않고 끝났다 — 다시 깨우지 않는다(사람이 말을 걸거나 Stop → Start). 나머지는 간다
-        ready = [k for k in due if k not in woke and k not in busy]
-        # 한 번에 건 하나 — 일하는 방의 건·단계, 없으면 이미 시작한 건·단계(참가자 일부만 남았거나, 바퀴가 도는 중이다),
-        # 없으면 가장 오래된 건
+        # 유예가 지난 깨운 방은 보내지 않고 끝났다 — 한 번만 다시 깨운다. 그래도 내지 않으면 사람을 기다린다(말을 걸거나
+        # Stop → Start). 나머지는 간다
+        ended = [k for k, (_at, again) in woke.items() if again and k not in busy]
+        ready = [k for k in due if k not in busy and k not in ended]
+        # 한 번에 건 하나 — 일하는 방의 건·단계, 없으면 이미 시작한 건·단계(깨운 방이 있거나, 참가자 일부만 남았거나,
+        # 바퀴가 도는 중이다), 없으면 가장 오래된 건
         cases = [c for col in view["steps"] for c in col["cases"]]
         going = {c["n"] for c in cases if c.get("voting") or c.get("round", 1) > 1}
         begun = [
             k
             for k in ready
-            if k[0] in going or sum(r[:2] == k[:2] for r in ready) < len(models[k[1]])
+            if k in woke
+            or k[0] in going
+            or sum(r[:2] == k[:2] for r in ready) < len(models[k[1]])
         ]
         now_at = (busy or begun or ready)[:1]
         current = now_at[0][:2] if now_at else None
@@ -462,7 +467,6 @@ class Instance:
                 said.append(self.wake_room(key, here.get(key), title, due[key], copy))
         if busy and not said:
             said = [f"A room is working: {label(busy[0], models)}"]
-        ended = [k for k in woke if k not in busy]
         return [
             *(["; ".join(said)] if said else []),
             *([f"Ended without sending: {label(min(ended), models)}"] if ended else []),
@@ -529,8 +533,10 @@ class Instance:
             return f"Opening the room for {title}"
         else:
             port = found["port"]  # running 이면 보드가 그 포트를 싣는다(web.json)
+        again = not new and key in self.woke  # 새 방에는 앞의 런이 없다
+        said = WAKE_AGAIN if again else WAKE
         try:
-            room(port, "POST", "/api/input", {"kind": "chat", "content": WAKE})
+            room(port, "POST", "/api/input", {"kind": "chat", "content": said})
         except Refused as e:
             return f"Could not wake {title}: {e}"
         except OSError:
@@ -538,8 +544,8 @@ class Instance:
             return f"Could not wake {title}: the room did not answer"
         with self.woke_lock:
             # 깨운 때 = 깨우기 요청이 돌아온 때
-            self.woke[key] = (time.monotonic(), job)
-        return f"Woke {title}"
+            self.woke[key] = (time.monotonic(), job, again)
+        return f"Woke {title} again" if again else f"Woke {title}"
 
     def loop(self, end: Callable[[], None]) -> None:
         """배차 바퀴 — 데몬 스레드에서 돈다. ``end`` 는 메인 스레드의 서버를 멈추는 함수(``server.shutdown``)."""

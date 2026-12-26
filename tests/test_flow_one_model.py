@@ -344,7 +344,7 @@ def test_the_sentences_of_a_room_that_does_not_send(bench: Bench) -> None:
     (bench.dir / "state" / "started").touch()
     serve = Serve(bench)
     try:
-        serve.wait_for("Ended without sending: #1 write", 25)
+        serve.wait_for("Ended without sending: #1 write", 40)
         ended = serve.state()
         rb.created[0]["awaiting_input"] = True
         serve.wait_for("Waiting for your answer: #1 write")
@@ -355,6 +355,8 @@ def test_the_sentences_of_a_room_that_does_not_send(bench: Bench) -> None:
     said = [line.split(" ", 2)[2].strip() for line in serve.proc.stdout]
     assert said == [
         "Woke #1 write",
+        "A room is working: #1 write",
+        "Woke #1 write again",
         "A room is working: #1 write",
         "Ended without sending: #1 write",
         "Waiting for your answer: #1 write",
