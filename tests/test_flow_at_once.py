@@ -19,6 +19,7 @@ from test_flow_modify import (  # noqa: F401
     board,
 )
 from test_flow_rewake import Laps
+from test_flow_vote import FLOW as VOTING
 from test_flow_vote import Voting
 
 from agent_board.flow.definition import problem
@@ -98,8 +99,9 @@ def test_a_flow_may_leave_it_out(at_once) -> None:
 # ── 배차 ──
 
 
-@pytest.mark.parametrize("at_once", [None, {}, {"omlx": 1}, {"far": 2}, {"omlx": 2}])
+@pytest.mark.parametrize("at_once", [None, {}, {"omlx": 1}, {"far": 2}])
 def test_two_models_on_one_server_take_turns(laps, at_once) -> None:
+    """적지 않았거나, 1 이거나, 다른 서버의 수를 올렸다."""
     lab = laps(_with(MERGING, at_once))
     lab.bench.new()
     lab.bench.new("# Second")
@@ -109,11 +111,85 @@ def test_two_models_on_one_server_take_turns(laps, at_once) -> None:
     assert lab.lap() == "A room is working: #1 analyze A"
 
 
-@pytest.mark.parametrize("at_once", [None, {"local": 1}, {"local": 2}])
+def test_two_at_once_work_together_on_one_task(laps) -> None:
+    """건은 여전히 하나씩이다 — 자리가 남아도 둘째 건은 시작하지 않는다."""
+    lab = laps(_with(MERGING, {"omlx": 5}))
+    lab.bench.new()
+    lab.bench.new("# Second")
+    assert lab.lap() == _woke("analyze", "ABC")
+    _status(lab, "A", "B", "C")
+    assert _said(lab) == "A working · B working · C working"
+    assert lab.lap() == "A room is working: #1 analyze A"
+
+
+def test_a_third_model_waits_until_a_place_is_free(laps) -> None:
+    flow = _with(MERGING, {"omlx": 2})
+    flow["steps"][0]["models"][2]["endpoint"] = "omlx"
+    lab = laps(flow)
+    n = lab.bench.new()
+    assert lab.lap() == _woke("analyze", "AB")
+    _status(lab, "A", "B")
+    assert _said(lab) == "A working · B working · C waiting for omlx"
+    assert lab.lap() == "A room is working: #1 analyze A"
+    lab.bench.part("analyze/B", n, "callers")
+    _status(lab, "A")
+    assert _said(lab) == "A working · B sent · C waiting"
+    assert lab.lap() == "Woke #1 analyze C"
+
+
+def test_votes_open_only_when_every_result_is_in(laps) -> None:
+    lab = laps(_with(VOTING, {"omlx": 2}))
+    n = lab.bench.new()
+    assert lab.lap() == _woke("design", "ABC")
+    lab.bench.round(n, texts="AB")
+    _status(lab, "C")
+    assert lab.lap() == "A room is working: #1 design C"
+    lab.bench.round(n, texts="C")
+    _status(lab)
+    assert lab.lap() == _woke("design", "ABC")
+    assert _said(lab).startswith("round 1 of 2 · voting · ")
+
+
+def test_a_room_that_asks_holds_the_others(laps) -> None:
+    flow = _with(MERGING, {"omlx": 2})
+    flow["steps"][0]["models"][2]["endpoint"] = "omlx"
+    lab = laps(flow)
+    n = lab.bench.new()
+    lab.lap()
+    lab.bench.part("analyze/B", n, "callers")
+    lab.board.created[0]["awaiting_input"] = True
+    assert lab.lap() == "Waiting for your answer: #1 analyze A"
+    assert len(lab.board.created) == 2
+
+
+@pytest.mark.parametrize("at_once", [None, {"local": 1}])
 def test_an_audit_has_its_server_alone(audited, at_once) -> None:
     lab = audited(at_once)
     lab.decided()
     assert lab.lap() == "Auditing…"
+    lab.started(1)
+
+
+def test_an_audit_takes_one_place(audited) -> None:
+    lab = audited({"local": 2}, lines=2)
+    n = lab.bench.new()
+    lab.bench.human(n, "note", note="Keep it short.")
+    assert lab.lap() == "Woke #1 write A · Auditing…"
+    _status(lab, "A")
+    assert _said(lab) == "A working · B waiting for local"
+    lab.started(1)
+    lab.end()
+    assert _said(lab) == "A working · B waiting"
+    assert lab.lap() == "Woke #1 write B"
+
+
+def test_an_audit_starts_beside_a_working_room(audited) -> None:
+    lab = audited({"local": 2})
+    n = lab.bench.new()
+    lab.lap()
+    _status(lab, "A")
+    lab.bench.human(n, "note", note="Keep it short.")
+    assert lab.lap() == "A room is working: #1 write · Auditing…"
     lab.started(1)
 
 

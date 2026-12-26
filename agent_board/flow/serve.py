@@ -3,8 +3,8 @@
 
 한 프로세스가 둘을 함께 돈다.
 - 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): Accept 한 건의 파일이 든 방을 보통 글로 바꾸고, 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
-  단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 지금 낼 것이 남았고(결과, 또는 표) 그 서버에서 일하는 방이 없는
-  것을 서버마다 하나씩 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
+  단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 지금 낼 것(결과, 또는 표)이 남은 것을
+  서버마다 정의의 `at_once`(없으면 하나)까지 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
   한 번에 방 하나가 일한다. 사람의 결정이 생겼으면 감사(`audit`)도 여기서 시작한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, 방의 바뀐 파일 `/case/<n>/diff/<글 id>[?file=…]`, `GET /api/state`, 새 일 `POST /task`,
   사람의 결정 `POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
@@ -46,6 +46,7 @@ from agent_board.flow.compare import Change, against, capped, changes, find, n_f
 from agent_board.flow.definition import (
     FLOW_FILE,
     HUMAN,
+    at_once,
     entrants,
     from_party,
     party,
@@ -203,13 +204,14 @@ class Instance:
                         ended.setdefault(str(n), r["post_id"])
                 if len(models) < 2:
                     continue
-                busy = {models[e]["endpoint"] for e in doing if doing[e] == "working"}
-                busy.add(self.audit.server)
+                busy = Counter(
+                    models[e]["endpoint"] for e in doing if doing[e] == "working"
+                )
+                busy[self.audit.server] += 1
                 for e, m in models.items():
                     server = m["endpoint"]
-                    doing.setdefault(
-                        e, f"waiting for {server}" if server in busy else "waiting"
-                    )
+                    full = busy[server] >= at_once(view, server)
+                    doing.setdefault(e, f"waiting for {server}" if full else "waiting")
                 line = [f"{e} {doing[e]}" for e in models]
                 if "round" in c:
                     line = [
@@ -463,18 +465,22 @@ class Instance:
         ]
         now_at = (busy or begun or ready)[:1]
         current = now_at[0][:2] if now_at else None
-        # 서버마다 하나씩 — 감사도 그 하나다. 방보다 먼저 본다: 뒤에 보면 일이 이어지는 동안 방이 늘 그 서버를 먼저 잡는다
-        servers = {models[s][e]["endpoint"] for _n, s, e in busy}
+        # 서버마다 `at_once` 까지 — 감사도 그 하나다. 방보다 먼저 본다: 뒤에 보면 일이 이어지는 동안 방이 늘 그 서버를 먼저 잡는다
+        servers = Counter(models[s][e]["endpoint"] for _n, s, e in busy)
         auditor = self.audit.auditor()
-        free = auditor and not self.audit.server and auditor["endpoint"] not in servers
-        if free and self.audit.due():
+        if (
+            auditor
+            and not self.audit.server
+            and servers[auditor["endpoint"]] < at_once(view, auditor["endpoint"])
+            and self.audit.due()
+        ):
             self.audit.start(auditor)
-        servers.add(self.audit.server)
+        servers[self.audit.server] += 1
         said = []
         for key in ready:
             server = models[key[1]][key[2]]["endpoint"]
-            if key[:2] == current and server not in servers:
-                servers.add(server)
+            if key[:2] == current and servers[server] < at_once(view, server):
+                servers[server] += 1
                 title = label(key, models)
                 of = files[key[0]]
                 copy = of and (source.get(key[0]), of["since"][key[1]])
