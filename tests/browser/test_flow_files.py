@@ -23,6 +23,10 @@ FLOW = {
         {"name": "you", "by": "human", "to": []},
     ],
 }
+NOTHING = (
+    "Rooms start with STEP.md only. Use this when the task is text, "
+    "or when the steps fetch the files themselves."
+)
 
 
 @pytest.fixture
@@ -51,10 +55,14 @@ def test_choosing_a_post_says_how_much_is_copied(board, browser, flow):
     page = browser.new_context().new_page()
     page.goto(flow, wait_until="load")
     choice, line = page.locator("select[name=from]"), page.locator("#from-size")
-    assert choice.locator("option").all_inner_texts() == ["Empty room", "My project"]
-    assert line.inner_text() == ""
+    assert choice.locator("option").all_inner_texts() == [
+        "Nothing — rooms start empty",
+        "My project",
+        "A folder on this computer…",
+    ]
+    assert line.inner_text() == NOTHING
     choice.select_option(label="My project")
-    said = "2 files · 3.0 MB — copied for every room of this task"
+    said = "2 files, 3.0 MB. Each step's room starts from a copy. The post itself is not changed."
     page.wait_for_function(
         "t => document.getElementById('from-size').textContent === t", arg=said
     )
@@ -62,8 +70,8 @@ def test_choosing_a_post_says_how_much_is_copied(board, browser, flow):
     page.evaluate("window.same = true")
     page.wait_for_timeout(6000)
     assert page.evaluate("window.same") is True
-    choice.select_option(label="Empty room")
-    assert line.inner_text() == ""
+    choice.select_option(label="Nothing — rooms start empty")
+    assert line.inner_text() == NOTHING
     choice.select_option(label="My project")
     page.fill("textarea[name=task]", "# Fix it")
     page.click("text=Add task")

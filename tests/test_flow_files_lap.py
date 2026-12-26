@@ -627,8 +627,9 @@ def test_a_task_is_started_from_an_ordinary_post(lab: Lab, screen, gate) -> None
     page = screen("/")[1]
     options = page[page.index("<select name='from'") : page.index("</select>")]
     assert options.endswith(
-        "<option value=''>Empty room</option>"
+        "<option value=''>Nothing — rooms start empty</option>"
         f"<option value='{source}'>A &lt;b&gt; project</option>"
+        "<option value='folder'>A folder on this computer…</option>"
     )
     for bad in ("nope", clone_id, lab.room("read/A")):
         code, said = screen("/task", {"task": "# Second", "from": bad})

@@ -2,7 +2,7 @@
 // 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·빼기와 끝내는 법(`ends` — 머지면 줄마다 관점 `angle`, 투표면 바퀴의 상한 `rounds`)이
 // 붙는다. 흐름의 감사 모델(`auditor`)의 칸도 여기 있다.
 // 고를 수 있는 것은 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처 /api/endpoints·/api/models), 기본은 보드의 기본
-// 서버의 기본 모델.
+// 서버의 기본 모델(새 일 폼 flow-task.js 도 폴더로 만드는 글에 그것을 쓴다).
 window.FlowPick = (function () {
   "use strict";
   const CHOICES = []; // [{endpoint, model}]
