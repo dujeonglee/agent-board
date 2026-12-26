@@ -1,0 +1,121 @@
+"""흐름 정의의 `at_once` — 한 서버에서 이 흐름의 방을 동시에 몇 개까지 깨우는가(v1.75.0). 적지 않은 서버는 1."""
+
+from __future__ import annotations
+
+import copy
+import json
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+from test_flow_audit import Audited, _flow
+from test_flow_engine import FLOW
+from test_flow_merge import FLOW as MERGING
+from test_flow_merge import Rooms
+from test_flow_modify import (  # noqa: F401
+    ORIGIN,
+    _on_disk,
+    bench,
+    board,
+)
+from test_flow_rewake import Laps
+from test_flow_vote import Voting
+
+
+def _with(flow: dict, at_once: dict | None) -> dict:
+    flow = copy.deepcopy(flow)
+    return flow if at_once is None else {**flow, "at_once": at_once}
+
+
+@pytest.fixture
+def laps(tmp_path: Path, monkeypatch) -> Iterator[Callable[..., Laps]]:
+    """정의 하나로 흐름을 시작한다 — 투표면 `Voting`, 아니면 `Rooms`."""
+    made = []
+
+    def start(flow: dict) -> Laps:
+        kind = Voting if flow["steps"][0].get("ends") == "vote" else Rooms
+        made.append(Laps(kind(tmp_path, flow), monkeypatch))
+        return made[-1]
+
+    yield start
+    for lab in made:
+        lab.board.close()
+
+
+@pytest.fixture
+def audited(tmp_path: Path, monkeypatch) -> Iterator[Callable[..., Audited]]:
+    """감사 모델이 방들과 같은 서버(`local`)에 있는 흐름."""
+    made = []
+
+    def start(at_once: dict | None, lines: int = 1) -> Audited:
+        flow = _with(_flow(endpoint="local"), at_once)
+        if lines > 1:
+            step = flow["steps"][0]
+            step.update(models=step["models"] * lines, ends="merge", to=[])
+        made.append(Audited(tmp_path, monkeypatch, flow))
+        return made[-1]
+
+    yield start
+    for lab in made:
+        (lab.here / "gate").touch()
+        lab.inst.audit.stop()
+        lab.board.close()
+
+
+def _status(lab: Laps, *working: str) -> None:
+    """방들의 status — ``working`` 의 참가자만 일하는 중."""
+    for post in lab.board.created:
+        on = post["flow"]["entrant"] in working
+        post["status"] = "working" if on else "running"
+
+
+def _woke(step: str, who: str) -> str:
+    return "; ".join(f"Woke #1 {step} {e}" for e in who)
+
+
+def _said(lab: Laps) -> str:
+    return lab.inst.state()["entrants"]["1"]
+
+
+# ── 배차 ──
+
+
+@pytest.mark.parametrize("at_once", [None, {}, {"omlx": 1}, {"far": 2}, {"omlx": 2}])
+def test_two_models_on_one_server_take_turns(laps, at_once) -> None:
+    lab = laps(_with(MERGING, at_once))
+    lab.bench.new()
+    lab.bench.new("# Second")
+    assert lab.lap() == _woke("analyze", "AC")
+    _status(lab, "A", "C")
+    assert _said(lab) == "A working · B waiting for omlx · C working"
+    assert lab.lap() == "A room is working: #1 analyze A"
+
+
+@pytest.mark.parametrize("at_once", [None, {"local": 1}, {"local": 2}])
+def test_an_audit_has_its_server_alone(audited, at_once) -> None:
+    lab = audited(at_once)
+    lab.decided()
+    assert lab.lap() == "Auditing…"
+    lab.started(1)
+
+
+# ── 프리셋·고치기 ──
+
+
+def _saved_preset(bench) -> dict:  # noqa: F811
+    file = bench.dir.parent / ".presets" / "t.json"
+    return json.loads(file.read_text(encoding="utf-8"))
+
+
+def test_save_as_preset(board, bench) -> None:  # noqa: F811
+    _cfg, _store, c = board
+    bench.write_flow(_with(FLOW, {"local": 2}))
+    c.post("/f/t/save-preset", headers=ORIGIN)
+    assert _saved_preset(bench)["at_once"] == {"local": 2}
+
+
+def test_modify_does_not_take_it(board, bench) -> None:  # noqa: F811
+    _cfg, _store, c = board
+    new = {**FLOW, "rules": "Be kind.", "at_once": {"local": 2}}
+    assert c.post("/f/t/modify", json=new, headers=ORIGIN).status_code == 200
+    assert "at_once" not in _on_disk(bench)
