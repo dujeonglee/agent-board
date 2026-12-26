@@ -21,6 +21,7 @@ from pathlib import Path
 from agent_board._sqlite import sqlite3  # stdlib sqlite3, or pysqlite3 fallback
 from agent_board.flow.definition import CLOSED
 
+LEDGER_FILE = Path("state") / "ledger.db"  # 흐름의 폴더에서
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases (
   n INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,6 +62,16 @@ class Ledger:
         self.db = sqlite3.connect(path, timeout=30, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+
+    @classmethod
+    @contextmanager
+    def reading(cls, flow_dir: Path) -> Iterator[Ledger]:
+        """흐름 ``flow_dir`` 의 장부를 잠깐 열어 읽는다 — 오래 도는 인스턴스의 것(엔진은 명령마다 새 프로세스다)."""
+        ledger = cls(flow_dir / LEDGER_FILE)
+        try:
+            yield ledger
+        finally:
+            ledger.db.close()
 
     def new_case(self, state: str, title: str, body: str, source: str = "") -> int:
         """새 건. ``source`` 는 고른 글의 id — 없으면 빈 방에서 시작한다."""
@@ -109,6 +120,14 @@ class Ledger:
             "SELECT * FROM events WHERE case_n = ? ORDER BY id", (n,)
         )
         return [dict(r) for r in rows]
+
+    def all_events(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM events ORDER BY id")]
+
+    def last_by(self, who: str) -> int:
+        """``who`` 의 마지막 사건의 번호 — 없으면 0."""
+        sql = "SELECT COALESCE(MAX(id), 0) FROM events WHERE by = ?"
+        return self.db.execute(sql, (who,)).fetchone()[0]
 
     @contextmanager
     def at(self, n: int, state: str) -> Iterator[None]:

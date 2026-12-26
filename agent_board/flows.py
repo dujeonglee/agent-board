@@ -30,7 +30,7 @@ import httpx
 from agent_board import instances, osdep
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE
-from agent_board.flow_env import FLOWS_ENV, NAME
+from agent_board.flow_env import CLI_ENV, FLOWS_ENV, NAME
 from agent_board.router import proxy_client
 
 READY_S = 20.0  # 띄운 인스턴스가 serve.json 을 쓰고 답하기까지 기다리는 상한
@@ -111,7 +111,11 @@ class Flows:
             proc = subprocess.Popen(
                 cmd,
                 cwd=folder,
-                env={**os.environ, FLOWS_ENV: str(self.config.flows_root)},
+                env={
+                    **os.environ,
+                    FLOWS_ENV: str(self.config.flows_root),
+                    CLI_ENV: self.config.agent_cli_bin,
+                },
                 # 방처럼 자기 세션 — 보드가 내려가도(Ctrl+C 포함) 계속 돈다
                 **osdep.group_popen_kwargs(),
                 stdin=subprocess.DEVNULL,

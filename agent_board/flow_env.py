@@ -15,6 +15,7 @@ from pathlib import Path
 FLOWS_ENV = (
     "AGENT_BOARD_FLOWS"  # 흐름 데이터의 뿌리(절대 경로) — 보드는 `<data_dir>/flows`
 )
+CLI_ENV = "AGENT_BOARD_CLI"  # 보드가 쓰는 agent-cli — 흐름의 감사가 부른다
 NAME_ENV = "FLOW_NAME"  # 흐름의 이름 — `<뿌리>/<이름>/`
 STEP_ENV = "FLOW_STEP"  # 방이 일하는 단계의 이름, 사람을 대신하는 호출은 `human`
 ENTRANT_ENV = (

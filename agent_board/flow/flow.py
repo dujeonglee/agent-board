@@ -45,7 +45,7 @@ from agent_board.flow.definition import (
     problem,
 )
 from agent_board.flow.dispatch import Refused, instance
-from agent_board.flow.ledger import Ledger, Moved
+from agent_board.flow.ledger import LEDGER_FILE, Ledger, Moved
 from agent_board.flow.rounds import (
     BALLOT,
     NOTE,
@@ -145,7 +145,7 @@ _case = os.environ.get(CASE_ENV, "")
 if _case and not _case.isdigit():
     die(f"the case number ({CASE_ENV}) is not a number: {_case!r}")
 CASE = int(_case) if _case else None
-LEDGER = Ledger(DIR / "state" / "ledger.db")
+LEDGER = Ledger(DIR / LEDGER_FILE)
 
 
 # ── 차례와 명령 ─────────────────────────────────────────────────────────
