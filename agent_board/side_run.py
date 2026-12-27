@@ -2,7 +2,8 @@
 :func:`tidy` 는 wiki 를 정리하고 그 결과의 한 줄을 돌려준다.
 
 보드(`drafts`, Wiki 화면)와 흐름 인스턴스(`flow.audit`·`flow.tidy`)가 함께 쓴다. 폴더와 프로세스는 부른 스레드 하나가 처음부터 끝까지
-갖고, 다른 스레드는 ``stop`` 만 켠다. 폴더는 격리가 아니다 — 모델이 폴더 밖을 읽는 것과 셸로 하는 일은 막지 않는다."""
+갖고, 다른 스레드는 ``stop`` 만 켠다. 폴더는 격리가 아니다 — 켜 둔 파일 도구가
+폴더 밖에 닿는 것은 막지 않는다."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from agent_board import osdep
+from agent_board import knobs_spec, osdep
 
 END_S = 10  # 끝내라고 한 런이 스스로 정리하기를 기다리는 상한
 TIDY_S = 1800  # wiki 정리 한 번의 시간 상한 — 메모 하나에 런이 하나씩 돈다
@@ -37,26 +38,32 @@ def run(
     seconds: float,
     stop: threading.Event,
     files: Mapping[str, str],
-    writes: str | None,
+    tools: tuple[str, ...],
+    writes: str,
 ) -> str:
     """``who``(``endpoint``·``model``·``thinking``)에게 ``query`` 를 묻는다 → 답의 글. 못 하면 :class:`NoAnswer`.
 
-    ``files`` 는 모델이 읽을 것(이름 → 글). ``writes`` 는 모델이 답을 쓸 파일의 이름이고, None 이면 런의 끝내는 답이 답이다.
+    ``files`` 는 모델이 읽을 것(이름 → 글), ``tools`` 는 켜 둘 도구(나머지는 모두 끈다), ``writes`` 는 모델이 답을 쓸 파일의 이름이다.
     ``stop`` 이 켜지면 런을 끝낸다. 돌아왔을 때 프로세스도 폴더도 남아 있지 않다."""
+    listed = knobs_spec.by_name(knobs_spec.load(cli)).get("tools_off")
+    if listed is None:
+        raise NoAnswer(
+            "agent-cli did not list its tools (it must be installed, 10.198.1 or newer)"
+        )
+    off = ",".join(name for name in listed["choices"] if name not in tools)
     try:
         place = Path(tempfile.mkdtemp(prefix="agent-board-run-"))
     except OSError as e:
         raise NoAnswer(f"agent-cli could not start: {e}") from None
-    # 모델의 폴더 — 런의 출력과 끝내는 답은 그 밖(`place`)에 둔다
+    # 모델의 폴더 — 런의 출력은 그 밖(`place`)에 둔다
     work, log = place / "work", place / "run.log"
-    answer = work / writes if writes else place / "answer.md"
+    answer = work / writes
     cmd = [
         *(cli, "run", "--endpoint", str(who["endpoint"]), "--model", str(who["model"])),
         *("--thinking", "on" if who.get("thinking") == "on" else "off"),
         *("--max-turns", str(turns), "--no-record-turns"),
-        *([] if writes else ["--result-file", str(answer)]),
-        # 보드의 환경(`AGENT_CLI_AUTO_APPROVE`)이 켜 두었어도 끈다
-        *("--no-auto-approve", query),
+        # 보드의 환경(`AGENT_CLI_AUDITOR`·`_WIKI`·`_TOOLS_OFF`·`_AUTO_APPROVE`)이 무엇이든 이대로다
+        *("--no-auditor", "--wiki", "", "--tools-off", off, "--no-auto-approve", query),
     ]
     try:
         try:

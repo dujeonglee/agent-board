@@ -22,6 +22,8 @@ from agent_board import instances
 from agent_board.flow import bundle, serve
 from agent_board.instances import pid_alive
 
+pytestmark = pytest.mark.usefixtures("side_spec")
+
 WITH = {"endpoint": "local", "model": "m", "thinking": "off"}
 IDLE = "Nothing to do — add a task"
 TIDY = """if sys.argv[1:2] == ["wiki"]:

@@ -10,6 +10,10 @@ import json
 import sys
 import time
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("side_spec")
+
 
 def _saved(board) -> dict:
     return json.loads((board.cfg.flows_root / ".draft" / "flow.json").read_text())
@@ -169,10 +173,10 @@ def test_the_board_row_opens_and_discards_the_draft(board, browser):
 def test_write_the_prompt_fills_the_box_and_undo_takes_it_back(
     board, browser, tmp_path
 ):
-    cli = tmp_path / "fake-agent-cli"  # 질의를 받아 정한 답을 --result-file 에 쓴다
+    cli = tmp_path / "fake-agent-cli"  # 질의를 받아 정한 답을 prompt.md 에 쓴다
     cli.write_text(
         f"#!{sys.executable}\nimport sys, time\nargs = sys.argv[1:]\ntime.sleep(0.5)\n"
-        "open(args[args.index('--result-file') + 1], 'w').write('You draft the page.')\n"
+        "open('prompt.md', 'w').write('You draft the page.')\n"
     )
     cli.chmod(0o755)
     board.cfg.agent_cli_bin = str(cli)

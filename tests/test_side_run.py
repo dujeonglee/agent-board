@@ -11,9 +11,12 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import FAKE_SPEC, SIDE_SPEC
 
-from agent_board import side_run
+from agent_board import knobs_spec, side_run
 from agent_board.instances import pid_alive
+
+pytestmark = pytest.mark.usefixtures("side_spec")
 
 FAKE = """#!{python}
 import json, os, signal, sys, time
@@ -29,7 +32,7 @@ os.replace(here / "got.part", here / "got.json")
 """
 WHO = {"endpoint": "far", "model": "big", "thinking": "on"}
 SLEEP = "time.sleep(30)"
-RESULT = "Path(sys.argv[sys.argv.index('--result-file') + 1]).write_text('done')"
+RESULT = "Path('answer.json').write_text('done')"
 
 
 class Bench:
@@ -50,7 +53,12 @@ class Bench:
     def run(self, **change) -> str:
         how = {"turns": 3, "seconds": 20, "stop": self.stop, "files": {}}
         cli = str(self.tmp / "agent-cli")
-        return side_run.run(cli, WHO, "Q?", **{**how, "writes": None, **change})
+        return side_run.run(
+            cli,
+            WHO,
+            "Q?",
+            **{**how, "tools": ("write_file",), "writes": "answer.json", **change},
+        )
 
     def fails(self, **change) -> str:
         with pytest.raises(side_run.NoAnswer) as e:
@@ -79,14 +87,12 @@ def test_the_final_answer_of_the_run(bench: Bench) -> None:
     bench.cli(RESULT)
     assert bench.run() == "done"
     got = bench.got()
-    place = Path(got["cwd"]).parent
     assert got["args"] == [
         *("run", "--endpoint", "far", "--model", "big", "--thinking", "on"),
         *("--max-turns", "3", "--no-record-turns"),
-        *("--result-file", got["args"][11], "--no-auto-approve", "Q?"),
+        *("--no-auditor", "--wiki", "", "--tools-off", "read_file,edit_file,shell,ask"),
+        *("--no-auto-approve", "Q?"),
     ]
-    # 모델의 폴더는 비어 있다 — 끝내는 답도 런의 출력도 그 밖이다
-    assert Path(got["args"][11]).resolve() == (place / "answer.md").resolve()
     assert got["files"] == {} and got["stdin"] == ""
     assert got["group"] == got["pid"] != os.getpgid(0)
     assert bench.nothing_left()
@@ -97,7 +103,6 @@ def test_an_answer_the_model_writes_itself(bench: Bench) -> None:
     files = {"flow.json": "{}\n", "cases/1.md": "하나\n"}
     assert bench.run(writes="answer.json", files=files) == "{}"
     got = bench.got()
-    assert "--result-file" not in got["args"]
     assert got["args"][-2:] == ["--no-auto-approve", "Q?"]
     assert got["files"] == files
     assert bench.nothing_left()
@@ -170,15 +175,29 @@ def test_a_stop_that_came_first_leaves_no_run(bench: Bench) -> None:
 
 
 def test_the_auditor_of_the_environment(bench: Bench, monkeypatch) -> None:
-    """보드의 환경이 켜 둔 감사자를 명령이 끄지 않는다."""
+    """보드의 환경이 감사자를 켜 두었어도 명령이 끈다."""
     monkeypatch.setenv("AGENT_CLI_AUDITOR", "1")
-    bench.cli("Path('answer.json').write_text('{}')")
-    bench.run(writes="answer.json")
-    assert "--no-auditor" not in bench.got()["args"]
+    bench.cli(RESULT)
+    bench.run()
+    assert "--no-auditor" in bench.got()["args"]
 
 
-def test_an_agent_cli_that_lists_no_tools(bench: Bench) -> None:
-    """도구의 표를 주지 않는 agent-cli 로도 런이 뜬다 — 도구가 모두 켜진 채로."""
-    bench.cli("Path('answer.json').write_text('{}')")
-    assert bench.run(writes="answer.json") == "{}"
-    assert "--tools-off" not in bench.got()["args"]
+def test_an_agent_cli_that_lists_no_tools(bench: Bench, monkeypatch) -> None:
+    """도구의 표를 주지 않으면(옛 판, 없는 agent-cli) 런을 띄우지 않는다 — 도구를 켠 채로 돌지 않는다."""
+    monkeypatch.setattr(knobs_spec, "load", lambda _cli: FAKE_SPEC)
+    bench.cli(RESULT)
+    assert bench.fails() == (
+        "agent-cli did not list its tools (it must be installed, 10.198.1 or newer)"
+    )
+    assert not (bench.tmp / "got.json").exists() and list(bench.temp.iterdir()) == []
+
+
+@pytest.mark.parametrize("keep", [(), ("ask",), ("read_file", "write_file")])
+def test_every_tool_but_the_kept_ones_is_off(bench: Bench, keep) -> None:
+    """끌 목록은 agent-cli 의 표에서 켜 둘 것을 뺀 것 — 켜 둘 것이 없으면 전부다."""
+    bench.cli(RESULT)
+    bench.run(tools=keep)
+    args = bench.got()["args"]
+    off = args[args.index("--tools-off") + 1].split(",")
+    listed = knobs_spec.by_name(SIDE_SPEC)["tools_off"]["choices"]
+    assert sorted([*off, *keep]) == sorted(listed)

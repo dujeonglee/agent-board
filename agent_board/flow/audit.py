@@ -198,6 +198,7 @@ class Audit(After):
                 seconds=AUDIT_S,
                 stop=self.halt,
                 files=files,
+                tools=("read_file", "write_file", "edit_file"),
                 writes=ANSWER,
             )
         except side_run.NoAnswer as e:

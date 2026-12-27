@@ -121,3 +121,23 @@ def agent_cli_config(monkeypatch, tmp_path):
     cfgmod.reload_registry()
     yield cfgmod
     cfgmod.reload_registry()
+
+
+#: 옆 실행이 읽는 표 — `FAKE_SPEC` 에 wiki 와 끌 수 있는 도구 셋을 더한 것
+SIDE_SPEC = (
+    *FAKE_SPEC,
+    {"name": "wiki", "flag": "--wiki", "kind": "text", "choices": None},
+    {
+        "name": "tools_off",
+        "flag": "--tools-off",
+        "kind": "list",
+        "choices": ["read_file", "edit_file", "write_file", "shell", "ask"],
+    },
+)
+
+
+@pytest.fixture
+def side_spec(monkeypatch):
+    from agent_board import knobs_spec
+
+    monkeypatch.setattr(knobs_spec, "load", lambda agent_cli_bin: SIDE_SPEC)
