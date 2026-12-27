@@ -29,7 +29,8 @@ DRAFT = (
 )
 QUERY = Path(__file__).resolve().parent / "flow" / "write_prompt.md"
 WRITE_S = 300  # 프롬프트 작성 한 번의 시간 상한
-WRITE_TURNS = 3  # 답은 종결 호출로 온다 — 산문만 쓴 턴은 런을 끝내지 않아 1 이 아니라 3
+# 파일을 쓰는 턴과 끝내는 턴 — 산문만 쓴 턴은 런을 끝내지 않아 여유를 둔다
+WRITE_TURNS = 5
 
 
 class DraftProblem(Exception):
@@ -130,25 +131,10 @@ def query(flow: dict, i: int) -> str:
     )
 
 
-def without_checked_lines(answer: str) -> str:
-    """답 끝의 `Checked:` / `Not checked:` 두 줄을 뗀다 — 그 둘이 그 순서로 맨 끝에 있을 때만.
-
-    agent-cli 의 끝내는 호출(`complete`, tools/virtual.py)은 일에 기댄 답이면 끝에 이 고정 틀 두 줄을 붙이라고 한다.
-    `--result-file` 은 그 답 원문이라 두 줄이 프롬프트 칸에 섞여 들어왔다. 프롬프트가 아니라 답의 꼬리다."""
-    lines = answer.rstrip().splitlines()
-    if (
-        len(lines) >= 2
-        and lines[-1].startswith("Not checked:")
-        and lines[-2].startswith("Checked:")
-    ):
-        return "\n".join(lines[:-2]).rstrip()
-    return answer.strip()
-
-
 def write_prompt(config: Config, i: int, stop: threading.Event) -> str:
     """초안의 단계 i 의 글을 프롬프트를 쓰는 모델(``writer``)로 프롬프트로 바꾼다 → 그 글. 못 하면 `DraftProblem`.
 
-    읽을 것은 주지 않고, 런의 끝내는 답이 프롬프트다. ``stop`` 이 켜지면 그만둔다 — 보드가 끝날 때."""
+    읽을 것은 주지 않고, 모델이 쓴 ``prompt.md`` 가 프롬프트다. ``stop`` 이 켜지면 그만둔다 — 보드가 끝날 때."""
     flow = load(config)
     steps = flow.get("steps") if flow else None
     if not isinstance(steps, list) or not 0 <= i < len(steps):
@@ -174,11 +160,12 @@ def write_prompt(config: Config, i: int, stop: threading.Event) -> str:
             seconds=WRITE_S,
             stop=stop,
             files={},
-            writes=None,
+            tools=("write_file",),
+            writes="prompt.md",
         )
     except side_run.NoAnswer as e:
         raise DraftProblem(f"The model gave no prompt: {e}.") from None
-    text = without_checked_lines(answer)
+    text = answer.strip()
     if not text:
         raise DraftProblem("The model gave no prompt: the answer is empty.")
     return text

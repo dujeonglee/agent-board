@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from conftest import SIDE_SPEC
 from test_flow_engine import FLOW, Bench
 from test_flow_rewake import Laps
 from test_flow_serve import Serve
@@ -23,10 +24,15 @@ from test_flow_serve import Serve
 from agent_board.flow import audit, serve
 from agent_board.instances import pid_alive
 
+pytestmark = pytest.mark.usefixtures("side_spec")
+
 FAKE = """#!{python}
 import json, os, sys, time
 from pathlib import Path
 here = Path({here!r})
+if sys.argv[1] == "knobs":  # 옆 실행이 묻는 표 — 런이 아니다
+    print({table!r})
+    sys.exit(0)
 seen = {{str(p): p.read_text(encoding="utf-8") for p in sorted(Path(".").rglob("*")) if p.is_file()}}
 runs = here / "runs"
 n = len(list(runs.iterdir()))
@@ -69,7 +75,11 @@ class Audited(Laps):
         self.here = tmp / "cli"
         (self.here / "runs").mkdir(parents=True)
         exe = self.here / "agent-cli"
-        exe.write_text(FAKE.format(python=sys.executable, here=str(self.here)))
+        exe.write_text(
+            FAKE.format(
+                python=sys.executable, here=str(self.here), table=json.dumps(SIDE_SPEC)
+            )
+        )
         exe.chmod(0o755)
         bench.env["AGENT_BOARD_CLI"] = str(exe)
         # 감사의 임시 폴더가 남는지 보려고 이 시험의 자리로
@@ -213,7 +223,8 @@ def test_the_run_gets_the_records_and_may_not_approve_itself(lab: Audited) -> No
     *flags, query = run["args"]
     assert flags == [
         *("run", "--endpoint", "far", "--model", "big", "--thinking", "on"),
-        *("--max-turns", "30", "--no-record-turns", "--no-auto-approve"),
+        *("--max-turns", "30", "--no-record-turns", "--no-auditor"),
+        *("--wiki", "", "--tools-off", "shell,ask", "--no-auto-approve"),
     ]
     assert "previous.json" not in query and "$" not in query
     files = run["files"]

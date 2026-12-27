@@ -1,6 +1,6 @@
 """흐름의 초안 (v1.58.0) — 하나뿐인 초안 파일(`flows/.draft/flow.json`)의 API, Create·Discard, 프롬프트 작성.
 
-프롬프트 작성의 `agent-cli` 는 가짜 실행 파일(받은 인자를 적고, 정한 답을 `--result-file` 에 쓴다)이다.
+프롬프트 작성의 `agent-cli` 는 가짜 실행 파일(받은 인자를 적고, 정한 답을 `prompt.md` 에 쓴다)이다.
 """
 
 from __future__ import annotations
@@ -25,10 +25,12 @@ from agent_board.config import Config
 from agent_board.instances import pid_alive
 from agent_board.store import Store
 
+pytestmark = pytest.mark.usefixtures("side_spec")
+
 BOARD_URL = "http://localhost"
 ORIGIN = {"Origin": BOARD_URL}  # 브라우저의 요청 — 사람만 하는 요청에는 꼭 있어야 한다
 
-# 가짜 agent-cli: 인자와 cwd 를 args.json 에 적고, ANSWER 환경 값을 --result-file 에 쓴다(비면 쓰지 않고 1)
+# 가짜 agent-cli: 인자와 cwd 를 args.json 에 적고, ANSWER 환경 값을 prompt.md 에 쓴다(비면 쓰지 않고 1)
 FAKE_CLI = """#!{python}
 import json, os, sys, time
 args = sys.argv[1:]
@@ -38,7 +40,7 @@ answer = os.environ.get("FAKE_ANSWER", "")
 if not answer:
     print("no model answered", file=sys.stderr)
     sys.exit(1)
-open(args[args.index("--result-file") + 1], "w").write(answer)
+open("prompt.md", "w").write(answer)
 """
 
 
@@ -198,9 +200,9 @@ def test_write_prompt_runs_agent_cli_once_in_an_empty_folder(
         "--thinking",
         "on",
         "--max-turns",
-        "3",
+        "5",
         "--no-record-turns",
-        "--result-file",
+        "--no-auditor",
     ]
     assert "--auto-approve" not in args
     assert not Path(log["cwd"]).exists()  # 돌린 임시 폴더는 지워졌다
@@ -218,7 +220,7 @@ def test_the_query_gives_the_flow_and_the_exact_command_shapes(
     draft_with(client, "Check the patch")
     client.post("/api/draft/write-prompt", json={"step": 1})
     query = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"][-1]
-    assert query.startswith("Do not use any tool.")
+    assert query.startswith("Write the prompt to the file `prompt.md`")
     assert "The flow: t\n" in query
     assert "2. review, done by a model, sends the task to write, check" in query
     assert (
@@ -350,29 +352,17 @@ def test_write_prompt_needs_text_first(client):
     assert r.json()["detail"] == "Write what the step should do first."
 
 
-TAIL = (
-    "You review the change.\n\n"
-    "Checked: Verified the prompt uses only the given commands.\n"
-    "Not checked: Nothing was executed.\n"
-)
-
-
-def test_the_answers_checked_lines_are_not_part_of_the_prompt(client, monkeypatch):
-    """agent-cli 의 끝내는 답 꼬리(Checked / Not checked 두 줄)는 프롬프트가 아니다 — 그 순서로 맨 끝일 때만 뗀다."""
-    monkeypatch.setenv("FAKE_ANSWER", TAIL)
+def test_the_prompt_writer_may_only_write_files(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_ANSWER", "x")
     draft_with(client)
-    got = client.post("/api/draft/write-prompt", json={"step": 1}).json()["prompt"]
-    assert got == "You review the change."
-    # 한 줄만 있거나 순서가 다르면 꼬리가 아니다 — 그대로 둔다
-    odd = "You review.\nNot checked: x\nChecked: y"
-    monkeypatch.setenv("FAKE_ANSWER", odd)
-    assert (
-        client.post("/api/draft/write-prompt", json={"step": 1}).json()["prompt"] == odd
-    )
+    client.post("/api/draft/write-prompt", json={"step": 1})
+    args = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"]
+    off = args[args.index("--tools-off") + 1]
+    assert off == "read_file,edit_file,shell,ask"
 
 
-def test_an_answer_of_checked_lines_only_is_no_prompt(client, monkeypatch):
-    monkeypatch.setenv("FAKE_ANSWER", "Checked: a.\nNot checked: b.\n")
+def test_an_empty_prompt_file_is_no_prompt(client, monkeypatch):
+    monkeypatch.setenv("FAKE_ANSWER", " \n")
     draft_with(client)
     r = client.post("/api/draft/write-prompt", json={"step": 1})
     said = "The model gave no prompt: the answer is empty."

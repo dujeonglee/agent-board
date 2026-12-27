@@ -47,7 +47,7 @@ def laps(tmp_path: Path, monkeypatch) -> Iterator[Callable[..., Laps]]:
 
 
 @pytest.fixture
-def audited(tmp_path: Path, monkeypatch) -> Iterator[Callable[..., Audited]]:
+def audited(tmp_path: Path, monkeypatch, side_spec) -> Iterator[Callable[..., Audited]]:
     """감사 모델이 방들과 같은 서버(`local`)에 있는 흐름."""
     made = []
 
