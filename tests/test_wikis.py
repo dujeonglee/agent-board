@@ -222,4 +222,4 @@ def test_an_agent_cli_that_does_not_know_wikis_makes_no_room(board) -> None:  # 
     _cfg, _store, c = board  # `conftest.FAKE_SPEC` 에는 노브 `wiki` 가 없다
     r = c.post("/api/posts", json={"topic": "T", "knobs": {"model": "m", "wiki": "a"}})
     said = "Bad knob value: unknown knob 'wiki'"
-    assert (r.status_code, r.json()["detail"]) == (400, said)
+    assert (r.status_code, r.json()["detail"]["message"]) == (400, said)
