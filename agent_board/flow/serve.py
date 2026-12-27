@@ -1,5 +1,5 @@
 """serve — 흐름 인스턴스. 흐름 하나 = 프로세스 하나:
-`python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>` — 보드가 띄운다.
+`python -m agent_board.flow serve <이름> --port 0 --board URL --base-path /f/<이름>` — 보드가 띄운다.
 
 한 프로세스가 둘을 함께 돈다.
 - 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): Accept 한 건의 파일이 든 방을 보통 글로 바꾸고, 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델

@@ -9,8 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
+import subprocess
+import sys
 import time
+from collections.abc import Iterator
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from test_app import FakeKeepalive, FakeOrch, _registry
@@ -265,3 +270,33 @@ def test_only_a_browser_starts_a_task_that_shares_a_repository(tmp_path, bench):
     r = c.post("/f/t/task", data={"task": "# 한글 & more", "how": "copy"})
     assert r.status_code == 303
     assert bench.view_case(1)["title"] == "한글 & more"
+
+
+# ── 포트 (v1.76.1) ──
+
+
+@pytest.fixture
+def taken(monkeypatch) -> Iterator[int]:
+    """남이 듣고 있는 포트 — 고른 뒤 인스턴스가 잡기 전에 남이 먼저 잡은 것과 같다."""
+    with socket.create_server(("127.0.0.1", 0)) as other:
+        port = other.getsockname()[1]
+        monkeypatch.setattr(instances, "pick_free_port", lambda *_a, **_k: port)
+        yield port
+
+
+def test_a_port_someone_took_first_does_not_stop_the_instance(tmp_path, bench, taken):
+    got = Flows(_config(tmp_path)).spawn("t")
+    assert got["port"] != taken
+    page = httpx.get(f"http://127.0.0.1:{got['port']}/api/state")
+    assert page.json()["name"] == "t"
+
+
+def test_the_address_a_dead_instance_left_is_not_used(tmp_path, bench, taken):
+    """죽은 인스턴스가 지우지 못한 serve.json — 새 인스턴스가 덮어쓸 때까지 읽지 않는다."""
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    old = {"pid": gone.pid, "port": taken}
+    (bench.dir / "serve.json").write_text(json.dumps(old), encoding="utf-8")
+    got = asyncio.run(Flows(_config(tmp_path)).ensure("t"))
+    assert got == json.loads((bench.dir / "serve.json").read_text(encoding="utf-8"))
+    assert got["pid"] != gone.pid and got["port"] != taken
