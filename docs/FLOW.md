@@ -393,16 +393,19 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 그대로 보인다.
 
 ```
-agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record-turns [--result-file <tmp>/answer.md] --no-auto-approve "<질의>"
+agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record-turns --no-auditor --wiki "" --tools-off <남길 것 밖의 도구 전부> --no-auto-approve "<질의>"
 ```
 
 - 모델의 폴더는 `<tmp>/work` 이고 읽을 것만 들어 있다. 런의 출력은 그 밖(`<tmp>/run.log`)에 쓴다. `stdin` 은 닫는다.
-- 답은 모델이 그 폴더에 쓰기로 한 파일이거나(감사), 런의 끝내는 답이다(`--result-file`, 프롬프트 자동 작성).
+- 답은 언제나 모델이 그 폴더에 쓴 파일이다 — 감사는 `answer.json`, 프롬프트 자동 작성은 `prompt.md`. 런의 끝내는 말은 읽지 않는다.
+- 켜 두는 도구는 그 일에 쓰는 것뿐이다 — 감사는 `read_file`·`write_file`·`edit_file`, 프롬프트 자동 작성은 `write_file`. 끌 이름은 agent-cli 의 표
+  (`agent-cli knobs --json` 의 `tools_off`)에서 그것을 뺀 나머지라, agent-cli 에 도구가 늘어도 꺼진다. 표를 못 읽으면 런을 띄우지 않는다.
+- 감사자(`--no-auditor`)와 wiki(`--wiki ""`)도 보드의 환경이 켜 두었어도 끈다.
 - 자동 승인은 보드의 환경이 켜 두었어도 끈다 — 확인이 필요한 일은 물을 사람이 없어 거절된다.
 - 시간을 넘기거나 멈추라고 하면 끝내라고 하고, 10 초 안에 끝나지 않으면 강제로 끝낸다. 그 답은 쓰지 않는다.
 - 어떻게 끝나든 프로세스와 폴더가 남지 않는다. 보드나 흐름 인스턴스가 끝날 때도 같다(강제로 죽인 것은 빼고).
 - 정리는 자기 말로 끝난다: 못 띄웠으면 `Could not tidy <이름>: agent-cli could not start: ….`, 1800 초를 넘기면 `The tidy of <이름> was stopped after 30 minutes. …`.
-- 답이 없으면 까닭 하나: `agent-cli could not start: …`, `it did not finish in N seconds`,
+- 답이 없으면 까닭 하나: `agent-cli did not list its tools (it must be installed, 10.198.1 or newer)`, `agent-cli could not start: …`, `it did not finish in N seconds`,
   `there is no answer (agent-cli exit N: <출력의 마지막 줄>)`. 부르는 쪽이 자기 문장에 이어 붙인다.
 
 ## 화면
@@ -466,9 +469,8 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 프롬프트로 바꿔 칸에 넣는다. 그 모델은 Name 옆의 `Prompt writer`(`Server · model` 과 `Thinking`, 기본은 보드의 기본 서버·기본 모델)로
 고른다 — 초안의 `writer` 에만 있고 흐름의 정의가 아니다(판정이 보지 않고, Create 가 옮기지 않는다). `Undo` 는 누르기 전의 글로 한 번 되돌린다.
 
-- 묻는 법: 위 "옆 실행" 한 번 — 3 턴, 300 초. 읽을 것은 주지 않는다.
-- 답은 런의 끝내는 답이다. 없거나 비면 칸은 그대로 두고 한 문장 `The model gave no prompt: <까닭>.`
-  답 끝에 agent-cli 의 끝내는 답 꼬리(`Checked:` / `Not checked:` 두 줄, 그 순서로 맨 끝)가 있으면 뗀다 — 프롬프트가 아니다.
+- 묻는 법: 위 "옆 실행" 한 번 — 5 턴, 300 초. 읽을 것은 주지 않는다.
+- 답은 모델이 쓴 `prompt.md` 다. 없거나 비면 칸은 그대로 두고 한 문장 `The model gave no prompt: <까닭>.`
 - 질의는 `flow/write_prompt.md` 를 채운 것: 흐름 이름, 모든 단계(이름·누가·갈 곳), 이 단계와 갈 곳, `rules`, 사용자의 글,
   방의 명령의 정확한 모양(`flow show` 는 인자 없음, FILE 은 방이 `tmp/` 아래에 쓴 글 파일), 공용 폴더. 갈 곳이 여럿이면
   곳마다 "언제 그곳으로" 의 기준을 요구하고, 사용자의 글은 예시가 아니라 지시로 옮기게 하며, 지어낸 자리표시자·명령을 금한다.
@@ -550,8 +552,8 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 
 - 닿을 수 없는 단계, 끝없이 도는 길은 검사하지 않는다. 건을 한꺼번에 많이 넣으면 방도 그만큼 뜬다(일은 하나씩).
 - 감사: Modify 로 고친 흐름의 옛 기록은 옛 정의가 낳은 것이다.
-  첫 감사는 기록 전부를 읽는다(상한 없음). `<이름>-audit` 으로 만든 흐름을 감사하면 `<이름>-audit-audit` 이 된다. 감사 모델이 임시 폴더
-  밖을 읽는 것과 셸로 하는 일은 막지 않는다 — 격리가 아니다.
+  첫 감사는 기록 전부를 읽는다(상한 없음). `<이름>-audit` 으로 만든 흐름을 감사하면 `<이름>-audit-audit` 이 된다. 감사 모델이 파일 도구로
+  임시 폴더 밖에 닿는 것은 막지 않는다 — 격리가 아니다.
 - wiki: 정리 모델이 방의 모델과 다르고 같은 서버를 쓰면 그 서버에 모델 둘이 올라갈 수 있다(`at_once` 는 요청의 수를 센다). 보드의 `Tidy now` 는 흐름의 차례를
   기다리지 않는다. 한 wiki 의 정리가 겹치면 뒤의 것이 거절되고, 그 메모는 다음 정리까지 기다린다. 늘 실패하는 메모 하나는 뒤의 메모를 막는다 — 결과의 한 줄이
   그 파일을 말한다.
