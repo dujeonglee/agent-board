@@ -878,8 +878,8 @@ def test_a_room_that_ended_without_sending_is_woken_once_more(bench: Bench) -> N
         # 다른 건은 계속 간다
         bench.new("# Second")
         serve.call("POST", "/task", {"task": "# Third"})  # 바퀴를 곧바로 깨운다
-        serve.wait_for(
-            "A room is working: #2 write · Ended without sending: #1 write", 6
+        serve.wait_for(  # 바퀴 한 바퀴(LAP_SECONDS)를 기다려야 지난다 — 느린 러너에서 6초는 빠듯했다
+            "A room is working: #2 write · Ended without sending: #1 write", 15
         )
         assert rb.requests.count("POST p2:/api/input") == 1
         assert rb.requests.count("POST p1:/api/input") == 2
