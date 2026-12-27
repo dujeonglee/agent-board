@@ -159,7 +159,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | GET | `/api/posts/{id}/clone` | 복제 작업 스냅샷 (v1.42.0) `{state: running·done·failed, bytes_done, bytes_total, files_done, files_total, current, error}` — 작업이 없으면(복제가 아닌 글·끝난 지 10분·보드 재시작) 404. 모달 250 ms·카드 1 s 폴링 |
 | GET | `/api/folder?path=<경로>` | 이 컴퓨터의 폴더 (v1.71.0) `{name, path, files, bytes, repo}` — `repo` 는 git 저장소면 지금의 `{branch, commit}`(읽지 못하면 `commit` 이 null), 아니면 null(v1.75.0). 수는 새 글의 `clone_folder: <경로>`(사람만 — `Origin` 필수; 대화만 빼고 전부 복사, `clone_from` 과 함께 쓰면 400)가 복사할 것과 같은 수. 못 쓰는 폴더면 둘 다 409 와 그 문장([FLOW.md](FLOW.md)) |
 | GET | `/api/posts/{id}/files` | 대화(`.agent-cli`)만 뺀 작업 폴더의 `{files, bytes}` (v1.67.0) — 새 글의 `clone_files: true`(`clone_from` 에서 대화만 빼고 전부 복사, `clone_paths` 와 함께 쓰면 400)가 복사할 것과 같은 수. 폴더가 없으면 404 |
-| POST | `/api/posts/{id}/release` | `{topic}` — 흐름의 방을 보통 글로 (v1.67.0): 방을 내리고, 엔진이 쓴 `STEP.md` 를 지우고, 소속(`flow`)을 떼고 제목을 바꾸고 `auto_approve` 를 끄고 `ask` 를 켠다. 흐름의 방이 아니면 409. 흐름 인스턴스가 부른다(FLOW.md) |
+| POST | `/api/posts/{id}/release` | `{topic}` — 흐름의 방을 보통 글로 (v1.67.0): 방을 내리고, 엔진이 쓴 `STEP.md` 를 지우고, 소속(`flow`)을 떼고 제목을 바꾸고 `auto_approve` 를 끄고 도구를 모두 켠다. 흐름의 방이 아니면 409. 흐름 인스턴스가 부른다(FLOW.md) |
 | DELETE | `/api/posts/{id}` | 글 삭제 + 그 글의 워크스페이스 디렉토리 삭제(보드 소유) |
 | POST | `/api/posts/{id}/open` | spawn-or-attach → 라우트 등록 → `{url}` 반환(프론트 리다이렉트). 복제 중이면 409 `{reason: "cloning"}`(재시작도 같음, v1.42.0) |
 | POST | `/api/posts/{id}/restart` | 강제 재시작 = stop + respawn → `{url}` 반환. **게이트 없음**(busy/viewer 무시 — 새로 설치한 agent-cli 반영 목적). **토큰 재사용**(열려 있던 뷰어 자동 재연결) + `--resume` 로 같은 세션 유지 |
@@ -421,7 +421,7 @@ PORT_RANGE       = (50000, 60000)                  # 인스턴스 포트 할당
   `endpoint`. 보드 v1.48.0 은 이것을 전제로 한다(낮으면 admin 안내, `--endpoint` 를 넘기지 않음). 서버 이름 규칙·
   옛 모양 판정·`.v1` 이름 바꾸기·`endpoint_host` 는 agent-cli `config` 의 것을 lazy import 로 쓴다 — 계약 테스트
   `tests/test_endpoints.py::TestAgentCliContract`.
-- **v10.195.0** — 노브 `ask`. 보드 v1.72.0 의 흐름은 방을 만들 때 언제나 이 노브를 넘긴다 — 모르는 agent-cli 면 새 방이 거절되고 그 까닭이
+- **v10.197.0** — 노브 `tools_off`(종류 `list`). 보드 v1.76.0 의 흐름은 방을 만들 때 언제나 이 노브를 넘긴다 — 모르는 agent-cli 면 새 방이 거절되고 그 까닭이
   흐름의 한 문장에 보인다([FLOW.md](FLOW.md)). 보통 글은 상관없다.
 
 ## 15. v2+ (범위 밖, 설계 여지만)
@@ -475,9 +475,10 @@ agent-cli 의 sticky `knob:<name>` 한 길(마지막 쓴 사람이 이긴다)이
 `load(agent_cli_bin)` 이 `agent-cli knobs --json` 을 읽고, 읽힌 표를 프로세스 동안 기억한다(`cli_version`
 과 같은 규칙 — 실패는 기억하지 않고 다음 호출이 다시 읽는다, v1.50.3). 실패·구버전(< 10.45.0)·JSON 아님이면 모델만 든 최소 표
 (`is_full() == False`) — 그때 폼은 숨고 spawn 은 `--model` 만 넘긴다. 표 한 행:
-`{name, label, help, flag, short, env, kind(text|choice|bool|number|duration), choices,
-default, ui{icon, group, placement, control, scale, unit, choice_labels}}`. 프런트
+`{name, label, help, flag, short, env, kind(text|choice|bool|number|duration|list), choices,
+choice_groups(목록의 화면 묶음), default, ui{icon, group, placement, control, scale, unit, choice_labels}}`. 프런트
 (`knobForm`·`knobChips`·`knobPanel`)와 서버(`validate`·`spawn_args`)가 같은 표를 쓴다.
+목록(`list`, 쉼표로 이은 이름들)의 `""` 는 "하나도 없음" 이라 저장하고 넘긴다 — 다른 종류의 빈 값은 "기본값" 이라 뺀다.
 `Post.knobs` 는 SQLite `posts.knobs TEXT`(JSON); v1.35 의 `model_id` 컬럼은 첫 열기에
 `knobs["model"]` 로 옮긴다(`Store._migrate`). v1.62.0 까지의 DB(`session_id` 에 유일 조건이 있다)는 보드가 뜰 때 한 번
 표를 지금 모양으로 새로 만들어 옮긴다 — 위 옮기기까지 한 트랜잭션이고, 안 읽는 옛 열(`directive`·`model_id`)은 이때 없어진다.

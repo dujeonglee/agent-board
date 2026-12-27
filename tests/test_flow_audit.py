@@ -476,17 +476,33 @@ def test_the_flow_screen_says_the_last_audit_once() -> None:
     assert serve.flow_page(running, "/f/t").count("Auditing…") == 1
 
 
-@pytest.mark.parametrize("ask", [False, True])
-@pytest.mark.parametrize("said", [{}, {"ask": True}, {"ask": False}])
-def test_the_audit_preset_takes_ask_from_the_flow(
-    tmp_path, monkeypatch, ask, said
+@pytest.mark.parametrize("wrote", [None, ["agent"], ["shell"], "all", 3])
+def test_the_audit_preset_takes_the_tools_from_the_flow(
+    tmp_path, monkeypatch, wrote
 ) -> None:
-    """감사 모델이 무엇을 적든 — 묻게 할지는 사람이 정한다."""
-    flow = {**_flow(), **({"ask": True} if ask else {})}
+    """감사 모델이 무엇을 적든 — 꺼 두는 도구는 사람이 정한다. 흐름에 없는 이름의 단계(더했거나 이름을 바꿨다)와
+    사람의 단계였던 것은 새 단계의 시작값이다."""
+    flow = _flow()
+    flow["steps"][0]["tools_off"] = ["ask", "edit_file"]
+    said = copy.deepcopy(ANSWER)
+    write = said["steps"][0]
+    if wrote is not None:
+        write["tools_off"] = wrote
+    more = [{**write, "name": n} for n in ("review", "check", "added")]
+    said["steps"][1:1] = more
     for lab in _made(tmp_path, monkeypatch, flow):
-        lab.says({**ANSWER, **said})
+        lab.says(said)
         lab.decided()
         lab.lap()
-        lab.started(1)
+        read = json.loads(lab.started(1)["files"]["flow.json"])
+        assert read["steps"][0]["tools_off"] == ["ask", "edit_file"]
         lab.end()
-        assert json.loads(lab.preset.read_text()).get("ask", False) is ask
+        assert lab.marks()["problem"] is None
+        steps = json.loads(lab.preset.read_text())["steps"]
+        assert {s["name"]: s.get("tools_off") for s in steps} == {
+            "write": ["ask", "edit_file"],
+            "review": None,  # 흐름의 단계에 적힌 것이 없다 — 모두 켜짐
+            "check": ["ask"],
+            "added": ["ask"],
+            "you": None,
+        }

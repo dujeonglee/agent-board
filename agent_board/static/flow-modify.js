@@ -1,12 +1,12 @@
 // 흐름 고치기 화면 (v1.61.0) — 멈춘 흐름의 flow.json 을 그 자리에서. 고칠 수 있는 것은 모델 단계의 모델 줄(서버·모델·
-// 사고·관점, 더하고 빼기)·끝내는 법·프롬프트와 흐름의 rules·ask·감사 모델(auditor)·at_once 뿐이고, 단계의 이름·갈 곳은 읽기만 한다(구조 칸이 없다 — 저장도 구조가 다르면 거절한다).
+// 사고·관점, 더하고 빼기)·끝내는 법·꺼 두는 도구·프롬프트와 흐름의 rules·감사 모델(auditor)·at_once 뿐이고, 단계의 이름·갈 곳은 읽기만 한다(구조 칸이 없다 — 저장도 구조가 다르면 거절한다).
 // Review changes → 저장 전 확인(바뀌는 것, 다시 뜰 방 — POST /api/flows/<이름>/preview, 쓰지 않는다) → Save
 // (POST /f/<이름>/modify) → 멈춘 흐름 화면. 거절은 한 문장으로, 적던 내용은 칸에 남는다.
 (function () {
   "use strict";
   const $root = document.getElementById("modify");
   const NAME = $root.dataset.flow;
-  const { esc, picker, edit, entrant, askBox, editAsk, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce } = window.FlowPick;
+  const { esc, picker, edit, entrant, tools, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce } = window.FlowPick;
   let ORIG = null; // 불러온 정의 — 바뀐 것을 보이는 데만 쓴다
   let F = null; // 고치는 정의
   let RUNNING = false;
@@ -21,7 +21,7 @@
   function render() {
     let h =
       `<div class="bar"><h1>Modify ${esc(NAME)}</h1><span class="chip ${RUNNING ? "run" : "stop"}">${RUNNING ? "Running" : "Stopped"}</span></div>` +
-      '<p class="mute" style="margin:0 0 8px">You can change each step\'s models (server, model, thinking, angle), how several models end, the prompt, the rules, whether rooms may ask you, the auditor and the rooms at once. ' +
+      '<p class="mute" style="margin:0 0 8px">You can change each step\'s models (server, model, thinking, angle), how several models end, the tools that are off, the prompt, the rules, the auditor and the rooms at once. ' +
       "To change the steps themselves, make a new flow.</p>" +
       '<section><div class="steps">';
     F.steps.forEach((s, i) => {
@@ -33,13 +33,12 @@
         `<span class="mute" style="font-size:13px">${to.length ? "sends to " + esc(to.join(", ")) : "the end"}</span></div>` +
         (you
           ? '<div class="mute" style="font-size:13px">Nothing to change.</div>'
-          : picker(s, i) + `<textarea data-s="${i}" data-k="prompt">${esc(s.prompt || "")}</textarea>`) +
+          : picker(s, i) + tools(s, i) + `<textarea data-s="${i}" data-k="prompt">${esc(s.prompt || "")}</textarea>`) +
         "</div>";
     });
     h +=
       "</div></section>" +
       `<section><h2>Rules</h2><textarea data-f="rules" placeholder="Added to every step's prompt.">${esc(F.rules || "")}</textarea></section>` +
-      askBox(F) +
       auditorPicker(F, NAME) +
       atOnceBox(F) +
       '<section><div id="confirm"></div><div class="btns" id="actions" style="margin-top:8px">' +
@@ -52,7 +51,8 @@
   // 단계마다 바뀐 것 — "server a → b", "model a → b", "thinking off → on", "prompt edited"; 모델이 여럿이면 참가자의 이름을
   // 앞에 달고, 더하거나 뺀 줄은 "model C added"·"model C removed", 끝내는 법은 "ends by
   // merge → vote"·"rounds 10 → 4"; 그리고 "rules edited",
-  // "rooms may ask you off → on", "auditor none → 서버 · 모델 (thinking on)", "rooms at once on omlx 1 → 2"
+  // "tools off ask → ask, edit_file", "auditor none → 서버 · 모델 (thinking on)", "rooms at once on omlx 1 → 2"
+  const toolsOff = (s) => [...(s.tools_off || [])].sort().join(", ") || "none";
   function changes() {
     const out = [];
     F.steps.forEach((s, i) => {
@@ -75,11 +75,10 @@
       if (s.ends && o.ends && s.ends !== o.ends) what.push(`ends by ${o.ends} → ${s.ends}`);
       if (s.ends === "vote" && o.ends === "vote" && s.rounds !== o.rounds) what.push(`rounds ${o.rounds ?? 10} → ${s.rounds}`);
       if ((s.prompt || "") !== (o.prompt || "")) what.push("prompt edited");
+      if (toolsOff(s) !== toolsOff(o)) what.push(`tools off ${toolsOff(o)} → ${toolsOff(s)}`);
       if (what.length) out.push(`${s.name}: ${what.join(", ")}`);
     });
     if ((F.rules || "") !== (ORIG.rules || "")) out.push("rules edited");
-    const ask = (x) => (x.ask ? "on" : "off");
-    if (ask(F) !== ask(ORIG)) out.push(`rooms may ask you ${ask(ORIG)} → ${ask(F)}`);
     const auditor = (x) => (x ? `${x.endpoint} · ${x.model} (thinking ${x.thinking || "off"})` : "none");
     if (auditor(F.auditor) !== auditor(ORIG.auditor)) out.push(`auditor ${auditor(ORIG.auditor)} → ${auditor(F.auditor)}`);
     for (const sv of Object.keys({ ...ORIG.at_once, ...F.at_once })) {
@@ -162,14 +161,14 @@
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
-    if (editAsk(F, t) || editAuditor(F, t)) return render(); // 확인도 함께 닫힌다
-    if (!t.dataset.pick && !t.dataset.think && t.dataset.ends === undefined) return;
+    if (editAuditor(F, t)) return render(); // 확인도 함께 닫힌다
+    if (!t.dataset.pick && !t.dataset.think && !t.dataset.tool && t.dataset.ends === undefined) return;
     edit(F.steps, t);
     if (!t.dataset.think) return render(); // 서버가 바뀌면 `Rooms at once` 의 줄도 바뀐다
     hideConfirm();
   });
   document.addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-act],[data-model-add],[data-model-del]");
+    const t = e.target.closest("[data-act],[data-model-add],[data-model-del],[data-open-tools]");
     if (!t || !$root.contains(t)) return;
     if (t.dataset.step) {
       edit(F.steps, t);

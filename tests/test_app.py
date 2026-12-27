@@ -1982,7 +1982,7 @@ class TestWorkingFolder:
         assert r.status_code == 200 and "flow" not in r.json()
         post = store.get(room.post_id)
         assert (post.topic, post.flow, post.session_id) == ("Fix it", None, "1")
-        assert post.knobs == {"model": "m", "auto_approve": False, "ask": True}
+        assert post.knobs == {"model": "m", "auto_approve": False, "tools_off": ""}
         assert stopped == [("1", BUILD_ROOM)]  # 방을 내린 뒤에 소속을 뗀다
         assert self._names(ws) == [
             ".agent-cli",

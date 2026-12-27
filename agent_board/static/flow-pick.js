@@ -1,18 +1,19 @@
 // 흐름의 모델 단계가 쓰는 모델 줄(`models`)의 칸 — 새 흐름 화면(flow-new.js)과 흐름 고치기 화면(flow-modify.js)이 함께 쓴다.
 // 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·빼기와 끝내는 법(`ends` — 머지면 줄마다 관점 `angle`, 투표면 바퀴의 상한 `rounds`)이
-// 붙는다. 흐름의 `ask`, 감사 모델(`auditor`), 서버마다 동시에 일하는 방의 수(`at_once`)의 칸도 여기 있다.
+// 붙는다. 그 단계의 방에서 꺼 두는 도구(`tools_off`), 흐름의 감사 모델(`auditor`), 서버마다 동시에 일하는 방의 수(`at_once`)의 칸도 여기 있다.
 // 고를 수 있는 것은 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처 /api/endpoints·/api/models), 기본은 보드의 기본
 // 서버의 기본 모델(새 일 폼 flow-task.js 도 폴더로 만드는 글에 그것을 쓴다).
 window.FlowPick = (function () {
   "use strict";
   const CHOICES = []; // [{endpoint, model}]
   let DEFAULT = { endpoint: "", model: "" };
+  let TOOLS = null; // agent-cli 의 노브 표에서 tools_off 의 행 — 끌 수 있는 이름 choices, 화면의 묶음 choice_groups
 
   function esc(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
-  // 서버·모델 목록을 한 번 읽는다
+  // 서버·모델 목록과 도구 목록을 한 번 읽는다
   async function load() {
     const servers = await fetch("/api/endpoints")
       .then((r) => (r.ok ? r.json() : { default: null, servers: [] }))
@@ -26,6 +27,10 @@ window.FlowPick = (function () {
     const home = servers.servers.find((sv) => sv.name === servers.default);
     const mine = CHOICES.filter((c) => c.endpoint === servers.default);
     DEFAULT = mine.find((c) => home && c.model === home.default_model) || mine[0] || CHOICES[0] || DEFAULT;
+    const spec = await fetch("/api/knobs/spec")
+      .then((r) => (r.ok ? r.json() : { knobs: [] }))
+      .catch(() => ({ knobs: [] }));
+    TOOLS = spec.knobs.find((k) => k.name === "tools_off") || null;
   }
 
   // 고를 수 있는 서버·모델 — 저장된 값이 목록에 없으면(서버가 지워졌다) 그것을 맨 앞에 둔다(몰래 바꾸지 않는다)
@@ -102,6 +107,13 @@ window.FlowPick = (function () {
       s.ends = t.value;
     } else if (t.dataset.rounds !== undefined) {
       s.rounds = Number(t.value);
+    } else if (t.dataset.openTools !== undefined) {
+      if (!opened.delete(s)) opened.add(s);
+    } else if (t.dataset.tool) {
+      const off = (s.tools_off || []).filter((n) => n !== t.dataset.tool);
+      if (!t.checked) off.push(t.dataset.tool);
+      if (off.length) s.tools_off = off;
+      else delete s.tools_off;
     }
     // 모델이 하나면 끝내는 법이 없다. 관점은 머지에만, 바퀴는 투표에만 있다
     if (s.models.length > 1) s.ends = s.ends || "merge";
@@ -110,20 +122,38 @@ window.FlowPick = (function () {
     if (s.ends !== "vote") delete s.rounds;
   }
 
-  // 흐름 F 의 방이 사람에게 물을 수 있는가 — 끄면 정의에 열쇠가 없다
-  function askBox(F) {
-    return (
-      `<section><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-ask${F.ask ? " checked" : ""}>Rooms may ask you questions</label>` +
-      '<p class="mute" style="margin:8px 0 0;font-size:13px">Off: a room cannot ask you; it picks a reasonable default, goes on, and says what it assumed.</p></section>'
-    );
-  }
-
-  // 그 칸(change 의 대상 ``t``)이면 고침을 F 에 옮긴다 → 그 칸이었는가
-  function editAsk(F, t) {
-    if (t.dataset.ask === undefined) return false;
-    if (t.checked) F.ask = true;
-    else delete F.ask;
-    return true;
+  const opened = new Set(); // 도구 칸을 펼친 단계(객체) — 다시 그려도 펼친 채로 둔다
+  // 단계 i 의 방에서 꺼 두는 도구 — 한 줄과, 펼치면 묶음마다 체크박스(체크 = 켜짐). 표가 모르는 이름은 `Other` 에 꺼진 채로
+  function tools(s, i) {
+    const off = s.tools_off || [];
+    const small = (text) => `<div class="mute" style="font-size:12px">${text}</div>`;
+    let h =
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px">' +
+      `<span>Tools off: ${off.length ? off.map((n) => `<code>${esc(n)}</code>`).join(", ") : "none"}</span>` +
+      `<button data-open-tools data-step="${i}"${TOOLS ? "" : " disabled"}>${opened.has(s) ? "Close" : "Edit…"}</button></div>`;
+    if (off.includes("write_file") || off.includes("edit_file")) {
+      h += small("With shell on, this room can still change files by commands.");
+    }
+    if (!TOOLS) return h + small("The tool list needs agent-cli 10.197.0 or newer. Restart the board after upgrading it.");
+    if (!opened.has(s)) return h;
+    const box = (n) => {
+      const on = !off.includes(n);
+      const kept = n === "shell" && on; // 끌 수 없다 — 방이 이것으로 건을 보낸다(definition.problem)
+      return (
+        `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-tool="${esc(n)}" data-step="${i}"${on ? " checked" : ""}${kept ? " disabled" : ""}>` +
+        `<code>${esc(n)}</code>${kept ? '<span class="mute">needed to send the task on</span>' : ""}</label>`
+      );
+    };
+    const groups = Object.entries(TOOLS.choice_groups).map(([title, names]) => [title, names.filter((n) => TOOLS.choices.includes(n))]);
+    groups.push(["Other", off.filter((n) => !TOOLS.choices.includes(n))]);
+    h += small("Uncheck a tool to switch it off in this step's rooms.");
+    for (const [title, names] of groups) {
+      if (names.length) {
+        h += `<div style="display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:13px"><b style="flex:0 0 130px">${esc(title)}</b>${names.map(box).join("")}</div>`;
+      }
+    }
+    if (off.includes("ask")) h += small("With ask off, a room does not ask you; it picks a reasonable default and says what it assumed.");
+    return `<div data-tools="${i}" style="display:flex;flex-direction:column;gap:6px">${h}</div>`;
   }
 
   // 흐름 F 의 감사 모델 — 고르지 않으면 정의에 열쇠가 없다
@@ -177,5 +207,5 @@ window.FlowPick = (function () {
     return true;
   }
 
-  return { esc, load, askBox, editAsk, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, pickList, options, picker, edit, entrant, def: () => DEFAULT };
+  return { esc, load, tools, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, pickList, options, picker, edit, entrant, def: () => DEFAULT };
 })();

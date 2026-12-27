@@ -55,6 +55,7 @@ def test_a_new_draft_starts_with_a_model_step_and_your_step(board, browser):
                 "name": "",
                 "by": "model",
                 "models": [{"endpoint": "home", "model": "m", "thinking": "off"}],
+                "tools_off": ["ask"],
                 "prompt": "",
                 "to": [],
             },

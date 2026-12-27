@@ -113,7 +113,7 @@ def _room(
 ):
     post = store.create_post(
         topic=f"{flow} #{case} {step}",
-        knobs={"ask": False, **knobs},
+        knobs=knobs,
         endpoint=endpoint,
         flow={"name": flow, "step": step, "entrant": entrant, "case": case},
     )
@@ -155,7 +155,7 @@ def test_a_running_flow_is_refused_and_nothing_is_written(board, bench, stops):
     r = c.post("/f/t/modify", json=_edited(write={"model": "big"}), headers=ORIGIN)
     assert (r.status_code, r.json()["detail"]) == (409, RUNNING)
     assert (bench.dir / "flow.json").read_bytes() == before
-    assert stops == [] and store.get(post).knobs == {"model": "m", "ask": False}
+    assert stops == [] and store.get(post).knobs == {"model": "m"}
     assert (cfg.workspace_for(post) / "STEP.md").read_text(encoding="utf-8") == "old"
 
 
@@ -308,14 +308,13 @@ def test_only_rooms_whose_settings_differ_go_down_and_keep_their_other_knobs(
         "model": "big",
         "thinking": "on",
         "max_agents": 3,
-        "ask": False,
+        "tools_off": "",
     }
     assert store.get(w).endpoint == "far"
-    assert store.get(w2).knobs == {"model": "big", "thinking": "on", "ask": False}
+    assert store.get(w2).knobs == {"model": "big", "thinking": "on", "tools_off": ""}
     assert store.get(rv).knobs == {
         "model": "m2",
         "thinking": "on",
-        "ask": False,
     }  # 같은 값 — 그대로
     assert store.get(rv).endpoint == "local"
 
@@ -330,7 +329,7 @@ def test_other_flows_rooms_and_plain_posts_are_not_touched(board, bench, stops):
     }
     assert stops == []
     assert (cfg.workspace_for(other) / "STEP.md").read_text(encoding="utf-8") == "old"
-    assert store.get(other).knobs == {"model": "m", "ask": False}
+    assert store.get(other).knobs == {"model": "m"}
     assert store.get(plain.post_id).knobs == {"model": "m"}
 
 
@@ -565,7 +564,7 @@ def test_each_room_follows_its_own_model_line(board, bench, stops):
     r = c.post("/f/t/modify", json=new, headers=ORIGIN)
     assert r.json() == {"url": "/f/t/?saved=1"}
     assert stops == [(b, "m2")]
-    assert store.get(a).knobs == {"model": "m", "ask": False}
+    assert store.get(a).knobs == {"model": "m"}
     assert store.get(b).knobs["model"] == "big"
 
     def md(post: str) -> str:

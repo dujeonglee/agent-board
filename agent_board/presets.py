@@ -18,10 +18,8 @@ from pathlib import Path
 from agent_board import osdep
 from agent_board.config import Config
 from agent_board.flow.definition import (
-    ASK,
     FLOW_FILE,
     as_preset,
-    may_ask,
     preset_problem,
 )
 from agent_board.flow_env import PRESETS_DIR
@@ -67,8 +65,6 @@ def _row(name: str, path: Path, mine: bool) -> dict:
     definition = None
     if why is None:
         definition = {"rules": str(raw.get("rules") or ""), "steps": raw["steps"]}
-        if may_ask(raw):
-            definition[ASK] = True
     return {
         "name": name,
         "yours": mine,

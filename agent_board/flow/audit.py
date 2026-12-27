@@ -21,13 +21,14 @@ from string import Template
 
 from agent_board import osdep, side_run
 from agent_board.flow.definition import (
-    ASK,
     AUDIT_SUFFIX,
     AUDITOR,
     FLOW_FILE,
     HUMAN,
+    MODEL,
+    NEW_STEP_OFF,
+    TOOLS_OFF,
     as_preset,
-    may_ask,
     preset_problem,
 )
 from agent_board.flow.ledger import Ledger
@@ -117,6 +118,11 @@ def judge(name: str, text: str) -> tuple[dict, None] | tuple[None, str]:
         raw, _end = json.JSONDecoder().raw_decode(text[text.index("{") :])
     except ValueError:
         return None, "the answer is not a JSON object"
+    steps = raw.get("steps")
+    for s in steps if isinstance(steps, list) else []:
+        if isinstance(s, dict):
+            # 사람이 정하는 것이다 — `finish` 가 흐름의 것을 넣는다
+            s.pop(TOOLS_OFF, None)
     why = preset_problem(name, raw)
     if why:
         return None, why.removesuffix(".")
@@ -229,9 +235,15 @@ class Audit:
 
     def finish(self, upto: int, preset: dict | None, why: str | None) -> None:
         if preset is not None:
-            # 사람이 정한 값이다 — 모델의 답이 아니라 흐름에서 가져온다
-            if may_ask(_read(self.dir / FLOW_FILE)):
-                preset[ASK] = True
+            # 꺼 두는 도구는 흐름의 같은 이름의 모델 단계에서 가져오고, 거기 없으면 새 단계로 본다
+            flow = _read(self.dir / FLOW_FILE)
+            now = {
+                s["name"]: s.get(TOOLS_OFF) for s in flow["steps"] if s["by"] == MODEL
+            }
+            for s in preset["steps"]:
+                off = now.get(s["name"], [*NEW_STEP_OFF])
+                if s["by"] == MODEL and off:
+                    s[TOOLS_OFF] = off
             _write(self.preset, preset)
         _write(
             self.record,

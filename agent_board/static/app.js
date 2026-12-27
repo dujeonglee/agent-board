@@ -129,10 +129,11 @@
       if (k.name === "model") return;
       const v = knobs[k.name];
       if (v === undefined || v === null || v === k.default) return;
-      const shown = k.kind === "bool" ? (v ? "on" : "off") : knobChoiceLabel(k, String(v));
+      const shown =
+        k.kind === "bool" ? (v ? "on" : "off") : k.kind === "list" ? `${v.split(",").length} off` : knobChoiceLabel(k, String(v));
       const icon = (k.ui && k.ui.icon) || "⚙";
       parts.push(
-        `<span class="knob-chip" title="${esc(k.label)}: ${esc(String(shown))}">${icon} ${esc(String(shown))}</span>`
+        `<span class="knob-chip" title="${esc(k.label)}: ${esc(k.kind === "list" ? `${v.split(",").join(", ")} off` : String(shown))}">${icon} ${esc(String(shown))}</span>`
       );
     });
     return parts.join("");
@@ -152,7 +153,9 @@
           ? "(default)"
           : k.kind === "bool"
             ? (v ? "on" : "off")
-            : knobChoiceLabel(k, String(v));
+            : k.kind === "list"
+              ? v ? `off: ${v.split(",").join(", ")}` : "none off"
+              : knobChoiceLabel(k, String(v));
       return `<div class="kp-row"><span class="kp-name" title="${esc(k.help || "")}">${esc(knobLabel(k))}</span><span class="kp-val">${esc(String(shown))}</span><span class="kp-unit">${esc((k.ui && k.ui.unit) || "")}</span></div>`;
     });
     const note = up
