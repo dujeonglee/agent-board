@@ -1,4 +1,4 @@
-"""서버마다 동시에 일하는 방의 수(v1.75.0) — 실 브라우저. 새 흐름과 Modify 의 `Rooms at once`."""
+"""서버마다 동시에 일하는 방의 수(v1.74.0) — 실 브라우저. 새 흐름과 Modify 의 `Rooms at once`."""
 
 from __future__ import annotations
 
