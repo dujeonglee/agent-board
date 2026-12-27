@@ -257,7 +257,14 @@ class TestRealBinary:
             assert {"name", "flag", "kind", "choices", "default", "ui", "label"} <= set(
                 k
             )
-            assert k["kind"] in ("text", "choice", "bool", "number", "duration")
+            assert k["kind"] in (
+                "text",
+                "choice",
+                "bool",
+                "number",
+                "duration",
+                "list",
+            )
         assert knobs_spec.validate(
             spec, {"model": "m", "auditor": "on", "stall": "10m"}
         ) == {

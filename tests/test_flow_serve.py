@@ -528,7 +528,7 @@ def test_a_new_room_gets_the_steps_settings_and_step_md(bench: Bench) -> None:
         "model": "m2",
         "auto_approve": True,
         "thinking": "on",
-        "ask": False,
+        "tools_off": "",
     }
     assert post["endpoint"] == "local"
     ws = Path(post["workspace"])

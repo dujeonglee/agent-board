@@ -18,7 +18,6 @@ import subprocess
 
 from agent_board import osdep
 
-_KINDS = ("text", "choice", "bool", "number", "duration")
 _TRUE = {"1", "true", "on", "yes"}
 _FALSE = {"0", "false", "off", "no"}
 #: ``agent-cli knobs`` 가 없는 agent-cli 에서도 모델은 넘겨야 한다 — 표의 모델
@@ -103,8 +102,9 @@ def _check_range(k: dict, value: float) -> None:
 def validate(spec, knobs: dict | None) -> dict:
     """사용자가 준 ``{이름: 값}`` 을 표로 검증해 저장 모양으로 돌려준다.
 
-    빈 값(None·"")은 "기본값" 이라 키를 뺀다. 표에 없는 이름, 선택지 밖의
-    값, 숫자가 아니거나 표의 범위(``min``·``max``·``off``) 밖인 숫자·기간 노브는 ``ValueError`` —
+    빈 값(None·"")은 "기본값" 이라 키를 뺀다 — 목록(``list``, 쉼표로 이은 이름들)만은 "" 가 "하나도 없음" 이라 남긴다
+    (빼면 보드의 환경 변수가 정한다). 표에 없는 이름, 선택지 밖의
+    값(목록의 ``mcp__…`` 는 표가 모르는 이름이라 받는다), 숫자가 아니거나 표의 범위(``min``·``max``·``off``) 밖인 숫자·기간 노브는 ``ValueError`` —
     서버가 400 으로 돌려준다. agent-cli 는 범위 밖의 값을 거절하므로(≥ 10.194.0), 여기서
     받으면 만들어지고도 뜨지 못하는 글이 된다."""
     table = by_name(spec)
@@ -112,10 +112,12 @@ def validate(spec, knobs: dict | None) -> dict:
     for name, value in (knobs or {}).items():
         if name not in table:
             raise ValueError(f"unknown knob '{name}'")
-        if value is None or (isinstance(value, str) and not value.strip()):
-            continue
         k = table[name]
         kind = k.get("kind")
+        if value is None:
+            continue
+        if kind != "list" and isinstance(value, str) and not value.strip():
+            continue
         if kind == "bool":
             out[name] = _parse_bool(value)
         elif kind == "choice":
@@ -139,6 +141,12 @@ def validate(spec, knobs: dict | None) -> dict:
             unit = {"m": 60, "h": 3600}.get(s[-1], 1)
             _check_range(k, int(s.rstrip("smh")) * unit)  # 표의 범위는 초
             out[name] = int(s) if s.isdigit() else s
+        elif kind == "list":
+            names = [n.strip() for n in str(value).split(",") if n.strip()]
+            for n in names:
+                if n not in k["choices"] and not n.startswith("mcp__"):
+                    raise ValueError(f"{name}: unknown tool '{n}'")
+            out[name] = ",".join(names)
         else:  # text
             out[name] = str(value).strip()
     return out

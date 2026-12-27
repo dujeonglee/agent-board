@@ -48,7 +48,7 @@ def _setup(board):
     (folder / "flow.json").write_text(json.dumps(FLOW))
     post = board.store.create_post(
         topic="t #1 write",
-        knobs={"model": "m", "thinking": "off", "ask": False},
+        knobs={"model": "m", "thinking": "off"},
         endpoint="home",
         flow={"name": "t", "step": "write", "entrant": "A", "case": 1},
     )
@@ -93,7 +93,11 @@ def test_review_and_save_change_the_flow_and_the_room(board, browser):
     saved = _flow(board)
     assert saved["steps"][0]["models"][0]["thinking"] == "on"
     assert saved["steps"][0]["prompt"] == "Write it again."
-    assert board.store.get(post).knobs == {"model": "m", "thinking": "on", "ask": False}
+    assert board.store.get(post).knobs == {
+        "model": "m",
+        "thinking": "on",
+        "tools_off": "",
+    }
     step_md = (board.cfg.workspace_for(post) / "STEP.md").read_text()
     assert step_md.startswith("Write it again.")
 

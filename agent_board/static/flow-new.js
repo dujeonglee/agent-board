@@ -5,12 +5,12 @@
   "use strict";
   const $root = document.getElementById("draft");
   // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, models: [{endpoint, model, thinking,
-  // angle}], ends, rounds, prompt, to}]} 에
-  // 켜면 ask(방이 물을 수 있다), 고르면 auditor(감사 모델 {endpoint, model, thinking}), 1 이 아닌 서버가 있으면 at_once({서버: 수}), 그리고
+  // angle}], ends, rounds, tools_off, prompt, to}]} 에
+  // 고르면 auditor(감사 모델 {endpoint, model, thinking}), 1 이 아닌 서버가 있으면 at_once({서버: 수}), 그리고
   // 초안에만 있는 writer(프롬프트를 쓰는 모델 {endpoint, model, thinking}) 하나 — Create 가 흐름에 옮기지 않는다
   let D = null;
   // 서버·모델 고르기는 흐름 고치기 화면과 함께 쓴다(flow-pick.js) — 기본 서버·모델은 FlowPick.def()
-  const { esc, pickList, options, picker, edit, askBox, editAsk, auditorPicker, editAuditor, atOnceBox, editAtOnce } = window.FlowPick;
+  const { esc, pickList, options, picker, edit, tools, auditorPicker, editAuditor, atOnceBox, editAtOnce } = window.FlowPick;
   let saved = { check: null, picture: "" };
   const prev = new Map(); // 단계 객체 → Write 전의 글(Undo 한 번), 저장하지 않는다
   const writing = new Set(); // 프롬프트를 쓰는 중인 단계 객체
@@ -25,13 +25,12 @@
       name: D.name,
       rules: D.rules,
       writer: D.writer,
-      ask: D.ask,
       auditor: D.auditor,
       at_once: D.at_once,
       steps: D.steps.map((s) =>
         s.by === "human"
           ? { name: s.name, by: "human", to: s.to }
-          : { name: s.name, by: "model", models: s.models, ends: s.ends, rounds: s.rounds, prompt: s.prompt, to: s.to }
+          : { name: s.name, by: "model", models: s.models, ends: s.ends, rounds: s.rounds, tools_off: s.tools_off, prompt: s.prompt, to: s.to }
       ),
     };
   }
@@ -128,7 +127,7 @@
             `<button data-mv="${i}" data-d="1"${i >= last - 1 ? " disabled" : ""} aria-label="Move down">↓</button>` +
             `<button data-rm="${i}"${last < 2 ? " disabled" : ""} aria-label="Remove step">✕</button>`) +
         "</div>" +
-        (you ? "" : picker(s, i)) +
+        (you ? "" : picker(s, i) + tools(s, i)) +
         (you
           ? `<div class="mute" style="font-size:13px">${
               fixed
@@ -154,10 +153,9 @@
       "</div></section>" +
       `<section><details${D.rules ? " open" : ""}><summary>Rules for every step (optional)</summary>` +
       `<textarea data-f="rules" placeholder="Added to every step's prompt. For example: answer in Korean; never push to main.">${esc(D.rules)}</textarea></details></section>` +
-      askBox(D) +
       auditorPicker(D, "") +
       atOnceBox(D) +
-      '<section><div id="check"></div><div id="ask"></div><div id="actions"><div class="btns" style="margin-top:8px">' +
+      '<section><div id="check"></div><div id="confirm"></div><div id="actions"><div class="btns" style="margin-top:8px">' +
       '<button class="primary" id="create" data-act="create">Create flow</button>' +
       '<button data-act="board">Back to the board</button>' +
       '<button data-act="discard">Discard</button>' +
@@ -175,13 +173,14 @@
     });
   }
 
-  // 모델 단계의 모델 줄 — 없으면 위 단계의 첫 줄(관점은 빼고), 첫 단계면 기본
+  // 새 모델 단계의 시작값 — 모델 줄은 위 단계의 첫 줄(관점은 빼고), 첫 단계면 기본. 도구는 ask 만 꺼 둔다(definition.NEW_STEP_OFF)
   function inherit(i) {
     const s = D.steps[i];
     if (s.models.length) return;
     const above = D.steps.slice(0, i).reverse().find((p) => p.by === "model" && p.models.length);
     const from = above ? above.models[0] : { ...window.FlowPick.def(), thinking: "off" };
     s.models = [{ endpoint: from.endpoint, model: from.model, thinking: from.thinking || "off" }];
+    s.tools_off = ["ask"];
   }
 
   function newStep(i) {
@@ -224,9 +223,9 @@
       const j = s.to.indexOf(t.value);
       if (t.checked && j < 0) s.to.push(t.value);
       if (!t.checked && j >= 0) s.to.splice(j, 1);
-    } else if (t.dataset.pick || t.dataset.think || t.dataset.ends !== undefined) {
+    } else if (t.dataset.pick || t.dataset.think || t.dataset.tool || t.dataset.ends !== undefined) {
       edit(D.steps, t);
-    } else if (editAsk(D, t) || editAuditor(D, t)) {
+    } else if (editAuditor(D, t)) {
       // 아래에서 다시 그리고 저장한다
     } else if (t.dataset.writer !== undefined) {
       const c = pickList(D.writer)[+t.value];
@@ -247,7 +246,7 @@
   });
 
   document.addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-act],[data-who],[data-mv],[data-rm],[data-gen],[data-undo],[data-model-add],[data-model-del]");
+    const t = e.target.closest("[data-act],[data-who],[data-mv],[data-rm],[data-gen],[data-undo],[data-model-add],[data-model-del],[data-open-tools]");
     if (!t || !$root.contains(t)) return;
     const a = t.dataset.act;
     // 시작 화면의 버튼 — 초안이 아직 없다(D 가 없다)
@@ -363,7 +362,7 @@
   // Discard 의 확인 — 화면 안에서 한 번 묻는다
   function askDiscard(on) {
     document.getElementById("actions").style.display = on ? "none" : "";
-    document.getElementById("ask").innerHTML = on
+    document.getElementById("confirm").innerHTML = on
       ? '<div class="decide" style="margin-top:8px"><div>Discard this draft? What you typed here is removed.</div><div class="btns">' +
         '<button class="primary" data-act="discard-yes">Discard the draft</button>' +
         '<button data-act="keep">Keep editing</button></div></div>'
@@ -472,7 +471,6 @@
     D = {
       name: p.name,
       rules: p.flow.rules || "",
-      ask: p.flow.ask,
       writer: { ...DEFAULT, thinking: "off" },
       steps: p.flow.steps.map((s) =>
         s.by === "human"
@@ -483,6 +481,7 @@
               models: s.models.map((m) => ({ ...m, ...DEFAULT, thinking: m.thinking || "off" })),
               ends: s.ends,
               rounds: s.rounds,
+              tools_off: s.tools_off,
               prompt: s.prompt || "",
               to: s.to || [],
             }

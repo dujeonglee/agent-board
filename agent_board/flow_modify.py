@@ -26,25 +26,32 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from agent_board import osdep
+from agent_board import knobs_spec, osdep
 from agent_board.config import Config
 from agent_board.flow.definition import (
-    ASK,
     AT_ONCE,
     AUDITOR,
     FLOW_FILE,
     MODEL,
+    TOOLS_OFF,
     limit,
-    may_ask,
     problem,
+    tools_off,
 )
 from agent_board.flow_env import CASE_ENV, ENTRANT_ENV, FLOWS_ENV, NAME_ENV, STEP_ENV
 
-EDITABLE = ("models", "ends", "rounds", "prompt")  # 모델 단계에서 고칠 수 있는 칸
+# 모델 단계에서 고칠 수 있는 칸
+EDITABLE = (
+    "models",
+    "ends",
+    "rounds",
+    TOOLS_OFF,
+    "prompt",
+)
 RUNNING = "The flow is running. Stop it to save these changes."
 FIXED = (
-    "Only the models (server, model, thinking, angle), how several models end, prompts, rules, "
-    "whether rooms may ask you, the auditor and the rooms at once can change here. "
+    "Only the models (server, model, thinking, angle), how several models end, the tools "
+    "that are off, prompts, rules, the auditor and the rooms at once can change here. "
     "To change the steps, make a new flow."
 )
 
@@ -94,7 +101,7 @@ def merged(current: dict, new) -> dict:
                     mine[k] = theirs[k]
     if "rules" in new or "rules" in out:
         out["rules"] = new.get("rules", "")
-    for k in (AUDITOR, ASK, AT_ONCE):
+    for k in (AUDITOR, AT_ONCE):
         out.pop(k, None)
         if k in new:
             out[k] = new[k]
@@ -150,6 +157,13 @@ def check(
                 said = model_message(m["endpoint"], m["model"])
                 if said:
                     raise ModifyProblem(f"Step {n} ({s['name']}): {said}")
+            if tools_off(s):  # 없는 도구면 방이 뜨지 못한다 — 방을 만들 때와 같은 판정
+                try:
+                    knobs_spec.validate(
+                        knobs_spec.load(config.agent_cli_bin), {TOOLS_OFF: tools_off(s)}
+                    )
+                except ValueError as e:
+                    raise ModifyProblem(f"Step {n} ({s['name']}): {e}") from None
     if AUDITOR in flow:
         said = model_message(flow[AUDITOR]["endpoint"], flow[AUDITOR]["model"])
         if said:
@@ -169,24 +183,25 @@ def save(config: Config, name: str, flow: dict) -> None:
     osdep.replace(part, target)
 
 
-def settings(flow: dict, line: dict) -> tuple[str, dict]:
+def settings(step: dict, line: dict) -> tuple[str, dict]:
     """방이 쓸 (서버, 노브들) — 방을 만들 때(``dispatch.make_room``)와 같은 값(사고가 비면 ``off``)."""
     knobs = {
         "model": line["model"],
         "thinking": line.get("thinking") or "off",
-        ASK: may_ask(flow),
+        TOOLS_OFF: tools_off(step),
     }
     return line["endpoint"], knobs
 
 
-def differs(endpoint: str, knobs: dict, flow: dict, line: dict) -> bool:
-    """글에 저장된 값이 그 방의 :func:`settings` 와 다른가 — 다르면 그 방은 내려가고 새 값으로 다시 뜬다."""
-    have = {
-        "model": knobs.get("model"),
-        "thinking": knobs.get("thinking") or "off",
-        ASK: knobs.get(ASK, True),  # 적히지 않은 방은 agent-cli 의 기본값으로 떴다
-    }
-    return (endpoint, have) != settings(flow, line)
+def differs(endpoint: str, knobs: dict, step: dict, line: dict) -> bool:
+    """글에 저장된 값이 그 방의 :func:`settings` 와 다른가 — 다르면 그 방은 내려가고 새 값으로 다시 뜬다.
+    꺼 둔 도구는 순서를 보지 않는다(방의 칩으로 끄고 켠 순서일 수 있다)."""
+
+    def parts(where: str, k: dict) -> tuple:
+        off = k.get(TOOLS_OFF) or ""
+        return where, k.get("model"), k.get("thinking") or "off", set(off.split(","))
+
+    return parts(endpoint, knobs) != parts(*settings(step, line))
 
 
 def step_text(

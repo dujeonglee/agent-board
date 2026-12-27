@@ -46,7 +46,13 @@ from agent_board import (
 from agent_board import clone as clone_mod
 from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
-from agent_board.flow.definition import MODEL, entrants, picture, room_title
+from agent_board.flow.definition import (
+    MODEL,
+    TOOLS_OFF,
+    entrants,
+    picture,
+    room_title,
+)
 from agent_board.flow.look import page
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
@@ -765,9 +771,9 @@ def create_app(
         return None if why is None else why["message"]
 
     def _flow_rooms(name: str, flow: dict) -> list[tuple]:
-        """그 흐름의 방과 그 모델 줄 — 글의 `flow.name` 이 이 흐름이고 정의에 있는 참가자의 것만, 건 번호·단계·참가자 순서대로."""
+        """그 흐름의 방과 그 단계·모델 줄 — 글의 `flow.name` 이 이 흐름이고 정의에 있는 참가자의 것만, 건 번호·단계·참가자 순서대로."""
         lines = {
-            (s["name"], e): (i, e, m)
+            (s["name"], e): (i, e, s, m)
             for i, s in enumerate(flow["steps"])
             if s["by"] == MODEL
             for e, m in entrants(s).items()
@@ -777,15 +783,15 @@ def create_app(
             if post.flow and post.flow.get("name") == name:
                 at = lines.get((post.flow["step"], post.flow.get("entrant")))
                 if at:
-                    found.append((post.flow["case"], *at[:2], post, at[2]))
-        return [(x[3], x[4]) for x in sorted(found, key=lambda x: x[:3])]
+                    found.append((post.flow["case"], *at[:2], post, *at[2:]))
+        return [x[3:] for x in sorted(found, key=lambda x: x[:3])]
 
     def _restart(name: str, flow: dict) -> list[tuple]:
-        """새 정의에서 다시 뜰 방 — 저장된 서버·모델·사고·`ask` 가 새 정의의 값과 다른 것."""
+        """새 정의에서 다시 뜰 방 — 저장된 서버·모델·사고·꺼 둔 도구가 새 정의의 값과 다른 것."""
         return [
-            (post, line)
-            for post, line in _flow_rooms(name, flow)
-            if flow_modify.differs(post_endpoint(config, post), post.knobs, flow, line)
+            (post, step, line)
+            for post, step, line in _flow_rooms(name, flow)
+            if flow_modify.differs(post_endpoint(config, post), post.knobs, step, line)
         ]
 
     def _need_flow(name: str) -> None:
@@ -826,7 +832,7 @@ def create_app(
         except flow_modify.ModifyProblem as e:
             return {"problem": str(e), "restart": []}
         steps = {s["name"]: s for s in fixed["steps"]}
-        rooms = [p.flow for p, _line in _restart(name, fixed)]
+        rooms = [p.flow for p, _step, _line in _restart(name, fixed)]
         return {
             "problem": None,
             "restart": [room_title(r, steps[r["step"]]) for r in rooms],
@@ -835,7 +841,7 @@ def create_app(
     @app.post("/f/{name}/modify")
     async def flow_modify_save(name: str, flow: dict, request: Request):
         """Save — 사람만(브라우저의 요청, `Origin` 필수). 흐름이 멈춰 있을 때만 정의를 쓰고 그 흐름의 모든 방을 새 정의에
-        맞춘다: 방마다 STEP.md 를 다시 쓰고, 저장된 서버·모델·사고·`ask` 가 다르면 방을 내린 **뒤에** 저장값을 바꾼다(떠 있는
+        맞춘다: 방마다 STEP.md 를 다시 쓰고, 저장된 서버·모델·사고·꺼 둔 도구가 다르면 방을 내린 **뒤에** 저장값을 바꾼다(떠 있는
         방이 보고한 노브는 거울이 저장값에 덮어쓰므로 — 다시 띄우는 것은 엔진이 한다). 방은 지우지 않는다.
         → ``{url}``(멈춘 흐름 화면). 못 하면 409 와 그 문장 — 아무것도 쓰지 않는다."""
         _need_origin(request)
@@ -848,7 +854,7 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(e)) from None
         await asyncio.to_thread(flow_modify.save, config, name, fixed)
         restarted = 0
-        for post, line in _flow_rooms(name, fixed):
+        for post, step, line in _flow_rooms(name, fixed):
             ws = config.workspace_for(post.post_id)
             if ws.is_dir():
                 who = [post.flow[k] for k in ("step", "entrant", "case")]
@@ -858,14 +864,12 @@ def create_app(
                 # 글에서 복사해 온 방의 것이 링크일 수 있다 — 그 너머에 쓰지 않는다
                 (ws / "STEP.md").unlink(missing_ok=True)
                 (ws / "STEP.md").write_text(text, encoding="utf-8", newline="\n")
-            if flow_modify.differs(
-                post_endpoint(config, post), post.knobs, fixed, line
-            ):
+            if flow_modify.differs(post_endpoint(config, post), post.knobs, step, line):
                 await asyncio.to_thread(
                     instances.stop_instance, ws, post.session_id, wait_s=8.0
                 )
                 router.remove_route(post.post_id)
-                endpoint, knobs = flow_modify.settings(fixed, line)
+                endpoint, knobs = flow_modify.settings(step, line)
                 store.set_knobs(post.post_id, {**post.knobs, **knobs})
                 store.set_endpoint(post.post_id, endpoint)
                 restarted += 1
@@ -1330,7 +1334,7 @@ def create_app(
 
         방을 내린 **뒤에** 소속을 뗀다: 떠 있는 방의 환경에는 `FLOW_*` 가 남아 있고, 방이 보고한 노브는 거울이 저장값에
         덮어쓴다. 도중에 실패하면 아직 흐름의 방이라 다시 부르면 된다. 엔진이 쓴 `STEP.md` 를 지우고 `auto_approve` 를
-        끄고 `ask` 를 켠다. 파일과 대화는 그대로다."""
+        끄고 도구를 모두 켠다. 파일과 대화는 그대로다."""
         post = store.get(post_id)
         if post is None:
             raise HTTPException(status_code=404, detail="no such post")
@@ -1342,7 +1346,7 @@ def create_app(
         )
         router.remove_route(post_id)
         (ws / "STEP.md").unlink(missing_ok=True)
-        knobs = {**store.get(post_id).knobs, "auto_approve": False, "ask": True}
+        knobs = {**store.get(post_id).knobs, "auto_approve": False, TOOLS_OFF: ""}
         store.release(post_id, body.topic, knobs)
         return _post_view(config, store, store.get(post_id), clones)
 
