@@ -33,6 +33,7 @@ from string import Template
 from agent_board import osdep, repo
 from agent_board.flow.compare import against, capped, changes, find
 from agent_board.flow.definition import (
+    AT_ONCE,
     CLOSED,
     FLOW_FILE,
     HUMAN,
@@ -818,6 +819,8 @@ def cmd_view(_args) -> None:
             s["by"] == HUMAN or c.get("pick", False) for s in steps for c in s["cases"]
         ),
     }
+    if AT_ONCE in FLOW:
+        view[AT_ONCE] = FLOW[AT_ONCE]
     unkept = LEDGER.unkept()
     if unkept:  # Accept 했고 그 방을 아직 보통 글로 바꾸지 않은 건
         view["accepted"] = [

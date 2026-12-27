@@ -5,7 +5,7 @@
 - 어디까지 했는가는 `state/audit.json` 하나에 있다. `tried` 는 마지막 감사가 시작할 때의 마지막 사건 번호 — 그보다 새 사람의
   결정이 있으면 밀린 것이다. `seen` 은 프리셋에 반영된 데까지 — 다음 감사는 그 뒤에 사건이 있는 건을 읽는다. 통과하지 못한 감사는
   `tried` 만 올린다: 같은 기록으로 끝없이 다시 묻지 않고, 그 건들은 다음 감사가 읽는다. 도중에 끝낸 감사는 아무것도 적지 않는다.
-- 언제 도는가(서버마다 하나)는 인스턴스의 바퀴(`serve.Instance.dispatch`)가 정한다.
+- 언제 도는가(방 하나처럼 그 서버의 자리 하나를 쓴다)는 인스턴스의 바퀴(`serve.Instance.dispatch`)가 정한다.
 """
 
 from __future__ import annotations
@@ -139,7 +139,7 @@ class Audit:
         self.name = name + AUDIT_SUFFIX
         self.preset = folder.parent / PRESETS_DIR / f"{self.name}.json"
         self.record = folder / "state" / "audit.json"
-        self.server = ""  # 도는 동안 감사 모델의 서버 — 바퀴가 바쁜 서버로 본다
+        self.server = ""  # 도는 동안 감사 모델의 서버 — 바퀴가 자리 하나로 센다
         self.halt = threading.Event()  # 도는 감사를 멈춘다 — 감사마다 새것
         self.thread: threading.Thread | None = None
         # 바퀴의 `start` 와 메인 스레드의 `close` 가 겹친다 — 닫힌 뒤에는 시작하지 않는다
