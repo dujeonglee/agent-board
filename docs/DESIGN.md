@@ -61,7 +61,9 @@ agent_board/
   cron.py         ⏰ cron 식 엔진 (parse/next_fire/prev_fire/describe — 의존 0)
   scheduler.py    ⏰ 예약 발화 루프 (sleep-until-next + rearm; schedule-design.md §4)
   sched_contract.py ⏰ 에이전트 파일 계약 (schedule-requests.jsonl → state.json; §7)
-  side_run.py     보드가 모델에게 한 번 묻는 길 — agent-cli run 한 번 (FLOW.md "옆 실행")
+  side_run.py     보드가 모델에게 한 번 묻는 길 — agent-cli run 한 번, wiki 정리 (FLOW.md "옆 실행")
+  wikis.py        agent-cli 가 쌓는 wiki 폴더 읽기 (FLOW.md "wiki")
+  json_file.py    JSON 파일 읽기·원자 쓰기
   static/         보드 UI (index.html · app.js · style.css)
 ```
 
@@ -145,6 +147,12 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | DELETE | `/api/presets/{name}` | 내 프리셋 지우기 (사람만 — `Origin` 필수) → 파일을 `flows/.trash/` 로. 딸려 온 것·없는 것은 409 와 그 문장 |
 | POST | `/f/{name}/task` | 새 일 — 흐름 인스턴스로 넘긴다. 폼의 `how=share`(적은 저장소를 방들이 함께 쓴다, v1.75.0)면 사람만(`Origin` 필수), 그 밖에는 있던 규칙 그대로 |
 | POST | `/f/{name}/save-preset` | Save as preset (사람만 — `Origin` 필수) → 흐름의 정의에서 이름·서버·모델을 뺀 것을 `flows/.presets/<name>.json` 으로(덮어쓴다), 303 그 흐름 화면 |
+| GET | `/wiki` | Wiki 화면 (v1.77.0) — `static/wiki.js` 가 그린다 |
+| GET | `/api/wikis` | 있는 wiki `[{name, notes, tidying}]` |
+| GET | `/api/wikis/{name}` | 하나 `{name, folder, pages: [{file, line}], notes, held, flows, posts, tidy_with, log, older, tidying, said}` — 없으면 404 |
+| GET | `/api/wikis/{name}/pages/{file}` | 문서의 글 `{text}` — 목록에 있는 문서만 |
+| PUT | `/api/wikis/{name}/tidy-with` | 정리할 모델 `{endpoint, model, thinking}` 을 그 wiki 의 `wiki.json` 에 (사람만 — `Origin` 필수), 못 쓰는 모델이면 409 |
+| POST | `/api/wikis/{name}/tidy` | Tidy now (사람만 — `Origin` 필수) → 202, 뒤에서 `agent-cli wiki tidy`. 모델을 고르지 않았거나 이미 돌면 409 |
 | GET | `/api/endpoints` | 새 글 폼의 서버 선택지 (v1.48.0) `{default, servers: [{name, host, default, default_model}]}` — 키·헤더·주소의 경로·쿼리 없음 |
 | GET | `/api/models?endpoint=<이름>` | 그 서버의 모델 표 `[{id, provider, context_window, dialect}]` (생략하면 기본 서버) |
 | GET | `/api/admin/endpoints` | admin 뷰 `{path, legacy, unreadable, default, default_missing, cli: {version, supports_endpoints, required}, servers: [{name, default, provider, base_url, api_key: "***"·"", default_model, extra_headers(값 ***), models, rooms}]}` |
@@ -423,6 +431,8 @@ PORT_RANGE       = (50000, 60000)                  # 인스턴스 포트 할당
   `tests/test_endpoints.py::TestAgentCliContract`.
 - **v10.197.0** — 노브 `tools_off`(종류 `list`). 보드 v1.76.0 의 흐름은 방을 만들 때 언제나 이 노브를 넘긴다 — 모르는 agent-cli 면 새 방이 거절되고 그 까닭이
   흐름의 한 문장에 보인다([FLOW.md](FLOW.md)). 보통 글은 상관없다.
+- **v10.198.0** — wiki: 노브 `wiki`(글, 모양 `pattern`), 환경 값 `AGENT_CLI_WIKI_BUNDLE`(메모가 `inbox/<묶음>/` 에 모인다), 폴더의 모양(`wikis.py` 머리말),
+  `agent-cli wiki tidy <이름>` 과 그 마지막 줄이 결과라는 약속. 보드 v1.77.0 은 wiki 를 쓰는 글과 흐름에서만 이것을 전제로 한다.
 
 ## 15. v2+ (범위 밖, 설계 여지만)
 - 글별 권한/소유권, 기존 CLI 세션 노출, 검색/필터, presence, 멀티호스트.
