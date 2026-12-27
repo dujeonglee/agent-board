@@ -302,7 +302,7 @@
     $create.disabled = $model.disabled;
     $newAdv.hidden = !SPEC.full; // 구버전 agent-cli 는 표가 없다 → 폼 숨김
     document.getElementById("wiki-names").innerHTML = wikis.map((w) => `<option value="${esc(w.name)}">`).join("");
-    knobForm($newKnobs, $newKnobs.childElementCount ? readKnobForm($newKnobs) : newKnobs());
+    knobForm($newKnobs, newKnobs());
   }
 
   // 서버를 바꾸면 모델 선택지가 그 서버의 것으로 바뀌고, 그 서버의 기본 모델이 골라진다.
