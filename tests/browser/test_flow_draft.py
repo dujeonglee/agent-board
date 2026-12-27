@@ -207,7 +207,7 @@ def test_a_failed_write_keeps_the_text_and_says_why(board, browser, tmp_path):
     page.click("button[data-gen='0']")
     page.wait_for_selector(".step .err", timeout=8000)
     assert page.locator(".step .err").inner_text() == (
-        "The model gave no prompt (agent-cli exit 1): boom"
+        "The model gave no prompt: there is no answer (agent-cli exit 1: boom)."
     )
     assert page.input_value("textarea[data-s='0'][data-k='prompt']") == "draft a page"
     assert page.locator("button[data-undo='0']").count() == 0

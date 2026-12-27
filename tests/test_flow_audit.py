@@ -9,6 +9,8 @@ import copy
 import json
 import os
 import sys
+import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -73,7 +75,7 @@ class Audited(Laps):
         # 감사의 임시 폴더가 남는지 보려고 이 시험의 자리로
         self.temp = tmp / "temp"
         self.temp.mkdir()
-        monkeypatch.setattr(audit.tempfile, "tempdir", str(self.temp))
+        monkeypatch.setattr(tempfile, "tempdir", str(self.temp))
         bench.env["TMPDIR"] = str(self.temp)
         super().__init__(bench, monkeypatch)
         self.preset = bench.dir.parent / ".presets" / "t-audit.json"
@@ -352,7 +354,8 @@ def test_a_run_that_does_not_finish_is_ended(lab: Audited, monkeypatch) -> None:
 def test_an_agent_cli_that_is_not_there(lab: Audited, monkeypatch) -> None:
     monkeypatch.setenv("AGENT_BOARD_CLI", "/nowhere/agent-cli")
     lab.decided()
-    assert lab.lap() == "Woke #1 write"  # 감사가 없으니 방이 간다
+    assert lab.lap().startswith("Woke #1 write")  # 감사가 없으니 방이 간다
+    lab.inst.audit.thread.join(timeout=10)
     assert lab.marks()["problem"].startswith("agent-cli could not start: ")
     assert list(lab.temp.iterdir()) == []
 
@@ -427,6 +430,29 @@ def test_an_instance_that_ends_takes_its_audit_along(tmp_path, monkeypatch) -> N
     assert not pid_alive(pid)
     assert list(lab.temp.iterdir()) == []
     assert not (lab.bench.dir / "serve.json").exists()
+
+
+def test_an_instance_that_ends_while_an_audit_starts(lab: Audited, monkeypatch) -> None:
+    """바퀴가 읽을 것을 만드는 사이에 메인 스레드가 인스턴스를 끝낸다."""
+    lab.decided()
+    held, go = threading.Event(), threading.Event()
+    inputs = lab.inst.audit.inputs
+
+    def slow(*args):
+        held.set()
+        assert go.wait(10)
+        return inputs(*args)
+
+    monkeypatch.setattr(lab.inst.audit, "inputs", slow)
+    lap = threading.Thread(target=lab.lap)
+    lap.start()
+    assert held.wait(10)
+    lab.inst.audit.close()
+    go.set()
+    lap.join(timeout=10)
+    assert lab.inst.audit.thread is None  # 뜨지 않는다
+    lab.lap()
+    assert lab.inst.audit.thread is None and lab.runs() == []
 
 
 def test_the_flow_screen_says_the_last_audit_once() -> None:

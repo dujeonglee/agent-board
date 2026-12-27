@@ -1,4 +1,4 @@
-"""git 저장소를 git 없이 읽기(`agent_board.repo`, v1.73.0) — 답은 진짜 git 이 만든 저장소에서 git 의 말과 견준다."""
+"""git 저장소를 git 없이 읽기(`agent_board.repo`, v1.75.0) — 답은 진짜 git 이 만든 저장소에서 git 의 말과 견준다."""
 
 from __future__ import annotations
 
