@@ -254,3 +254,14 @@ def test_delete_flow_stops_ends_removes_its_rooms_and_moves_the_folder(tmp_path,
     assert moved.name.startswith("t-") and (moved / "flow.json").is_file()
     assert (moved / "state" / "ledger.db").is_file()  # 장부가 남아 되옮기면 돌아온다
     assert c.get("/api/flows").json() == []
+
+
+def test_only_a_browser_starts_a_task_that_shares_a_repository(tmp_path, bench):
+    c = TestClient(_app(tmp_path), base_url=BOARD_URL, follow_redirects=False)
+    form = {"task": "# A", "from": "folder", "how": "share", "path": "/nope"}
+    assert c.post("/f/t/task", data=form).status_code == 403
+    r = c.post("/f/t/task", data=form, headers={"Origin": BOARD_URL})
+    assert r.status_code == 409 and "Not added" in r.text  # 인스턴스까지 갔다
+    r = c.post("/f/t/task", data={"task": "# 한글 & more", "how": "copy"})
+    assert r.status_code == 303
+    assert bench.view_case(1)["title"] == "한글 & more"

@@ -153,7 +153,7 @@ def make_room(
     """흐름의 방 하나를 만든다 → 그 글. 서버·모델·사고는 그 참가자의 값(`flow room-settings`), 꺼 두는 도구는 단계의 값.
 
     ``source`` 는 지금의 폴더인 글 — 있으면 그 파일을(대화만 빼고) 복사하는 작업이 보드에서 돌고, 끝나기 전에는 띄울 수
-    없다. 없으면 빈 폴더다."""
+    없다. 없으면 빈 폴더다. ``since`` 는 앞으로 들어올 때마다 새 방인 건(글에서 시작했거나 저장소를 함께 쓴다)에만."""
     settings = command(name, "room-settings", step=step, entrant=entrant)
     if settings.returncode != 0:
         raise RoomError(settings.stderr.strip().removeprefix("flow: "))
@@ -166,9 +166,10 @@ def make_room(
         TOOLS_OFF: tools_off(next(s for s in defined["steps"] if s["name"] == step)),
     }
     flow = {"name": name, "step": step, "entrant": entrant, "case": case}
+    if since is not None:
+        flow["since"] = since
     copied = {}
     if source:
-        flow["since"] = since
         copied = {"clone_from": source, "clone_files": True}
     return board(
         url,

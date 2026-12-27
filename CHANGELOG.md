@@ -35,6 +35,30 @@
 
 - `shell` 은 끌 수 없다 — 방은 `flow send` 로 건을 보낸다. 그래서 `write_file`·`edit_file` 을 꺼도 방은 명령으로 파일을 바꿀 수 있다.
 
+## [1.75.0] - 2026-12-27
+
+> **흐름의 방들이 git 저장소 하나를 함께 쓸 수 있다.** 새 일의 `Files from` 에 저장소를 적으면 `Rooms share it — each on its own branch` 를 고를 수
+> 있다. 복사하지 않고, 방마다 그 저장소의 자기 브랜치(`flow/<흐름>-<건>-<단계>-<참가자>`)에 커밋한다. 결과는 브랜치로 남고, 합치고 치우는 명령은
+> 닫힌 건의 화면이 보인다. 보드는 git 을 실행하지 않는다. agent-cli 는 바뀌지 않는다.
+>
+> **올릴 때 흐름 인스턴스도 다시 띄워야 한다.** 옛 인스턴스의 폼에서는 폴더 고르기가 멈춘다. 흐름마다 `flows/<이름>/serve.json` 의 `pid` 를 끝내면
+> (POSIX 는 `kill <pid>`) 보드가 다음에 그 흐름을 볼 때 새 판으로 띄운다. 방과 일은 남는다.
+>
+> **v1.74.0 으로 되돌리기 전에 저장소를 함께 쓰는 일을 끝내거나 그만둔다.** 옛 판은 저장소를 몰라 빈 방을 만든다.
+
+### Added
+
+- 새 일의 폼: git 저장소를 적으면 `Copy it for every room`(기본, 전과 같다)과 `Rooms share it — each on its own branch`.
+- 저장소 건의 방의 `STEP.md` 에 `## The repository` — 브랜치의 이름과 worktree 를 만드는 명령, 투표 단계에는 다른 결과를 읽는 `git diff`.
+- 건 화면에 저장소와 방마다의 브랜치. 닫힌 뒤에는 결과를 합치는 명령(Accept 뒤에만)과 나머지를 치우는 명령.
+- 명령 `flow new repo <folder> FILE`. `GET /api/folder` 의 답에 `path`·`repo`.
+
+### Changed
+
+- 저장소 건의 방은 자기 브랜치를 만들기 전에는 `flow send` 를 할 수 없다.
+- 흐름의 화면은 글자를 고르는 동안 다시 그려지지 않는다.
+- 브라우저 시험의 보드도 진짜 보드처럼 열린 연결을 5 초까지만 기다린다 — 시험이 끝난 뒤 `cannot schedule new futures after shutdown` 이 찍히던 것.
+
 ## [1.74.0] - 2026-12-27
 
 > **흐름의 방이 한 서버에서 동시에 몇 개까지 일하는지 정할 수 있다.** 지금까지는 한 서버에 하나였다. 새 흐름이나 Modify 화면의 `Rooms at once` 에

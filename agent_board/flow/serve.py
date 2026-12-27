@@ -40,7 +40,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from agent_board import osdep
+from agent_board import osdep, repo
 from agent_board.flow.audit import AUDITING, Audit
 from agent_board.flow.compare import Change, against, capped, changes, find, n_files
 from agent_board.flow.definition import (
@@ -69,7 +69,7 @@ from agent_board.flow.dispatch import (
 )
 from agent_board.flow.look import page
 from agent_board.flow.rounds import BALLOT, NOTE, PART, kind, voted_for
-from agent_board.flow_env import PRESETS_DIR
+from agent_board.flow_env import PRESETS_DIR, SHARE
 from agent_board.request_origin import (
     ALLOWED_HOSTS_ENV,
     allowed_hosts,
@@ -103,8 +103,15 @@ def is_at(room_: dict, files: dict) -> bool:
 
 
 def is_fresh(room_: dict, files: dict | None) -> bool:
-    """건이 지금 그 단계에서 쓰는 방인가 — 글에서 시작한 건은 앞으로 들어올 때마다 새 방이다(`rounds.since`)."""
+    """건이 지금 그 단계에서 쓰는 방인가 — 글에서 시작한 건과 저장소를 함께 쓰는 건은 앞으로 들어올 때마다 새 방이다
+    (`rounds.since`)."""
     return files is None or room_["since"] == files["since"].get(room_["step"])
+
+
+def handed_on(view: dict) -> dict[int, dict | None]:
+    """열린 건마다 방에서 방으로 넘어가는 것 — 글에서 시작했으면 파일, 저장소를 함께 쓰면 브랜치, 빈 방에서 시작했으면 None."""
+    cases = (c for col in view["steps"] for c in col["cases"])
+    return {c["n"]: c.get("files") or c.get("repo") for c in cases}
 
 
 def files_now(view: dict, n: int) -> dict | None:
@@ -173,8 +180,8 @@ class Instance:
         now = time.monotonic()
         with self.woke_lock:
             woke = dict(self.woke)
-        files = {c["n"]: c.get("files") for col in view["steps"] for c in col["cases"]}
-        room_at = {key_of(r): r for r in here if is_fresh(r, files.get(r["case"]))}
+        passed = handed_on(view)
+        room_at = {key_of(r): r for r in here if is_fresh(r, passed.get(r["case"]))}
         waiting, ended, said = {}, {}, {}
         for col in view["steps"]:
             models = entrants(col)
@@ -311,6 +318,20 @@ class Instance:
                 return "That post is gone or is still being cloned. Choose another."
         return self.human("new", *([source] if source else []), note=text)
 
+    def share_task(self, text: str, path: str) -> str | None:
+        """방들이 저장소를 함께 쓰는 새 일 — ``path`` 는 사람이 적은 폴더. 쓸 수 있는 폴더인가는 복사할 때와 같은 보드의 판정이다.
+        거절이면 그 문장."""
+        ask = "/api/folder?" + urllib.parse.urlencode({"path": path})
+        try:
+            found = board(self.board, "GET", ask)
+        except Refused as e:
+            return str(e)
+        except OSError:
+            return "The board is not reachable to look at that folder."
+        if found["repo"] is None:
+            return "That folder is not a git repository."
+        return self.human("new", "repo", found["path"], note=text)
+
     def decide(self, n: int, verb: str, note: str = "", to: str = "") -> str | None:
         """사람의 결정 하나(send·accept·drop·note·pick) — 화면의 폼과 `/api/` 가 함께 쓰는 판정. 거절이면 그 문장.
 
@@ -404,19 +425,23 @@ class Instance:
         """방을 지우고 깨운다 → 문장들: 한 일이나 도는 것, 내지 않고 끝난 방(없으면 빈 목록)."""
         # 단계 → 그 참가자들(사람 단계는 없음)
         models = {col["name"]: entrants(col) for col in view["steps"]}
-        files = {c["n"]: c.get("files") for col in view["steps"] for c in col["cases"]}
+        passed = handed_on(view)
         here = {}
         # 글에서 시작한 건 → 새 방이 복사할 글: 지금의 폴더인 방, 없으면 고른 글
-        source = {n: f["source"] for n, f in files.items() if f and not f["at"]}
+        source = {
+            n: f["source"]
+            for n, f in passed.items()
+            if f and "source" in f and not f["at"]
+        }
         for r in rooms(self.board, self.name):
             # 방은 열린 건의, 지금 정의에 있는 참가자에게만 있다 — 고치기로 모델 줄이 빠졌으면 그 방도 지운다. 옛
             # 방(`is_fresh` 가 아닌 것)도 지우되, 지금의 폴더인 동안은 남긴다
-            of = files.get(r["case"])
+            of = passed.get(r["case"])
             now = of is not None and is_at(r, of)
             if now:
                 source[r["case"]] = r["post_id"]
             if (
-                r["case"] in files
+                r["case"] in passed
                 and r["entrant"] in models.get(r["step"], {})
                 and is_fresh(r, of)
             ):
@@ -482,9 +507,10 @@ class Instance:
             if key[:2] == current and servers[server] < at_once(view, server):
                 servers[server] += 1
                 title = label(key, models)
-                of = files[key[0]]
-                copy = of and (source.get(key[0]), of["since"][key[1]])
-                said.append(self.wake_room(key, here.get(key), title, due[key], copy))
+                of, copy = passed[key[0]], source.get(key[0])
+                said.append(
+                    self.wake_room(key, here.get(key), title, due[key], of, copy)
+                )
         if busy and not said:
             said = [f"A room is working: {label(busy[0], models)}"]
         return [
@@ -525,23 +551,29 @@ class Instance:
         found: dict | None,
         title: str,
         job: str,
-        copy: tuple[str | None, int] | None,
+        of: dict | None,
+        source: str | None,
     ) -> str:
         """방 하나를 (없으면 만들고, 내려가 있으면 띄우고) 깨운다 → 한 일의 한 문장. 거절하면 그 까닭을 그대로 —
-        "닿지 않는다" 는 정말 닿지 못했을 때만(loop). ``copy`` 는 글에서 시작한 건의 (복사할 글, 그 방의 since)."""
+        "닿지 않는다" 는 정말 닿지 못했을 때만(loop). ``of`` 는 그 건의 :func:`handed_on`, ``source`` 는 글에서 시작한 건의
+        새 방이 복사할 글."""
         case, step, entrant = key
+        since = of and of["since"][step]
+        copies = of and "source" in of
         # 대화의 폴더가 없으면 한 번도 띄우지 않은 방이다(대화는 복사하지 않는다)
         new = found is None or (
-            copy and not (Path(found["workspace"]) / ".agent-cli").is_dir()
+            copies and not (Path(found["workspace"]) / ".agent-cli").is_dir()
         )
         if new:
             try:
-                if copy:
-                    post = self.copied_room(key, found, title, *copy)
+                if copies:
+                    post = self.copied_room(key, found, title, source, since)
                     if post is None:
                         return f"Copying files for {title}"
                 else:
-                    post = make_room(self.board, self.name, step, entrant, case, title)
+                    post = make_room(
+                        self.board, self.name, step, entrant, case, title, since=since
+                    )
                 port = prepare_room(self.board, self.name, post, step, entrant, case)
             except (RoomError, Refused) as e:
                 return f"Could not create the room for {title}: {e}"
@@ -596,12 +628,13 @@ class Instance:
 
 # ── 화면 ────────────────────────────────────────────────────────────────
 
-# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나, 글을 골랐거나, 열어 본 기록이 있으면 건너뛴다
+# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나, 글을 골랐거나, 열어 본 기록이 있거나, 글자를 고르는 중이면(명령을 옮겨 적는다)
+# 건너뛴다
 REFRESH = """<script>
 setInterval(function () {
   var typing = Array.prototype.some.call(document.querySelectorAll('textarea, select'), function (t) {
     return t.value || t === document.activeElement; });
-  if (!typing && !document.querySelector('details[open]')) location.reload();
+  if (!typing && !document.querySelector('details[open]') && getSelection().isCollapsed) location.reload();
 }, REFRESH_MS);
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
 
@@ -752,8 +785,12 @@ def flow_page(
         "<div class='btns' style='margin-top:6px'><label>Files from <select name='from' style='max-width:100%'>"
         f"<option value=''>Nothing — rooms start empty</option>{options}"
         "<option value='folder'>A folder on this computer…</option></select></label>"
-        "<input type='text' id='from-path' aria-label='Folder path' placeholder='/Users/you/project' "
+        "<input type='text' id='from-path' name='path' aria-label='Folder path' placeholder='/Users/you/project' "
         "style='flex:1 1 240px;min-width:0' hidden></div>"
+        # git 저장소를 적었을 때만 보인다
+        f"<div id='from-how' data-flow='{escape(s['name'])}' style='margin-top:6px' hidden>"
+        "<label><input type='radio' name='how' value='copy' checked> Copy it for every room</label> "
+        f"<label><input type='radio' name='how' value='{SHARE}'> Rooms share it — each on its own branch</label></div>"
         f"<div style='margin-top:6px'><span id='from-size' class='mute' style='font-size:13px'>{NOTHING}</span></div>"
         "<div class='btns' style='margin-top:6px'><button class='primary'>Add task</button>"
         f"{stopped}</div></form></section>"
@@ -867,6 +904,7 @@ def case_page(
         f"{entrants_line(seen['entrants'].get(str(n)))}"
         f"{files_lines(c, name, seen['steps'], posts)}"
         f"{changes_lines(n, name, base, seen, posts)}"
+        f"{repo_lines(c)}"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
@@ -952,6 +990,48 @@ def files_lines(c: dict, name: str, steps: list[dict], posts: list[dict] | None)
     if result:
         lines.append(f"Result: {link(result, result['topic'])}")
     return "".join(f"<div>{line}</div>" for line in lines)
+
+
+def repo_lines(c: dict) -> str:
+    """저장소를 함께 쓰는 건 — 저장소와 시작한 곳, 방마다의 브랜치, 닫힌 뒤에는 결과의 브랜치와 사람이 할 명령."""
+    shared = c.get("repo")
+    if not shared:
+        return ""
+    where, now, start = shared["path"], shared["now"], shared["start"][:7]
+    start = f"{shared['branch']} ({start})" if shared["branch"] else f"commit {start}"
+    there = (Path(where) / ".git").is_dir()
+    lines = [
+        f"Repository: {where} · started from {start} · nothing is copied"
+        + ("" if there else " · it is not there now")
+    ]
+    lines += [
+        f"{b['who']} — branch {b['branch']}"
+        + (" · branch now" if b["branch"] == now and not c["closed"] else "")
+        for b in shared["branches"]
+    ]
+    commands = ""
+    if c["closed"]:
+        result = now if kind(c["events"][-1]) == "accept" else None
+        if result:
+            lines.append(f"Result: branch {result} in {where}")
+        commands = repo_commands(where, shared["branches"], result)
+    return "".join(f"<div>{escape(line)}</div>" for line in lines) + commands
+
+
+def repo_commands(where: str, branches: list[dict], result: str | None) -> str:
+    """닫힌 건의 저장소에 사람이 할 일 — 결과를 합치고, 나머지를 치운다. 방의 폴더가 없어진 뒤 `prune` 을 해야 git 이 그 브랜치를
+    놓아준다."""
+    git = repo.git(where)
+    rest = [b["branch"] for b in branches if b["branch"] != result]
+    clear = [
+        "# clear the rest — after the board has removed this task's rooms (the flow must be running)",
+        f"{git} worktree prune",
+        *([f"{git} branch -D {' '.join(rest)}"] if rest else []),
+    ]
+    take = ["# take the result into the branch you are on", f"{git} merge {result}"]
+    blocks = [*([take] if result else []), clear]
+    texts = ["\n".join(b) for b in blocks]
+    return "".join(f"<pre>{escape(text)}</pre>" for text in texts)
 
 
 def changes_lines(
@@ -1264,8 +1344,13 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 inst.stop()
                 self.see_other(f"{inst.base}/")
             elif path == "/task":  # 새 일 — 첫 단계의 차례가 된다(`flow new`)
-                text, source = (form.get(k, [""])[0] for k in ("task", "from"))
-                refused = inst.new_task(text, source)
+                text, source, how, path = (
+                    form.get(k, [""])[0] for k in ("task", "from", "how", "path")
+                )
+                if source == "folder" and how == SHARE:
+                    refused = inst.share_task(text, path)
+                else:
+                    refused = inst.new_task(text, source)
                 if refused is None:
                     self.see_other(f"{inst.base}/")
                 else:

@@ -25,6 +25,7 @@ CASE_ENV = "FLOW_CASE"
 SHARED_ENV = "FLOW_SHARED"  # 흐름의 공용 폴더(절대 경로) — `<뿌리>/<이름>/shared`
 SHARED_DIR = "shared"
 PRESETS_DIR = ".presets"  # 사용자의 흐름 프리셋 — `<뿌리>/.presets/<이름>.json` (보드가 쓰고 흐름 화면이 본다)
+SHARE = "share"  # 새 일의 폼의 `how` — 적은 저장소를 방들이 함께 쓴다(보드가 출처를 보고 인스턴스가 받는다)
 
 # 흐름·단계의 이름 — 흐름의 이름은 폴더 이름이 된다(`flows/<흐름>/`). 보드와 엔진이 이 하나로 본다
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")

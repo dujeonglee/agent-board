@@ -254,7 +254,7 @@ def test_new_with_a_post_and_the_folder_as_the_task_moves(bench: Rooms) -> None:
     assert case["files"] == {**files, "at": at, "since": entered}
     assert bench.view_case(n)["files"] == {**files, "at": at}
     said = bench.refused("new", "a", "b", "c", step="human")
-    assert said == "flow: usage: flow new [<post>] FILE\n"
+    assert said == "flow: usage: flow new [<post> | repo <folder>] FILE\n"
 
 
 def test_accept_leaves_a_result_to_be_kept_until_it_is_reported(bench: Rooms) -> None:

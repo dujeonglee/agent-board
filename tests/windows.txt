@@ -55,7 +55,10 @@ tests/test_flows.py
 tests/test_migrate_short_ids.py
 # v1.61.9: 방·흐름으로 넘기는 연결
 tests/test_proxy_connections.py
-# v1.72.0
+# v1.75.0: 저장소를 함께 쓰는 건 — git 이 있어야 한다
+tests/test_repo.py
+tests/test_flow_repo.py
+# v1.76.0
 tests/test_flow_tools.py
 # 아직 목록 밖: test_config_paths(USERPROFILE 을 지움).
 # test_knobs_spec·test_instances·test_flow_draft 는 실행 비트로 도는 가짜 agent-cli.
