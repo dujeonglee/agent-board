@@ -23,6 +23,7 @@
 | 엔진(방 안의 `flow`) | `agent_board/flow/flow.py`(명령), `rounds.py`(장부의 사건을 읽는 규칙 — 방문·바퀴·지금 누가 무엇을 낼 차례인가), `ledger.py`(장부, SQLite), `compare.py`(두 폴더의 차이 — 인스턴스의 화면과 함께 쓴다), `common.md`(모든 방의 `STEP.md` 에 붙는 글), `several.md`·`vote.md`(모델이 여럿인 단계의 방에만 더 붙는 글 — 머지·투표) |
 | 흐름 인스턴스 | `agent_board/flow/serve.py`(바퀴·화면), `dispatch.py`(보드·엔진에 말하는 길), `look.py`(화면의 생김새) |
 | 감사 | `agent_board/flow/audit.py`, 질의 `flow/audit.md` |
+| 옆 실행 | `agent_board/side_run.py` — 감사와 프롬프트 자동 작성이 모델에게 한 번 묻는 길 |
 | 초안 | `agent_board/drafts.py`, 화면 `static/flow-new.js`, 프롬프트 작성의 질의 틀 `flow/write_prompt.md` |
 | 흐름 고치기 | `agent_board/flow_modify.py`, 화면 `static/flow-modify.js` — 모델 줄의 칸 `static/flow-pick.js` 는 초안 화면과 함께 쓴다 |
 | 흐름 하나 | `<보드 데이터 폴더>/flows/<이름>/` — `flow.json`(정의), `shared/`(공용 폴더), `state/`(`ledger.db`·`started`·`audit.json`), `serve.json`(인스턴스가 떠 있는 동안) |
@@ -318,12 +319,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 때: 마지막 감사가 시작한 뒤에 사람의 결정이 있으면 밀린 것이다. 도는 동안 생긴 결정은 몇이든 그다음 감사 한 번이 읽는다.
 - 방 하나처럼 그 서버의 자리 하나(`at_once`)를 쓴다. 자리가 찼으면 감사가 기다리고, 도는 동안 방은 남은 자리만큼만 깨운다 — 적지 않은
   서버면 감사와 방이 번갈아 쓴다. 밀렸고 자리가 있으면 방보다 먼저다. 다른 서버의 방은 그대로 간다. 답을 기다리는 방이 있으면 새 감사를 시작하지 않는다.
-- 묻는 법: 빈 임시 폴더에 읽을 것을 쓰고 그 폴더에서 `agent-cli` 를 한 번 돌린다(600 초 상한, `stdin` 은 닫는다). 끝나면 폴더를 지운다.
-
-```
-agent-cli run --endpoint E --model M --thinking on|off --max-turns 30 --no-record-turns --no-auto-approve "<질의>"
-```
-
+- 묻는 법: 아래 "옆 실행" 한 번 — 30 턴, 600 초.
 - 읽을 것: `flow.json`(`auditor` 를 뺀 정의), `summary.md`(전체 기록의 수와 사람의 결정들), `cases/<n>.md`(건마다 일의 글과 사건의
   전문), 앞선 감사의 프리셋이 있으면 `previous.json`. 그때 `cases/` 에는 그 프리셋에 반영되지 않은 사건이 있는 건만 있다. 프리셋을
   지웠으면 다음 감사는 전체 기록에서 다시 시작한다(지운 것만으로 돌지는 않는다).
@@ -332,8 +328,26 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 30 --no-recor
 - `state/audit.json` `{tried, seen, at, problem}`: `tried` 는 마지막 감사가 시작할 때의 마지막 사건 번호, `seen` 은 프리셋에 반영된 데까지,
   `problem` 은 통과하지 못한 까닭. 통과하지 못한 감사는 `tried` 만 올린다 — 같은 기록으로 다시 하지 않고, 그 건들은 다음 결정 뒤의
   감사가 읽는다. 인스턴스가 다시 떠도 여기서 잇는다. Stop 이나 인스턴스의 끝으로 멈춘 감사는 아무것도 적지 않아 Start 뒤에 다시 한다.
+  인스턴스가 끝나기 시작한 뒤에는 새 감사가 뜨지 않는다.
 - 화면: 도는 동안 흐름의 한 문장에 `Auditing…`, 끝나면 한 줄 `Audit: preset <이름>-audit updated 12-26 14:03.` 또는
   `The last audit gave no flow definition: <까닭>.`
+
+### 옆 실행
+
+**보드는 모델과 직접 말하지 않는다. 물을 것이 있으면 새 임시 폴더에서 `agent-cli run` 을 한 번 돌리고 그 답의 글을 읽는다**
+(`side_run.run`). 쓰는 곳은 감사와 "프롬프트 자동 작성" 둘이다.
+
+```
+agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record-turns [--result-file <tmp>/answer.md] --no-auto-approve "<질의>"
+```
+
+- 모델의 폴더는 `<tmp>/work` 이고 읽을 것만 들어 있다. 런의 출력은 그 밖(`<tmp>/run.log`)에 쓴다. `stdin` 은 닫는다.
+- 답은 모델이 그 폴더에 쓰기로 한 파일이거나(감사), 런의 끝내는 답이다(`--result-file`, 프롬프트 자동 작성).
+- 자동 승인은 보드의 환경이 켜 두었어도 끈다 — 확인이 필요한 일은 물을 사람이 없어 거절된다.
+- 시간을 넘기거나 멈추라고 하면 끝내라고 하고, 10 초 안에 끝나지 않으면 강제로 끝낸다. 그 답은 쓰지 않는다.
+- 어떻게 끝나든 프로세스와 폴더가 남지 않는다. 보드나 흐름 인스턴스가 끝날 때도 같다(강제로 죽인 것은 빼고).
+- 답이 없으면 까닭 하나: `agent-cli could not start: …`, `it did not finish in N seconds`,
+  `there is no answer (agent-cli exit N: <출력의 마지막 줄>)`. 부르는 쪽이 자기 문장에 이어 붙인다.
 
 ## 화면
 
@@ -394,14 +408,10 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns 30 --no-recor
 
 모델 단계 카드의 `Write the prompt from this`(칸이 비면 꺼짐): 칸의 글(하고자 하는 일)을 **프롬프트를 쓰는 모델**로 한 번 물어
 프롬프트로 바꿔 칸에 넣는다. 그 모델은 Name 옆의 `Prompt writer`(`Server · model` 과 `Thinking`, 기본은 보드의 기본 서버·기본 모델)로
-고른다 — 초안의 `writer` 에만 있고 흐름의 정의가 아니다(판정이 보지 않고, Create 가 옮기지 않는다). `Undo` 는 누르기 전의 글로 한 번 되돌린다. 보드는 모델과 직접 말하지 않는다:
+고른다 — 초안의 `writer` 에만 있고 흐름의 정의가 아니다(판정이 보지 않고, Create 가 옮기지 않는다). `Undo` 는 누르기 전의 글로 한 번 되돌린다.
 
-```
-agent-cli run --endpoint E --model M --thinking on|off --max-turns 3 --no-record-turns --result-file <tmp>/answer.md "<질의>"
-```
-
-- 빈 임시 폴더(`mkdtemp`)에서 돌리고 끝나면 그 폴더를 지운다. `stdin` 은 닫고, 300 초 상한, `--auto-approve` 없음.
-- 답은 `--result-file` 의 원문만 읽는다(성공한 런만 쓴다). 없거나 비면 칸은 그대로 두고 까닭 한 문장.
+- 묻는 법: 위 "옆 실행" 한 번 — 3 턴, 300 초. 읽을 것은 주지 않는다.
+- 답은 런의 끝내는 답이다. 없거나 비면 칸은 그대로 두고 한 문장 `The model gave no prompt: <까닭>.`
   답 끝에 agent-cli 의 끝내는 답 꼬리(`Checked:` / `Not checked:` 두 줄, 그 순서로 맨 끝)가 있으면 뗀다 — 프롬프트가 아니다.
 - 질의는 `flow/write_prompt.md` 를 채운 것: 흐름 이름, 모든 단계(이름·누가·갈 곳), 이 단계와 갈 곳, `rules`, 사용자의 글,
   방의 명령의 정확한 모양(`flow show` 는 인자 없음, FILE 은 방이 `tmp/` 아래에 쓴 글 파일), 공용 폴더. 갈 곳이 여럿이면

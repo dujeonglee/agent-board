@@ -1,8 +1,7 @@
 """audit — 흐름의 감사(v1.70.0). 사람의 결정이 생기면 감사 모델(정의의 `auditor`)이 기록을 읽고 고친 정의를 프리셋
 `<흐름 이름>-audit` 으로 쓴다. 흐름 자신은 건드리지 않는다.
 
-- 묻는 법은 프롬프트 자동 작성(`drafts.write_prompt`)과 같다: 빈 임시 폴더에 읽을 것을 써 주고 `agent-cli run` 한 번,
-  끝나면 폴더를 지운다. 답은 그 폴더의 `answer.json`. 자동 승인은 끈다 — 그 폴더 밖에 쓰려는 것은 물을 사람이 없어 거절된다.
+- 묻는 법은 옆 실행(`side_run.run`) 하나다: 읽을 것을 주고, 답은 모델이 폴더에 쓴 `answer.json` 이다.
 - 어디까지 했는가는 `state/audit.json` 하나에 있다. `tried` 는 마지막 감사가 시작할 때의 마지막 사건 번호 — 그보다 새 사람의
   결정이 있으면 밀린 것이다. `seen` 은 프리셋에 반영된 데까지 — 다음 감사는 그 뒤에 사건이 있는 건을 읽는다. 통과하지 못한 감사는
   `tried` 만 올린다: 같은 기록으로 끝없이 다시 묻지 않고, 그 건들은 다음 감사가 읽는다. 도중에 끝낸 감사는 아무것도 적지 않는다.
@@ -13,8 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import tempfile
 import threading
 from collections import Counter
 from collections.abc import Callable
@@ -22,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from string import Template
 
-from agent_board import osdep
+from agent_board import osdep, side_run
 from agent_board.flow.definition import (
     ASK,
     AUDIT_SUFFIX,
@@ -40,10 +37,10 @@ from agent_board.flow_env import CLI_ENV, PRESETS_DIR
 QUERY = Path(__file__).resolve().parent / "audit.md"
 AUDIT_S = 600  # 감사 한 번의 시간 상한
 AUDIT_TURNS = 30
-END_S = 10  # 끝내라고 한 런이 스스로 정리하기를 기다리는 상한
 BY_AI = "Proposed by AI"  # 감사가 쓴 프리셋의 설명은 이 말로 시작한다
 AUDITING = "Auditing…"
-LOG = "run.log"
+PREVIOUS_FILE = "previous.json"
+ANSWER = "answer.json"  # 모델이 답을 쓰는 파일 — 질의가 이 이름을 말한다
 
 # 앞선 프리셋이 있을 때만 질의에 끼우는 두 줄
 PREVIOUS = (
@@ -57,15 +54,15 @@ CARRY = (
 )
 
 
+def _json(value: dict) -> str:
+    return json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+
+
 def _write(path: Path, value: dict) -> None:
     """통째로 쓴다 — 반쯤 쓴 파일이 읽히지 않게 옆에 쓰고 바꿔 넣는다(초안의 저장과 같은 방식)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_suffix(".part")
-    part.write_text(
-        json.dumps(value, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    part.write_text(_json(value), encoding="utf-8", newline="\n")
     osdep.replace(part, path)
 
 
@@ -143,9 +140,11 @@ class Audit:
         self.preset = folder.parent / PRESETS_DIR / f"{self.name}.json"
         self.record = folder / "state" / "audit.json"
         self.server = ""  # 도는 동안 감사 모델의 서버 — 바퀴가 자리 하나로 센다
-        self.child: subprocess.Popen | None = None
+        self.halt = threading.Event()  # 도는 감사를 멈춘다 — 감사마다 새것
         self.thread: threading.Thread | None = None
-        self.stopped = False
+        # 바퀴의 `start` 와 메인 스레드의 `close` 가 겹친다 — 닫힌 뒤에는 시작하지 않는다
+        self.lock = threading.Lock()
+        self.closed = False
 
     def auditor(self) -> dict | None:
         """정의의 감사 모델 — 없으면 감사하지 않는다."""
@@ -173,49 +172,19 @@ class Audit:
         return f"Audit: preset {self.name} updated {at:%m-%d %H:%M}."
 
     def start(self, auditor: dict) -> None:
-        place = Path(tempfile.mkdtemp(prefix="agent-board-audit-"))
-        work = place / "work"  # 모델의 폴더 — 런의 출력은 그 밖(`place`)에 둔다
-        work.mkdir()
-        upto, previous = self.inputs(work)
-        cmd = [
-            os.environ[CLI_ENV],
-            "run",
-            "--endpoint",
-            str(auditor["endpoint"]),
-            "--model",
-            str(auditor["model"]),
-            "--thinking",
-            "on" if auditor.get("thinking") == "on" else "off",
-            "--max-turns",
-            str(AUDIT_TURNS),
-            "--no-record-turns",
-            # 보드의 환경(`AGENT_CLI_AUTO_APPROVE`)이 켜 두었어도 끈다
-            "--no-auto-approve",
-            query(previous),
-        ]
-        try:
-            with (place / LOG).open("wb") as log:
-                self.child = subprocess.Popen(
-                    cmd,
-                    cwd=work,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    **osdep.group_popen_kwargs(),
-                )
-        except OSError as e:
-            osdep.remove_tree(place)
-            self.finish(upto, None, f"agent-cli could not start: {e}")
-            return
-        self.stopped = False
-        self.server = auditor["endpoint"]
-        self.thread = threading.Thread(
-            target=self.wait, args=(self.child, place, upto), daemon=True
-        )
-        self.thread.start()
+        files, upto = self.inputs()
+        with self.lock:
+            if self.closed:
+                return
+            self.halt = threading.Event()
+            self.server = auditor["endpoint"]
+            self.thread = threading.Thread(
+                target=self.work, args=(auditor, files, upto), daemon=True
+            )
+            self.thread.start()
 
-    def inputs(self, work: Path) -> tuple[int, bool]:
-        """읽을 것을 ``work`` 에 쓴다 → (지금의 마지막 사건 번호, 앞선 프리셋을 주었는가)."""
+    def inputs(self) -> tuple[dict[str, str], int]:
+        """감사 모델이 읽을 것(이름 → 글)과 지금의 마지막 사건 번호."""
         flow = _read(self.dir / FLOW_FILE)
         flow.pop(AUDITOR)
         seen = self.marks()["seen"]
@@ -225,47 +194,38 @@ class Audit:
         with Ledger.reading(self.dir) as ledger:
             events = ledger.all_events()
             cases = ledger.cases(closed=True)
-        _write(work / FLOW_FILE, flow)
+        files = {FLOW_FILE: _json(flow), "summary.md": summary(flow, events)}
         if previous is not None:
-            _write(work / "previous.json", previous)
-        (work / "summary.md").write_text(
-            summary(flow, events), encoding="utf-8", newline="\n"
-        )
-        (work / "cases").mkdir()
+            files[PREVIOUS_FILE] = _json(previous)
         for case in cases:
             mine = [e for e in events if e["case_n"] == case["n"]]
             if mine and mine[-1]["id"] > seen:
-                (work / "cases" / f"{case['n']}.md").write_text(
-                    case_text(case, mine), encoding="utf-8", newline="\n"
-                )
-        return events[-1]["id"], previous is not None
+                files[f"cases/{case['n']}.md"] = case_text(case, mine)
+        return files, events[-1]["id"]
 
-    def wait(self, child: subprocess.Popen, place: Path, upto: int) -> None:
-        """런이 끝나기를 기다려 답을 옮긴다 — 자기 스레드에서."""
+    def work(self, auditor: dict, files: dict[str, str], upto: int) -> None:
+        """한 번 묻고 답을 옮긴다 — 자기 스레드에서."""
         try:
             try:
-                code = child.wait(timeout=AUDIT_S)
-            except subprocess.TimeoutExpired:
-                self.end(child)
-                preset, why = None, f"it did not finish in {AUDIT_S} seconds"
+                text = side_run.run(
+                    os.environ[CLI_ENV],
+                    auditor,
+                    query(PREVIOUS_FILE in files),
+                    turns=AUDIT_TURNS,
+                    seconds=AUDIT_S,
+                    stop=self.halt,
+                    files=files,
+                    writes=ANSWER,
+                )
+            except side_run.NoAnswer as e:
+                preset, why = None, str(e)
             else:
-                preset, why = self.answer(place, code)
-            if not self.stopped:
+                preset, why = judge(self.name, text)
+            if not self.halt.is_set():
                 self.finish(upto, preset, why)
         finally:
-            osdep.remove_tree(place)
             self.server = ""
             self.done()
-
-    def answer(self, place: Path, code: int) -> tuple[dict | None, str | None]:
-        file = place / "work" / "answer.json"
-        if file.is_file():
-            text = file.read_text(encoding="utf-8", errors="replace")
-            return judge(self.name, text)
-        log = (place / LOG).read_text(encoding=osdep.TEXT_ENCODING, errors="replace")
-        said = log.strip().splitlines()
-        tail = f": {said[-1].strip()}" if said else ""
-        return None, f"there is no answer (agent-cli exit {code}{tail})"
 
     def finish(self, upto: int, preset: dict | None, why: str | None) -> None:
         if preset is not None:
@@ -283,21 +243,14 @@ class Audit:
             },
         )
 
-    @staticmethod
-    def end(child: subprocess.Popen) -> None:
-        """이 인스턴스가 띄운 런 하나를 끝낸다."""
-        if child.poll() is not None:
-            return
-        osdep.terminate(child.pid)
-        try:
-            child.wait(timeout=END_S)
-        except subprocess.TimeoutExpired:
-            osdep.kill(child.pid)
-            child.wait()
-
     def stop(self) -> None:
         """도는 감사를 끝낸다 — 아무것도 적지 않는다(Start 뒤에 다시 한다). 임시 폴더까지 지운 뒤에 돌아온다."""
         if self.server:
-            self.stopped = True
-            self.end(self.child)
+            self.halt.set()
             self.thread.join()
+
+    def close(self) -> None:
+        """인스턴스가 끝난다 — 도는 감사를 끝내고, 바퀴가 그 뒤에 새로 시작하지 못하게 한다."""
+        with self.lock:
+            self.closed = True
+        self.stop()

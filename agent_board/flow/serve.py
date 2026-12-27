@@ -1348,5 +1348,5 @@ def main(args: list[str]) -> None:
         threading.Thread(target=inst.loop, args=(server.shutdown,), daemon=True).start()
         server.serve_forever()
     finally:
-        inst.audit.stop()
+        inst.audit.close()
         marker.unlink(missing_ok=True)
