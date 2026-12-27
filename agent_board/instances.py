@@ -18,7 +18,9 @@ import httpx
 
 from agent_board import knobs_spec, osdep
 from agent_board.config import Config
-from agent_board.flow_env import room_env
+from agent_board.flow import bundle
+from agent_board.flow.definition import WIKI
+from agent_board.flow_env import BUNDLE_ENV, room_env
 from agent_board.models import Post
 
 # 살아 있나는 OS 가 답한다(osdep) — 이름은 여기에도 둔다: 방 상태를 읽는 자리(sessions·live_events·flows)가
@@ -300,6 +302,9 @@ def spawn(config: Config, post: Post, *, port: int, token: str) -> subprocess.Po
     env = None
     if post.flow:
         env = room_env(config.flows_root, config.flow_bin, post.flow)
+        if post.knobs.get(WIKI):
+            folder = config.flows_root / post.flow["name"]
+            env[BUNDLE_ENV] = bundle.of_case(folder, post.flow["case"])
     logf = log_path.open("a", encoding="utf-8", newline="\n")
     try:
         return subprocess.Popen(

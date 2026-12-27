@@ -17,6 +17,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -36,6 +37,7 @@ from agent_board import (
     drafts,
     flow_modify,
     instances,
+    json_file,
     knobs_spec,
     models_registry,
     osdep,
@@ -43,13 +45,17 @@ from agent_board import (
     repo,
     session_schedules,
     sessions,
+    side_run,
+    wikis,
 )
 from agent_board import clone as clone_mod
 from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
+from agent_board.flow import bundle
 from agent_board.flow.definition import (
     MODEL,
     TOOLS_OFF,
+    WIKI,
     entrants,
     picture,
     room_title,
@@ -281,6 +287,14 @@ class Release(BaseModel):
 
 class WritePrompt(BaseModel):
     step: int  # 초안의 단계 번호(0 부터)
+
+
+class TidyWith(BaseModel):
+    """wiki 의 정리에 쓸 모델 — `wiki.json` 의 모양(사고는 글자다)."""
+
+    endpoint: str
+    model: str
+    thinking: Literal["on", "off"]
 
 
 class ForceActive(BaseModel):
@@ -616,14 +630,14 @@ def create_app(
         finally:
             scanner.cancel()
             flows_up.cancel()
-            # 쓰던 프롬프트를 그만두고, 그 런과 임시 폴더가 치워질 때까지 기다린다
+            # 쓰던 프롬프트와 돌던 정리를 그만두고, 그 런과 임시 폴더가 치워질 때까지 기다린다
             closing.set()
             await asyncio.to_thread(writers.shutdown)
             if hasattr(router, "aclose"):
                 await router.aclose()  # release the router's httpx client
             await flows.aclose()  # 인스턴스는 남는다 — 방처럼 보드가 내려가도 돈다
 
-    # 프롬프트 써 주기(`drafts.write_prompt`)의 스레드들과, 보드가 끝난다는 표시
+    # 프롬프트 써 주기(`drafts.write_prompt`)와 wiki 정리(`side_run.tidy`)의 스레드들과, 보드가 끝난다는 표시
     writers, closing = ThreadPoolExecutor(), threading.Event()
     flows = Flows(config)
     app = FastAPI(title="agent-board", lifespan=lifespan)
@@ -763,8 +777,119 @@ def create_app(
         for post in store.list_posts():
             if post.flow and post.flow.get("name") == name:
                 await delete_post(post.post_id)
+        # 방을 지운 뒤에 — 닫힌 건의 wiki 메모는 결정과 함께 다음 정리로 넘기고, 열린 건의 것은 버린다
+        await asyncio.to_thread(bundle.close, flows.folder(name), rooms_of=set())
+        await asyncio.to_thread(bundle.drop_open, flows.folder(name))
         await asyncio.to_thread(flows.to_trash, name)
         return RedirectResponse("/", status_code=303)
+
+    # ── wiki (v1.77.0) — agent-cli 가 쌓는 폴더를 읽어 보이고, 정리는 그 명령을 돌린다(`wikis`, `side_run.tidy`).
+    # 도는 정리와 마지막 한 줄은 이 보드가 돌린 것만, 메모리에만 있다 — 겹치는 정리는 agent-cli 의 잠금이 거절한다.
+    tidying: set[str] = set()
+    tidied: dict[str, str] = {}
+
+    def _wiki(name: str) -> Path:
+        folder = wikis.folders().get(name)
+        if folder is None:
+            raise HTTPException(status_code=404, detail="There is no such wiki.")
+        return folder
+
+    @app.get("/wiki")
+    async def wiki_screen():
+        """Wiki 화면 — 판(look.page) 안을 `wiki.js` 가 그린다. `#<이름>` 이 고른 wiki."""
+        return HTMLResponse(
+            page(
+                "Wiki",
+                "<a href='/'>Board</a> › Wiki",
+                "<div id='wiki'></div>",
+                "<script src='/static/flow-pick.js'></script>"
+                "<script src='/static/wiki.js'></script>",
+            ),
+            headers={"Cache-Control": _NO_CACHE},
+        )
+
+    @app.get("/api/wikis")
+    async def wiki_list():
+        """``[{name, notes, tidying}]`` — 이름 순."""
+
+        def look():
+            return [
+                {"name": n, "notes": wikis.notes(f)[0], "tidying": n in tidying}
+                for n, f in wikis.folders().items()
+            ]
+
+        return await asyncio.to_thread(look)
+
+    def _wiki_view(name: str) -> dict:
+        folder = _wiki(name)
+        waiting, held = wikis.notes(folder)
+        entries, older = wikis.log(folder)
+        using = [
+            flow
+            for flow in flows.names()
+            if (json_file.read(flow_modify.path(config, flow)) or {}).get(WIKI) == name
+        ]
+        return {
+            "name": name,
+            "folder": str(folder),
+            "pages": [{"file": f, "line": x} for f, x in wikis.lines(folder).items()],
+            "notes": waiting,
+            "held": held,
+            "flows": using,
+            "posts": [
+                {"post_id": p.post_id, "topic": p.topic}
+                for p in store.list_posts()
+                if not p.flow and p.knobs.get(WIKI) == name
+            ],
+            "tidy_with": wikis.tidy_with(folder),
+            "log": entries,
+            "older": older,
+            "tidying": name in tidying,
+            "said": tidied.get(name),
+        }
+
+    @app.get("/api/wikis/{name}")
+    async def wiki_one(name: str):
+        return await asyncio.to_thread(_wiki_view, name)
+
+    @app.get("/api/wikis/{name}/pages/{file}")
+    async def wiki_page(name: str, file: str):
+        found = wikis.pages(_wiki(name)).get(file)
+        if found is None:
+            raise HTTPException(status_code=404, detail="There is no such page.")
+        return {"text": await asyncio.to_thread(wikis.text, found)}
+
+    @app.put("/api/wikis/{name}/tidy-with")
+    async def wiki_tidy_with(name: str, body: TidyWith, request: Request):
+        """정리에 쓸 모델을 `wiki.json` 에 — 사람만(`Origin` 필수). 방을 만들 때와 같은 판정이고, 못 쓰는 모델이면 409."""
+        _need_origin(request)
+        folder = _wiki(name)
+        why = _model_message(body.endpoint, body.model)
+        if why:
+            raise HTTPException(status_code=409, detail=why)
+        await asyncio.to_thread(
+            wikis.set_tidy_with, folder, body.endpoint, body.model, body.thinking
+        )
+        return {}
+
+    def _tidy(name: str) -> None:
+        try:
+            tidied[name] = side_run.tidy(config.agent_cli_bin, name, closing)
+        finally:
+            tidying.discard(name)
+
+    @app.post("/api/wikis/{name}/tidy", status_code=202)
+    async def wiki_tidy(name: str, request: Request):
+        """Tidy now — 사람만(`Origin` 필수). 뒤에서 돌리고 곧바로 돌아온다. 흐름의 `at_once` 의 차례를 기다리지 않는다."""
+        _need_origin(request)
+        if wikis.tidy_with(_wiki(name)) is None:
+            raise HTTPException(409, "Choose a model to tidy with first.")
+        if name in tidying:
+            raise HTTPException(409, "This wiki is already being tidied.")
+        tidying.add(name)
+        tidied.pop(name, None)
+        writers.submit(_tidy, name)
+        return {}
 
     # ── 흐름 고치기 (v1.61.0) — 멈춘 흐름의 flow.json 을 그 자리에서. 화면은 보드가 그린다(서버·모델 목록과 저장이
     # 보드의 것이다). `/f/<이름>/…` 를 인스턴스로 넘기는 길보다 먼저 둔다.
@@ -789,11 +914,13 @@ def create_app(
         return [x[3:] for x in sorted(found, key=lambda x: x[:3])]
 
     def _restart(name: str, flow: dict) -> list[tuple]:
-        """새 정의에서 다시 뜰 방 — 저장된 서버·모델·사고·꺼 둔 도구가 새 정의의 값과 다른 것."""
+        """새 정의에서 다시 뜰 방 — 저장된 서버·모델·사고·꺼 둔 도구·wiki 가 새 정의의 값과 다른 것."""
         return [
             (post, step, line)
             for post, step, line in _flow_rooms(name, flow)
-            if flow_modify.differs(post_endpoint(config, post), post.knobs, step, line)
+            if flow_modify.differs(
+                post_endpoint(config, post), post.knobs, flow, step, line
+            )
         ]
 
     def _need_flow(name: str) -> None:
@@ -843,7 +970,7 @@ def create_app(
     @app.post("/f/{name}/modify")
     async def flow_modify_save(name: str, flow: dict, request: Request):
         """Save — 사람만(브라우저의 요청, `Origin` 필수). 흐름이 멈춰 있을 때만 정의를 쓰고 그 흐름의 모든 방을 새 정의에
-        맞춘다: 방마다 STEP.md 를 다시 쓰고, 저장된 서버·모델·사고·꺼 둔 도구가 다르면 방을 내린 **뒤에** 저장값을 바꾼다(떠 있는
+        맞춘다: 방마다 STEP.md 를 다시 쓰고, 저장된 서버·모델·사고·꺼 둔 도구·wiki 가 다르면 방을 내린 **뒤에** 저장값을 바꾼다(떠 있는
         방이 보고한 노브는 거울이 저장값에 덮어쓰므로 — 다시 띄우는 것은 엔진이 한다). 방은 지우지 않는다.
         → ``{url}``(멈춘 흐름 화면). 못 하면 409 와 그 문장 — 아무것도 쓰지 않는다."""
         _need_origin(request)
@@ -866,12 +993,14 @@ def create_app(
                 # 글에서 복사해 온 방의 것이 링크일 수 있다 — 그 너머에 쓰지 않는다
                 (ws / "STEP.md").unlink(missing_ok=True)
                 (ws / "STEP.md").write_text(text, encoding="utf-8", newline="\n")
-            if flow_modify.differs(post_endpoint(config, post), post.knobs, step, line):
+            if flow_modify.differs(
+                post_endpoint(config, post), post.knobs, fixed, step, line
+            ):
                 await asyncio.to_thread(
                     instances.stop_instance, ws, post.session_id, wait_s=8.0
                 )
                 router.remove_route(post.post_id)
-                endpoint, knobs = flow_modify.settings(step, line)
+                endpoint, knobs = flow_modify.settings(fixed, step, line)
                 store.set_knobs(post.post_id, {**post.knobs, **knobs})
                 store.set_endpoint(post.post_id, endpoint)
                 restarted += 1

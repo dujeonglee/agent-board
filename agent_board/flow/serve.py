@@ -5,7 +5,7 @@
 - 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): Accept 한 건의 파일이 든 방을 보통 글로 바꾸고, 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
   단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 지금 낼 것(결과, 또는 표)이 남은 것을
   서버마다 정의의 `at_once`(없으면 하나)까지 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
-  한 번에 방 하나가 일한다. 사람의 결정이 생겼으면 감사(`audit`)도 여기서 시작한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
+  한 번에 방 하나가 일한다. 사람의 결정이 생겼으면 wiki 정리(`tidy`)와 감사(`audit`)도 여기서 시작한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, 방의 바뀐 파일 `/case/<n>/diff/<글 id>[?file=…]`, `GET /api/state`, 새 일 `POST /task`,
   사람의 결정 `POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
   방 안의 `flow diff` 는 `GET /api/case/<n>/folders` 로 폴더의 경로를 묻는다.
@@ -41,6 +41,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from agent_board import osdep, repo
+from agent_board.flow import bundle
 from agent_board.flow.audit import AUDITING, Audit
 from agent_board.flow.compare import Change, against, capped, changes, find, n_files
 from agent_board.flow.definition import (
@@ -67,8 +68,10 @@ from agent_board.flow.dispatch import (
     rooms,
     rooms_among,
 )
+from agent_board.flow.ledger import kind
 from agent_board.flow.look import page
-from agent_board.flow.rounds import BALLOT, NOTE, PART, kind, voted_for
+from agent_board.flow.rounds import BALLOT, NOTE, PART, voted_for
+from agent_board.flow.tidy import TIDYING, Tidy
 from agent_board.flow_env import PRESETS_DIR, SHARE
 from agent_board.request_origin import (
     ALLOWED_HOSTS_ENV,
@@ -157,7 +160,10 @@ class Instance:
         # 복사해 만들고 있는 방(건·단계·참가자·since) → 그 글. 복사가 실패하면 보드가 그 글을 지우므로, 까닭은 이
         # id 로 묻는다. 메모리에만 — Start 가 지운다(다시 해 본다)
         self.copying: dict[tuple, str] = {}
+        self.tidy = Tidy(self.dir, self.wake.set)
         self.audit = Audit(name, self.dir, self.wake.set)
+        # 사람의 결정 뒤에 하는 일, 먼저 볼 것부터 — 정리한 문서는 다음 방이 읽고, 감사의 프리셋은 사람이 읽는다
+        self.jobs = (self.tidy, self.audit)
         # 요청 출처 규칙 — 보드와 같은 판정, 같은 설정(`AGENT_BOARD_ALLOWED_HOSTS`)
         self.allowed = allowed_hosts(
             names_from_env(os.environ.get(ALLOWED_HOSTS_ENV, ""))
@@ -214,7 +220,7 @@ class Instance:
                 busy = Counter(
                     models[e]["endpoint"] for e in doing if doing[e] == "working"
                 )
-                busy[self.audit.server] += 1
+                busy.update(job.server for job in self.jobs)
                 for e, m in models.items():
                     server = m["endpoint"]
                     full = busy[server] >= at_once(view, server)
@@ -241,9 +247,11 @@ class Instance:
         view = self.engine("view")
         seen = self.look(here, view)
         audit = self.audit.line() if self.audit.auditor() else ""
+        tidy = self.tidy.line()
         return {
             **view,
             **seen,
+            **({"tidy": tidy} if tidy else {}),
             **({"audit": audit} if audit else {}),
             "need_you": view["need_you"] + len({*seen["waiting"], *seen["ended"]}),
             "sentence": self.sentence,
@@ -386,12 +394,20 @@ class Instance:
         self.switch(False)
         self.stop_note = "; ".join(self.stop_rooms())
 
+    def end_jobs(self) -> None:
+        """도는 정리와 감사를 끝낸다 — 둘 다에 먼저 알리고 기다린다(하나씩 하면 기다리는 때가 더해진다)."""
+        for job in self.jobs:
+            job.halt.set()
+        for job in self.jobs:
+            job.stop()
+
     # ── 배차 바퀴 ──
     def lap(self) -> str:
         """한 바퀴 → 그 문장: 지금 도는 것과 사람을 기다리는 것을 함께(` · `)."""
+        self.tidy.look()
         view = self.engine("view")
         if not view["running"]:
-            self.audit.stop()
+            self.end_jobs()
         self.keep_results(view)
         if not view["running"]:
             return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
@@ -400,6 +416,7 @@ class Instance:
         yours = view["need_you"] - len(picks)
         said = [
             *self.dispatch(view),
+            *([TIDYING] if self.tidy.server else []),
             *([AUDITING] if self.audit.server else []),
             *([f"Waiting for your pick: {', '.join(picks)}"] if picks else []),
             *([f"Waiting for you: {yours} task(s)"] if yours else []),
@@ -448,10 +465,16 @@ class Instance:
                 here[key_of(r)] = r
             elif not now:
                 board(self.board, "DELETE", f"/api/posts/{r['post_id']}")
+        # 방을 지운 뒤에 — 닫힌 건의 wiki 메모를 사람의 결정과 함께 다음 정리로 넘긴다. 못 써도 흐름은 간다(다음 바퀴에 다시)
+        try:
+            bundle.close(self.dir, rooms_of=set(passed))
+            wiki = []
+        except OSError as e:
+            wiki = [f"Could not write a closed task's decisions to the wiki: {e}"]
         # 답을 기다리는 방은 깨우지 않고, 그동안 아무 방도 새로 깨우지 않는다 — 그 방의 status 가 무엇이든
         asking = [k for k, r in here.items() if r.get("awaiting_input")]
         if asking:
-            return [f"Waiting for your answer: {label(asking[0], models)}"]
+            return [f"Waiting for your answer: {label(asking[0], models)}", *wiki]
         # 모델 단계의 차례인 건의, 지금 낼 것이 남은 참가자 → 할 일 — 방 목록 뒤에 읽는다(방이 보내고 끝난 순간을 옛
         # 단계로 보지 않게). 오래된 건부터. 그 사이 다른 단계로 간 건은 다음 바퀴에 — 지금의 폴더도 바뀌었다
         now_in = {c["n"]: col["name"] for col in view["steps"] for c in col["cases"]}
@@ -490,17 +513,13 @@ class Instance:
         ]
         now_at = (busy or begun or ready)[:1]
         current = now_at[0][:2] if now_at else None
-        # 서버마다 `at_once` 까지 — 감사도 그 하나다. 방보다 먼저 본다: 뒤에 보면 일이 이어지는 동안 방이 늘 그 서버를 먼저 잡는다
+        # 서버마다 `at_once` 까지 — 정리와 감사도 저마다 하나다. 방보다 먼저 본다: 뒤에 보면 일이 이어지는 동안 방이 늘 그 서버를 먼저 잡는다
         servers = Counter(models[s][e]["endpoint"] for _n, s, e in busy)
-        auditor = self.audit.auditor()
-        if (
-            auditor
-            and not self.audit.server
-            and servers[auditor["endpoint"]] < at_once(view, auditor["endpoint"])
-            and self.audit.due()
-        ):
-            self.audit.start(auditor)
-        servers[self.audit.server] += 1
+        for job in self.jobs:
+            server = "" if job.server else job.wants()
+            if server and servers[server] < at_once(view, server):
+                job.start()
+            servers[job.server] += 1
         said = []
         for key in ready:
             server = models[key[1]][key[2]]["endpoint"]
@@ -516,6 +535,7 @@ class Instance:
         return [
             *(["; ".join(said)] if said else []),
             *([f"Ended without sending: {label(min(ended), models)}"] if ended else []),
+            *wiki,
         ]
 
     def copied_room(
@@ -763,11 +783,11 @@ def flow_page(
             if saved is not None and not s["running"]
             else ""
         )
-        # 도는 감사는 바퀴의 문장이 말한다
-        + (
-            f"<p class='sentence mute'>{escape(s['audit'])}</p>"
-            if s.get("audit") and s["audit"] not in s["sentence"]
-            else ""
+        # 도는 정리와 감사는 바퀴의 문장이 말한다
+        + "".join(
+            f"<p class='sentence mute'>{escape(s[k])}</p>"
+            for k in ("tidy", "audit")
+            if s.get(k) and s[k] not in s["sentence"]
         )
     )
     stopped = (
@@ -1433,5 +1453,7 @@ def main(args: list[str]) -> None:
         threading.Thread(target=inst.loop, args=(server.shutdown,), daemon=True).start()
         server.serve_forever()
     finally:
-        inst.audit.close()
+        for job in inst.jobs:
+            job.close()
+        inst.end_jobs()
         marker.unlink(missing_ok=True)

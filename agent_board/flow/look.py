@@ -99,6 +99,16 @@ button.on { border-color:var(--accent); color:var(--accent); font-weight:600; }
 .down { align-self:center; color:var(--mute); line-height:1; padding:2px 0; }
 .backs { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; font-size:13px; }
 .backs label { display:flex; gap:4px; align-items:center; white-space:nowrap; }
+/* Wiki 화면(#wiki) — 왼쪽에 wiki 의 목록, 오른쪽에 고른 것 */
+.wiki { display:flex; flex-wrap:wrap; gap:16px; }
+.wiki > nav { flex:1 1 170px; display:flex; flex-direction:column; gap:4px; }
+.wiki > div { flex:5 1 420px; min-width:0; }
+.wiki .item { display:flex; justify-content:space-between; gap:8px; padding:5px 10px; color:var(--fg);
+  border:1px solid var(--line); border-radius:6px; }
+.wiki .item.on { border-color:var(--accent); font-weight:600; }
+.wiki .item span { overflow-wrap:anywhere; }
+.wiki select { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line);
+  border-radius:6px; padding:3px 6px; max-width:100%; }
 """
 
 

@@ -309,9 +309,15 @@ def test_only_rooms_whose_settings_differ_go_down_and_keep_their_other_knobs(
         "thinking": "on",
         "max_agents": 3,
         "tools_off": "",
+        "wiki": "",
     }
     assert store.get(w).endpoint == "far"
-    assert store.get(w2).knobs == {"model": "big", "thinking": "on", "tools_off": ""}
+    assert store.get(w2).knobs == {
+        "model": "big",
+        "thinking": "on",
+        "tools_off": "",
+        "wiki": "",
+    }
     assert store.get(rv).knobs == {
         "model": "m2",
         "thinking": "on",

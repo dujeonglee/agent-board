@@ -12,14 +12,14 @@ from __future__ import annotations
 
 import json
 import os
-import threading
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from string import Template
 
-from agent_board import osdep, side_run
+from agent_board import json_file, side_run
+from agent_board.flow.after import After
 from agent_board.flow.definition import (
     AUDIT_SUFFIX,
     AUDITOR,
@@ -53,26 +53,6 @@ CARRY = (
     'whether your last proposal works. Keep each earlier change and its "why" unless a new record speaks against it, '
     "and add what the new records show.\n"
 )
-
-
-def _json(value: dict) -> str:
-    return json.dumps(value, indent=2, ensure_ascii=False) + "\n"
-
-
-def _write(path: Path, value: dict) -> None:
-    """통째로 쓴다 — 반쯤 쓴 파일이 읽히지 않게 옆에 쓰고 바꿔 넣는다(초안의 저장과 같은 방식)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_suffix(".part")
-    part.write_text(_json(value), encoding="utf-8", newline="\n")
-    osdep.replace(part, path)
-
-
-def _read(path: Path) -> dict | None:
-    try:
-        got = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return got if isinstance(got, dict) else None
 
 
 def summary(flow: dict, events: list[dict]) -> str:
@@ -137,28 +117,28 @@ def judge(name: str, text: str) -> tuple[dict, None] | tuple[None, str]:
     }, None
 
 
-class Audit:
+class Audit(After):
     """흐름 하나의 감사 — 한 번에 하나. ``done`` 은 끝난 뒤에 부른다(바퀴를 깨운다)."""
 
     def __init__(self, name: str, folder: Path, done: Callable[[], object]) -> None:
-        self.dir, self.done = folder, done
+        super().__init__(done)
+        self.dir = folder
         self.name = name + AUDIT_SUFFIX
         self.preset = folder.parent / PRESETS_DIR / f"{self.name}.json"
         self.record = folder / "state" / "audit.json"
-        self.server = ""  # 도는 동안 감사 모델의 서버 — 바퀴가 자리 하나로 센다
-        self.halt = threading.Event()  # 도는 감사를 멈춘다 — 감사마다 새것
-        self.thread: threading.Thread | None = None
-        # 바퀴의 `start` 와 메인 스레드의 `close` 가 겹친다 — 닫힌 뒤에는 시작하지 않는다
-        self.lock = threading.Lock()
-        self.closed = False
 
     def auditor(self) -> dict | None:
         """정의의 감사 모델 — 없으면 감사하지 않는다."""
-        flow = _read(self.dir / FLOW_FILE)
+        flow = json_file.read(self.dir / FLOW_FILE)
         return flow.get(AUDITOR) if flow else None
 
     def marks(self) -> dict:
-        return _read(self.record) or {"tried": 0, "seen": 0, "at": "", "problem": None}
+        return json_file.read(self.record) or {
+            "tried": 0,
+            "seen": 0,
+            "at": "",
+            "problem": None,
+        }
 
     def due(self) -> bool:
         """마지막 감사 뒤에 사람의 결정이 있는가."""
@@ -177,32 +157,30 @@ class Audit:
         at = datetime.fromisoformat(marks["at"])
         return f"Audit: preset {self.name} updated {at:%m-%d %H:%M}."
 
-    def start(self, auditor: dict) -> None:
+    def wants(self) -> str:
+        """할 일이 있으면 감사 모델의 서버, 없으면 ""."""
+        auditor = self.auditor()
+        return auditor["endpoint"] if auditor and self.due() else ""
+
+    def start(self) -> None:
+        auditor = self.auditor()
         files, upto = self.inputs()
-        with self.lock:
-            if self.closed:
-                return
-            self.halt = threading.Event()
-            self.server = auditor["endpoint"]
-            self.thread = threading.Thread(
-                target=self.work, args=(auditor, files, upto), daemon=True
-            )
-            self.thread.start()
+        self.launch(auditor["endpoint"], auditor, files, upto)
 
     def inputs(self) -> tuple[dict[str, str], int]:
         """감사 모델이 읽을 것(이름 → 글)과 지금의 마지막 사건 번호."""
-        flow = _read(self.dir / FLOW_FILE)
+        flow = json_file.read(self.dir / FLOW_FILE)
         flow.pop(AUDITOR)
         seen = self.marks()["seen"]
-        previous = _read(self.preset) if seen else None
+        previous = json_file.read(self.preset) if seen else None
         if previous is None:
             seen = 0  # 이을 것이 없다 — 전체 기록에서 다시 시작한다
         with Ledger.reading(self.dir) as ledger:
             events = ledger.all_events()
             cases = ledger.cases(closed=True)
-        files = {FLOW_FILE: _json(flow), "summary.md": summary(flow, events)}
+        files = {FLOW_FILE: json_file.dumps(flow), "summary.md": summary(flow, events)}
         if previous is not None:
-            files[PREVIOUS_FILE] = _json(previous)
+            files[PREVIOUS_FILE] = json_file.dumps(previous)
         for case in cases:
             mine = [e for e in events if e["case_n"] == case["n"]]
             if mine and mine[-1]["id"] > seen:
@@ -212,31 +190,27 @@ class Audit:
     def work(self, auditor: dict, files: dict[str, str], upto: int) -> None:
         """한 번 묻고 답을 옮긴다 — 자기 스레드에서."""
         try:
-            try:
-                text = side_run.run(
-                    os.environ[CLI_ENV],
-                    auditor,
-                    query(PREVIOUS_FILE in files),
-                    turns=AUDIT_TURNS,
-                    seconds=AUDIT_S,
-                    stop=self.halt,
-                    files=files,
-                    writes=ANSWER,
-                )
-            except side_run.NoAnswer as e:
-                preset, why = None, str(e)
-            else:
-                preset, why = judge(self.name, text)
-            if not self.halt.is_set():
-                self.finish(upto, preset, why)
-        finally:
-            self.server = ""
-            self.done()
+            text = side_run.run(
+                os.environ[CLI_ENV],
+                auditor,
+                query(PREVIOUS_FILE in files),
+                turns=AUDIT_TURNS,
+                seconds=AUDIT_S,
+                stop=self.halt,
+                files=files,
+                writes=ANSWER,
+            )
+        except side_run.NoAnswer as e:
+            preset, why = None, str(e)
+        else:
+            preset, why = judge(self.name, text)
+        if not self.halt.is_set():
+            self.finish(upto, preset, why)
 
     def finish(self, upto: int, preset: dict | None, why: str | None) -> None:
         if preset is not None:
             # 꺼 두는 도구는 흐름의 같은 이름의 모델 단계에서 가져오고, 거기 없으면 새 단계로 본다
-            flow = _read(self.dir / FLOW_FILE)
+            flow = json_file.read(self.dir / FLOW_FILE)
             now = {
                 s["name"]: s.get(TOOLS_OFF) for s in flow["steps"] if s["by"] == MODEL
             }
@@ -244,8 +218,8 @@ class Audit:
                 off = now.get(s["name"], [*NEW_STEP_OFF])
                 if s["by"] == MODEL and off:
                     s[TOOLS_OFF] = off
-            _write(self.preset, preset)
-        _write(
+            json_file.write(self.preset, preset)
+        json_file.write(
             self.record,
             {
                 "tried": upto,
@@ -254,15 +228,3 @@ class Audit:
                 "problem": why,
             },
         )
-
-    def stop(self) -> None:
-        """도는 감사를 끝낸다 — 아무것도 적지 않는다(Start 뒤에 다시 한다). 임시 폴더까지 지운 뒤에 돌아온다."""
-        if self.server:
-            self.halt.set()
-            self.thread.join()
-
-    def close(self) -> None:
-        """인스턴스가 끝난다 — 도는 감사를 끝내고, 바퀴가 그 뒤에 새로 시작하지 못하게 한다."""
-        with self.lock:
-            self.closed = True
-        self.stop()

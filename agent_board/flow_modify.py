@@ -3,13 +3,12 @@
 규칙 하나: **흐름은 멈춰 있을 때만 고칠 수 있고, 저장은 그 흐름의 모든 방을 새 정의에 맞춘다.**
 
 - 고칠 수 있는 것: 모델 단계의 ``models``(줄마다 서버·모델·사고·관점, 줄을 더하고 뺄 수 있다)·``ends``·``rounds``·``prompt`` 와 흐름의
-  ``rules``·``auditor``·``ask``·``at_once``. 단계의 수·순서·
-  ``name``·``by``·``to`` 와 흐름의 ``name`` 은 받은 정의에서 지금 것과 다르면 거절한다(화면에 칸이 없어도 여기서 지킨다).
+  ``rules``·``auditor``·``at_once``·``wiki``·``tidy``. 단계의 수·순서·``name``·``by``·``to`` 와 흐름의 ``name`` 은 받은 정의에서 지금 것과 다르면 거절한다(화면에 칸이 없어도 여기서 지킨다).
   저장하는 것은 지금의 정의에 고칠 수 있는 칸만 옮긴 것이다 — 그 밖의 열쇠는 그대로 남는다.
 - 판정: 멈춰 있나(배차 스위치 ``state/started`` 가 없나 — 엔진의 ``view`` 가 보는 같은 파일) → 구조 → 정의의 판정
   (``definition.problem``) → 건이 있는 단계의 모델 수와 끝내는 법이 그대로인가 → 모델 단계마다 서버·모델이 실제로 있나(방을 만들 때의 판정 ``model_problem`` — 부르는 쪽이 넘긴다).
 - 맞추기(보드가 한다 — 글의 저장값과 방을 내리는 일이 보드의 것이다): 방마다 ``STEP.md`` 를 그 참가자의 지금 글
-  (``flow step-text``)로 다시 쓰고, 글에 저장된 서버·모델·사고·``ask`` 가 새 정의의 값과 다르면(:func:`differs`) 방을 내린 뒤
+  (``flow step-text``)로 다시 쓰고, 글에 저장된 서버·모델·사고·꺼 둔 도구·wiki 가 새 정의의 값과 다르면(:func:`differs`) 방을 내린 뒤
   저장값을 바꾼다. 옛 정의와 새 정의를 견주지 않는다 — 무엇이 바뀌었나를 기억하지 않는다. 줄이 빠져 참가자가 없어진 방은
   Start 뒤의 바퀴가 닫힌 건의 방과 함께 지운다.
 
@@ -29,11 +28,12 @@ from pathlib import Path
 from agent_board import knobs_spec, osdep
 from agent_board.config import Config
 from agent_board.flow.definition import (
-    AT_ONCE,
     AUDITOR,
     FLOW_FILE,
+    HERE,
     MODEL,
     TOOLS_OFF,
+    WIKI,
     limit,
     problem,
     tools_off,
@@ -51,7 +51,7 @@ EDITABLE = (
 RUNNING = "The flow is running. Stop it to save these changes."
 FIXED = (
     "Only the models (server, model, thinking, angle), how several models end, the tools "
-    "that are off, prompts, rules, the auditor and the rooms at once can change here. "
+    "that are off, prompts, rules, the auditor, the rooms at once and the wiki can change here. "
     "To change the steps, make a new flow."
 )
 
@@ -101,7 +101,7 @@ def merged(current: dict, new) -> dict:
                     mine[k] = theirs[k]
     if "rules" in new or "rules" in out:
         out["rules"] = new.get("rules", "")
-    for k in (AUDITOR, AT_ONCE):
+    for k in HERE:
         out.pop(k, None)
         if k in new:
             out[k] = new[k]
@@ -183,25 +183,28 @@ def save(config: Config, name: str, flow: dict) -> None:
     osdep.replace(part, target)
 
 
-def settings(step: dict, line: dict) -> tuple[str, dict]:
-    """방이 쓸 (서버, 노브들) — 방을 만들 때(``dispatch.make_room``)와 같은 값(사고가 비면 ``off``)."""
+def settings(flow: dict, step: dict, line: dict) -> tuple[str, dict]:
+    """방이 쓸 (서버, 노브들) — 방을 만들 때(``dispatch.make_room``)와 같은 값(사고가 비면 ``off``, wiki 가 없으면 ``""`` —
+    뺀 wiki 가 방에 남지 않게 적는다)."""
     knobs = {
         "model": line["model"],
         "thinking": line.get("thinking") or "off",
         TOOLS_OFF: tools_off(step),
+        WIKI: flow.get(WIKI, ""),
     }
     return line["endpoint"], knobs
 
 
-def differs(endpoint: str, knobs: dict, step: dict, line: dict) -> bool:
+def differs(endpoint: str, knobs: dict, flow: dict, step: dict, line: dict) -> bool:
     """글에 저장된 값이 그 방의 :func:`settings` 와 다른가 — 다르면 그 방은 내려가고 새 값으로 다시 뜬다.
     꺼 둔 도구는 순서를 보지 않는다(방의 칩으로 끄고 켠 순서일 수 있다)."""
 
     def parts(where: str, k: dict) -> tuple:
         off = k.get(TOOLS_OFF) or ""
-        return where, k.get("model"), k.get("thinking") or "off", set(off.split(","))
+        thinking, wiki = k.get("thinking") or "off", k.get(WIKI) or ""
+        return where, k.get("model"), thinking, set(off.split(",")), wiki
 
-    return parts(endpoint, knobs) != parts(*settings(step, line))
+    return parts(endpoint, knobs) != parts(*settings(flow, step, line))
 
 
 def step_text(

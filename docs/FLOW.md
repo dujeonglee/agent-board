@@ -23,10 +23,11 @@
 | 엔진(방 안의 `flow`) | `agent_board/flow/flow.py`(명령), `rounds.py`(장부의 사건을 읽는 규칙 — 방문·바퀴·지금 누가 무엇을 낼 차례인가), `ledger.py`(장부, SQLite), `agent_board/repo.py`(git 저장소를 파일로 읽는다 — 보드·인스턴스와 함께 쓴다), `compare.py`(두 폴더의 차이 — 인스턴스의 화면과 함께 쓴다), `common.md`(모든 방의 `STEP.md` 에 붙는 글), `several.md`·`vote.md`(모델이 여럿인 단계의 방에만 더 붙는 글 — 머지·투표) |
 | 흐름 인스턴스 | `agent_board/flow/serve.py`(바퀴·화면), `dispatch.py`(보드·엔진에 말하는 길), `look.py`(화면의 생김새) |
 | 감사 | `agent_board/flow/audit.py`, 질의 `flow/audit.md` |
-| 옆 실행 | `agent_board/side_run.py` — 감사와 프롬프트 자동 작성이 모델에게 한 번 묻는 길 |
+| wiki | `agent_board/wikis.py`(폴더 읽기 — 보드와 함께 쓴다), `flow/bundle.py`(닫힌 건의 메모를 사람의 결정과 함께 넘기기), `flow/tidy.py`(정리), `flow/after.py`(정리와 감사가 함께 쓰는 스레드) |
+| 옆 실행 | `agent_board/side_run.py` — 감사와 프롬프트 자동 작성이 모델에게 한 번 묻는 길, wiki 를 정리하는 길 |
 | 초안 | `agent_board/drafts.py`, 화면 `static/flow-new.js`, 프롬프트 작성의 질의 틀 `flow/write_prompt.md` |
 | 흐름 고치기 | `agent_board/flow_modify.py`, 화면 `static/flow-modify.js` — 모델 줄의 칸 `static/flow-pick.js` 는 초안 화면과 함께 쓴다 |
-| 흐름 하나 | `<보드 데이터 폴더>/flows/<이름>/` — `flow.json`(정의), `shared/`(공용 폴더), `state/`(`ledger.db`·`started`·`audit.json`), `serve.json`(인스턴스가 떠 있는 동안) |
+| 흐름 하나 | `<보드 데이터 폴더>/flows/<이름>/` — `flow.json`(정의), `shared/`(공용 폴더), `state/`(`ledger.db`·`started`·`audit.json`·`tidy.json`), `serve.json`(인스턴스가 떠 있는 동안) |
 | 초안 하나 | `<보드 데이터 폴더>/flows/.draft/flow.json` |
 | 프리셋 | 딸려 오는 것 `agent_board/flow/presets/<이름>.json`, 사용자의 것 `<보드 데이터 폴더>/flows/.presets/<이름>.json` — 읽기·저장·지우기는 `agent_board/presets.py` |
 | 방의 환경 이름 | `agent_board/flow_env.py` |
@@ -73,11 +74,13 @@
   `ask` 를 꺼도 방이 기다리는 길은 남는다 — 제자리를 맴돌면 agent-cli 가 Continue/Stop 을 묻는다. `shell` 은 끌 수 없다: 방은
   `flow send` 로 건을 보낸다. 그래서 `write_file`·`edit_file` 을 꺼도 방은 명령으로 파일을 바꿀 수 있다. 흐름의 옛 열쇠 `ask`(v1.72.0)는 읽지 않는다.
 - `at_once`(없어도 된다, v1.74.0)는 서버 이름 → 그 서버에서 이 흐름의 방을 동시에 몇 개까지 깨우는가 — `{"omlx": 2}`. 1 이상의 정수이고 상한은
-  없다. 적지 않은 서버는 1 이다. 도는 감사도 하나로 센다. 쓰지 않는 서버의 이름은 아무 일도 하지 않는다. 한 번에 건 하나는 그대로라,
+  없다. 적지 않은 서버는 1 이다. 도는 감사와 wiki 정리도 저마다 하나로 센다. 쓰지 않는 서버의 이름은 아무 일도 하지 않는다. 한 번에 건 하나는 그대로라,
   모델이 여럿인 단계와 감사에서만 뜻이 있다. 세는 범위는 아래 "바퀴".
+- `wiki`(없어도 된다, v1.77.0)는 이 흐름의 모든 방이 읽고 메모를 남기는 wiki 의 이름(소문자·숫자·`-`, 40자까지). `tidy` 는 건이 닫힐 때 그
+  wiki 를 정리하는가 — `false` 면 하지 않고, 없으면 한다. 아래 "wiki".
 - `to` 는 다른 단계 이름의 목록. 비면 바로 아래 단계 하나, 마지막 단계의 빈 `to` 는 "보낼 곳 없음"(사람이 Accept 로 닫는다).
 - 판정은 `definition.problem(flow)` 하나다(초안의 검사 줄·Create·엔진이 읽을 때). 빠진 것 한 문장: 이름, 단계 이름(서로 다르게,
-  `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델·마지막 단계는 사람, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`·`rounds`, `auditor` 의 서버·모델, `tools_off` 는 이름의 목록이고 `shell` 이 없을 것, `at_once` 는 서버마다 1 이상의 정수, `to` 는 다른 단계.
+  `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델·마지막 단계는 사람, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`·`rounds`, `auditor` 의 서버·모델, `tools_off` 는 이름의 목록이고 `shell` 이 없을 것, `at_once` 는 서버마다 1 이상의 정수, `wiki` 의 이름 규칙, `tidy` 는 참·거짓, `to` 는 다른 단계.
   닿을 수 없는 단계·끝없이 도는 길은 보지 않는다.
 
 ## 명령 — 방 안의 `flow`
@@ -153,10 +156,10 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 방은 (건, 단계, 참가자)마다 하나 — 모델이 하나인 단계는 방 하나다. 제목은 `<흐름> #<건> <단계>`, 모델이 여럿이면 끝에
   참가자(`… analyze B`). 글의 `flow` 는 `{name, step, entrant, case}`. 건이 그 단계에 처음 올 때 만들고, 다시 오면 같은 방을 깨운다. 건이 닫히면 지운다.
   글에서 시작한 건과 저장소를 함께 쓰는 건은 다르다(아래).
-- 흐름을 고쳐도(아래 "흐름 고치기") 방은 지우지 않는다 — `STEP.md` 를 다시 쓰고, 서버·모델·사고·꺼 둔 도구가 바뀐 참가자의 방은
+- 흐름을 고쳐도(아래 "흐름 고치기") 방은 지우지 않는다 — `STEP.md` 를 다시 쓰고, 서버·모델·사고·꺼 둔 도구·wiki 가 바뀐 참가자의 방은
   내려갔다가 새 값으로 다시 뜬다(보드는 늘 `--resume` 으로 띄우므로 대화·폴더는 그대로).
-- 서버·모델·사고는 그 참가자의 줄의 값, `tools_off` 는 단계의 값(쉼표로 이은 글, 없으면 `""`), `auto_approve` 는 켠다. agent-cli 가 `tools_off` 를 모르면(10.197.0 미만, 또는 올린 뒤 보드를
-  다시 시작하지 않았으면) 방을 만들지 못하고 `Could not create the room for #3 build B: Bad knob value: unknown knob 'tools_off'` 라고 말한다. 방 폴더에는 `STEP.md` 와 `tmp/` 만 있다.
+- 서버·모델·사고는 그 참가자의 줄의 값, `tools_off` 는 단계의 값(쉼표로 이은 글, 없으면 `""`), `auto_approve` 는 켠다. 흐름에 `wiki` 가 있으면 노브 `wiki` 도 준다. agent-cli 가 `tools_off` 를 모르면(10.197.0 미만, 또는 올린 뒤 보드를
+  다시 시작하지 않았으면) 방을 만들지 못하고 `Could not create the room for #3 build B: Bad knob value: unknown knob 'tools_off'` 라고 말한다. `wiki` 를 모르면(10.198.0 미만) wiki 가 있는 흐름만 같은 꼴로 거절된다(`unknown knob 'wiki'`). 방 폴더에는 `STEP.md` 와 `tmp/` 만 있다.
 - `STEP.md` = ① 단계의 `prompt` ② `## Your angle`(그 줄에 `angle` 이 있으면) ③ 명령 표(갈 곳마다 한 줄 — 머지면
   `<step>, when every model has sent`, 투표면 `flow send FILE`·`flow vote <model> FILE` 두 줄) ④ `common.md`(한 바퀴의 순서, 파일이 어디 남는지)와, 저장소를 함께 쓰면 `## The repository`(`flow.py` 의 `REPO`), 모델이 여럿이면 `several.md`(다른
   모델도 같은 일을 한다, 모두 보내기 전에는 서로의 글이 안 보인다, 공용 폴더에서 남의 파일을 고치지 않는다) 또는 `vote.md`(네가 누구인지
@@ -298,7 +301,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 **바퀴**(5 초마다, Start·새 일·사람의 결정 때는 곧바로): 닫힌 건의 방과 정의에 없는 참가자의 방을 지우고 →
 답을 기다리는 방(보드의 `awaiting_input`)이 있으면 그 방을 깨우지 않고 아무것도 진행하지 않는다(`Waiting for your answer: #<n> <step>`) →
-사람의 결정이 밀렸으면 감사를 시작하고(아래 "감사") →
+닫힌 건의 wiki 메모를 다음 정리로 넘기고 → 닫힌 건이 있으면 wiki 정리를, 사람의 결정이 밀렸으면 감사를 시작하고(아래 "wiki"·"감사") →
 진행 중인 건·단계의 참가자 가운데 지금 낼 것(결과, 또는 표)이 남은 것을, 서버마다 `at_once`(없으면 하나)까지 (방이 없으면
 만들어) 깨운다. 진행 중인 것이 없으면 모델 단계의 차례인 가장 오래된 건이다.
 **한 번에 건 하나가 진행하고, 서버 하나에서는 `at_once` 만큼의 방이 일한다** — 자리가 모자라면 자리 순서(`A`·`B`…)로 먼저 얻는다. 모델이 하나인 단계는 방 하나가 일한다. 다른 건은 그
@@ -308,7 +311,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 내지 않고 끝난 방이 여럿이면 첫 하나를 말한다(나머지는 건 옆의 칩과 참가자의 한 줄에 있다). 답을 기다리는 방이 있는 동안에는 끝난
 방을 적지 않는다.
 
-세는 것은 이 흐름의 일하는 방(과 유예 안의 깨운 방)과 도는 감사다. **흐름마다 센다** — 다른 흐름, 보통 글, 프롬프트 자동 작성은 보지
+세는 것은 이 흐름의 일하는 방(과 유예 안의 깨운 방)과 도는 wiki 정리와 감사다. **흐름마다 센다** — 다른 흐름, 보통 글, 프롬프트 자동 작성은 보지
 않는다. 두 흐름이 같은 서버에 2 씩이면 넷이 돌 수 있다. 새로 깨울 때 보는 수이지 벽이 아니다: 사람이 방에 직접 말을 걸면 넘을 수 있다.
 세는 것은 방이지 모델 요청이 아니다. 방마다 띄우고 준비하는 일은 한 바퀴 안에서 차례로 한다.
 
@@ -331,7 +334,7 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 답을 기다리는 방이 먼저다 — 한 건에 `waiting for your answer` 와 `ended without sending` 이 함께 보이지 않는다.
 
 - `state/started` 가 스위치다. Stopped 면 방을 깨우지 않는다 — 화면과 사람의 명령은 된다(새 일도 생긴다).
-- Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈추고(방 화면의 ■ 와 같은 `POST /api/stop`, 방의 포트로), 도는 감사는 다음 바퀴가
+- Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈추고(방 화면의 ■ 와 같은 `POST /api/stop`, 방의 포트로), 도는 wiki 정리와 감사는 다음 바퀴가
   끝낸다.
 - Drop 은 그 건의 방이 일하고 있으면 같은 길로 멈추고, 다음 바퀴가 방을 지운다. Pick 은 건이 떠난 단계의 일하던 방만 멈춘다(방은 남는다).
 - 자기 `flow.json` 이 없어지면(Delete 가 옮겼다) 스스로 끝난다.
@@ -340,6 +343,25 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 - 답을 기다리는 방: agent-cli 의 질문은 런을 막지 않으므로 그 방은 `running`(물은 뒤 런을 끝냄)이나
   `working`(제자리 대기)으로 보고된다. 바퀴는 status 가 아니라 `awaiting_input` 을 본다. 그 건은 `need you` 에 세고,
   흐름 화면의 건 옆과 건 화면에 그 방으로 가는 링크 `waiting for your answer` 를 단다. 답은 그 방의 질문 칸으로만 간다.
+
+### wiki (v1.77.0)
+
+**흐름에 `wiki` 를 적으면 모든 방이 그 wiki 의 문서를 읽고 메모를 남긴다. 메모는 사람이 건을 닫은 뒤, 사람이 그 건에서 한 결정과 함께
+정리된다.** wiki 는 `~/.agent-cli/wikis/<이름>/` 이고 읽기·메모·정리는 agent-cli(≥ 10.198.1)가 한다. 여러 흐름과 보통 글이 한 wiki 를 함께 쓸 수 있다.
+
+- 방의 메모는 건마다 묶음 하나, `inbox/<흐름>-<건>-<건이 만들어진 때>/` 에 모인다. 보드가 방을 띄울 때 그 이름을 환경 값
+  `AGENT_CLI_WIKI_BUNDLE` 로 준다. 글에 `wiki` 가 있을 때만이다 — 떠 있는 방 안에서 wiki 를 켜면 묶음이 없어 보통 글의 메모처럼 다음 정리에 들어간다.
+- 건이 닫히면(Accept·Drop) 바퀴가 그 건의 방을 지운 **뒤에** 묶음에 `decisions.md` 를 쓴다: 건의 제목과, 사람이 한 일 전부(되돌리기·보내기·Pick·의견·
+  Accept·Drop)와 그 까닭. agent-cli 는 이 파일이 있는 묶음만 정리한다. 그래서 열린 건의 메모는 다른 방이 아직 읽지 못한다.
+  따로 적어 두는 것이 없어 도중에 죽어도 다음 바퀴가 다시 한다. `tidy` 가 `false` 여도 쓴다. wiki 를 바꾼 흐름의 옛 메모도 닫히게 모든 wiki 를 본다.
+- 정리는 `agent-cli wiki tidy <이름>` 한 번(아래 "옆 실행"), 1800 초까지. 때는 마지막 정리가 시작한 뒤에 닫힌 건이 있을 때다. 되돌리기와 의견 뒤에는 돌지
+  않는다. 모델은 그 wiki 의 것(`wiki.json`, 보드의 Wiki 화면에서 고른다) — 고르지 않았으면 돌지 않고 흐름 화면이
+  `Wiki <이름> has no model to tidy with. Choose one on the Wiki page.` 라고 말한다. 고르면 밀린 것부터 한다.
+- 차례는 정리, 감사, 방이다. 방 하나처럼 그 서버의 자리 하나(`at_once`)를 쓴다 — 적지 않은 서버면 정리하는 동안 그 서버의 방은 기다린다.
+- `state/tidy.json` `{tried, at, said}`: `tried` 는 마지막 정리가 시작할 때의 마지막 닫은 사건 번호, `said` 는 그 결과의 한 문장. 됐든 못 했든 적는다 —
+  못 넣은 메모는 wiki 에 남아 다음에 건이 닫힐 때나 `Tidy now` 가 다시 한다. Stop 이나 인스턴스의 끝으로 멈춘 정리는 적지 않아 Start 뒤에 다시 한다.
+- 화면: 도는 동안 흐름의 한 문장에 `Tidying the wiki…`, 끝나면 한 줄 `12-27 10:42 · <명령이 말한 마지막 줄>`. 됐는지 못 했는지 풀어 읽지 않는다.
+- 묶음을 쓰지 못하면 `Could not write a closed task's decisions to the wiki: <까닭>` 이 한 문장에 붙고 흐름은 그대로 간다.
 
 ### 감사 (v1.70.0)
 
@@ -367,7 +389,8 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 ### 옆 실행
 
 **보드는 모델과 직접 말하지 않는다. 물을 것이 있으면 새 임시 폴더에서 `agent-cli run` 을 한 번 돌리고 그 답의 글을 읽는다**
-(`side_run.run`). 쓰는 곳은 감사와 "프롬프트 자동 작성" 둘이다.
+(`side_run.run`). 쓰는 곳은 감사와 "프롬프트 자동 작성" 둘이다. wiki 정리(`side_run.tidy`)도 같은 길로 `agent-cli wiki tidy` 를 돌리고, 그 마지막 줄을
+그대로 보인다.
 
 ```
 agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record-turns [--result-file <tmp>/answer.md] --no-auto-approve "<질의>"
@@ -378,6 +401,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 - 자동 승인은 보드의 환경이 켜 두었어도 끈다 — 확인이 필요한 일은 물을 사람이 없어 거절된다.
 - 시간을 넘기거나 멈추라고 하면 끝내라고 하고, 10 초 안에 끝나지 않으면 강제로 끝낸다. 그 답은 쓰지 않는다.
 - 어떻게 끝나든 프로세스와 폴더가 남지 않는다. 보드나 흐름 인스턴스가 끝날 때도 같다(강제로 죽인 것은 빼고).
+- 정리는 자기 말로 끝난다: 못 띄웠으면 `Could not tidy <이름>: agent-cli could not start: ….`, 1800 초를 넘기면 `The tidy of <이름> was stopped after 30 minutes. …`.
 - 답이 없으면 까닭 하나: `agent-cli could not start: …`, `it did not finish in N seconds`,
   `there is no answer (agent-cli exit N: <출력의 마지막 줄>)`. 부르는 쪽이 자기 문장에 이어 붙인다.
 
@@ -429,7 +453,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
   묻고(`Discard the draft`·`Keep editing`), 버리면 곧바로 시작 화면이다(보드 목록의 `Discard` 와 같은 요청).
 
 - 단계 카드: 번호, 이름, Model|You, ↑ ↓ ✕, `Server · model`(새 방 폼과 같은 출처 — 서버마다 방언이 정해진 모델),
-  `Thinking`, `+ Add model`, `Tools off: …` 와 `Edit…`(펼치면 묶음마다 체크박스, 체크 = 켜짐 — 이름과 묶음은 agent-cli 의 노브 표에서 온다. 표에 없으면 눌리지 않고 까닭을 말한다. 새 단계는 `ask` 를 끈 채로 시작한다), 프롬프트, `Sends the task to` 체크. 맨 아래에 흐름의 `Auditor`(첫 항목 `No auditor` 가 기본 — 고르지 않으면 정의에 열쇠가 없다)와 `Thinking`, `Rooms at once`(`at_once` — 모델 줄과 감사가 쓰는 서버마다 숫자 하나, 1 이면 정의에 없다). 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·✕ 와 `Angle`(머지일 때만)이 붙고
+  `Thinking`, `+ Add model`, `Tools off: …` 와 `Edit…`(펼치면 묶음마다 체크박스, 체크 = 켜짐 — 이름과 묶음은 agent-cli 의 노브 표에서 온다. 표에 없으면 눌리지 않고 까닭을 말한다. 새 단계는 `ask` 를 끈 채로 시작한다), 프롬프트, `Sends the task to` 체크. 맨 아래에 흐름의 `Wiki`(비우면 없다. 적으면 `Tidy it when a task closes` 가 켜진 채로 열린다)와 `Auditor`(첫 항목 `No auditor` 가 기본 — 고르지 않으면 정의에 열쇠가 없다)와 `Thinking`, `Rooms at once`(`at_once` — 모델 줄과 감사가 쓰는 서버마다 숫자 하나, 1 이면 정의에 없다). 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·✕ 와 `Angle`(머지일 때만)이 붙고
   `Ends by: Merge | Vote` 가 보인다. `Vote` 면 `Rounds` 칸과 `Each round runs every model twice.` 더한 줄은 위 줄의 서버·모델·사고를 물려받는다. 마지막 카드는 언제나 `You · always last`. 새 단계는 위 단계의
   첫 줄의 서버·모델·사고를 물려받는다(첫 단계는 기본 서버의 기본 모델).
 - `Create flow`: 검사가 None 일 때만. 흐름 폴더와 `shared/` 를 만들고 정의(`writer` 를 뺀 것)를 `flow.json` 으로 쓰고 `.draft` 를 지운다.
@@ -454,7 +478,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 
 **프리셋은 초안의 시작값이다. 고르면 초안에 복사되고, 그 뒤로 프리셋과 흐름은 아무 관계가 없다.**
 
-- 모양: `flow.json` 과 같되 `name`·`auditor`·`at_once` 가 없고 `models` 의 줄마다 `endpoint`·`model` 이 없다(컴퓨터마다 다르다). `description` 한 줄과
+- 모양: `flow.json` 과 같되 `name`·`auditor`·`at_once`·`wiki`·`tidy` 가 없고 `models` 의 줄마다 `endpoint`·`model` 이 없다(컴퓨터마다 다르다). `description` 한 줄과
   감사가 쓴 `audit`·단계의 `why`(시작 화면의 `Audit report` 를 펴면 보인다)는 고르는 화면에만 쓰이고 초안으로 옮기지 않는다. **파일 이름(확장자 뺀 것)이 프리셋의 이름**이고 흐름 이름의 시작값이다.
   변수·치환은 없다.
 - 폴더 둘: 딸려 오는 것 `agent_board/flow/presets/`(지금 `sw-improve` 하나), 사용자의 것 `flows/.presets/`(`Save as preset` 과 감사가 쓴다). 같은 이름이면
@@ -464,7 +488,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 - 고르면: `name` = 프리셋 이름, 모델 줄마다 보드의 기본 서버·기본 모델(빈 초안의 첫 단계와 같은 규칙), `thinking`·`angle`·`ends`·`rounds`·
   `tools_off`·`prompt`·`to`·`rules` 는 프리셋 그대로, `Prompt writer` 는 기본값. 같은 이름의 흐름이 이미 있으면 검사 줄이 말한다.
 - **Save as preset**: 흐름 화면의 `Steps and prompts` 안 버튼 — 보드가 받는다(`POST /f/<이름>/save-preset`). 흐름의
-  `flow.json` 에서 `name`·`auditor`·`at_once` 와 모델 줄의 `endpoint`·`model` 을 뺀 것을 `flows/.presets/<흐름 이름>.json` 으로 쓴다. 같은
+  `flow.json` 에서 `name`·`auditor`·`at_once`·`wiki`·`tidy` 와 모델 줄의 `endpoint`·`model` 을 뺀 것을 `flows/.presets/<흐름 이름>.json` 으로 쓴다. 같은
   이름의 내 프리셋이 있으면 버튼 글이 `Replace preset <이름>` 이고 덮어쓴다. 끝나면 그 흐름 화면으로 돌아온다.
 - 시작 화면의 내 프리셋 줄(`· yours`)에 `Delete` — 파일을 `flows/.trash/<이름>-<날짜시각>.json` 으로 옮긴다(흐름의 Delete 와
   같은 규칙, `DELETE /api/presets/<이름>`). 딸려 온 프리셋은 지우지 못한다.
@@ -475,7 +499,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 
 **흐름은 멈춰 있을 때만 고칠 수 있고, 저장은 그 흐름의 모든 방을 새 정의에 맞춘다.**
 
-- 고칠 수 있는 것: 모델 단계의 모델 줄(서버·모델·사고·관점, 더하고 빼기)과 끝내는 법(`ends`·`rounds`), 꺼 두는 도구(`tools_off`), 프롬프트, 흐름의 `rules`·`auditor`·`at_once`. 단계의 수·순서·이름·누가·갈 곳과 흐름의 이름은
+- 고칠 수 있는 것: 모델 단계의 모델 줄(서버·모델·사고·관점, 더하고 빼기)과 끝내는 법(`ends`·`rounds`), 꺼 두는 도구(`tools_off`), 프롬프트, 흐름의 `rules`·`auditor`·`at_once`·`wiki`·`tidy`. 단계의 수·순서·이름·누가·갈 곳과 흐름의 이름은
   바꿀 수 없다 — 구조를 바꾸려면 새 흐름을 만든다(`Save as preset` 으로 옮길 수 있다). 고치는 것은 흐름 자신의
   `flow.json` 이고 초안은 읽지도 쓰지도 않는다.
 - 줄을 더하고 빼는 것은 그 단계에 건이 없을 때만이다(`Step 1 (analyze): task #3 is at this step. Add or remove models when
@@ -483,9 +507,9 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
   건을 옮길 글이 더 오지 않는다. 앞선 방문에서 생긴 뺀 자리의 방은 Start 뒤의 바퀴가 지운다.
   끝내는 법도 같다(`… Change how it ends when it has moved on.`) — 이미 낸 결과와 표는 그 끝내는 법으로 읽힌다.
 - 화면 `/f/<이름>/modify`(보드가 그린다 — 서버·모델 목록과 저장이 보드의 것이다): 단계마다 이름·갈 곳(읽기만), 모델 단계는
-  `Server · model`·`Thinking`·`Tools off`(새 흐름 화면과 같은 조각)·프롬프트, 사람 단계는 `Nothing to change.`, 맨 아래 `Rules`, `Auditor`, `Rooms at once`.
+  `Server · model`·`Thinking`·`Tools off`(새 흐름 화면과 같은 조각)·프롬프트, 사람 단계는 `Nothing to change.`, 맨 아래 `Rules`, `Wiki`, `Auditor`, `Rooms at once`.
   `Review changes` 는 화면 안에 확인을 띄운다 — 단계마다 바뀌는 것(`server a → b`·`model a → b`·`thinking off → on`·
-  `ends by merge → vote`·`rounds 10 → 4`·`prompt edited`·`tools off ask → ask, edit_file`, `rules edited`, `auditor none → omlx · Qwen4 (thinking on)`, `rooms at once on omlx 1 → 2`, 모델이 여럿이면 앞에 참가자 — `B server a → b`·`B angle edited`·`model B added`·`model B
+  `ends by merge → vote`·`rounds 10 → 4`·`prompt edited`·`tools off ask → ask, edit_file`, `rules edited`, `auditor none → omlx · Qwen4 (thinking on)`, `rooms at once on omlx 1 → 2`, `wiki none → agent-cli`, `tidy when a task closes on → off`, 모델이 여럿이면 앞에 참가자 — `B server a → b`·`B angle edited`·`model B added`·`model B
   removed`)과 다시 뜰 방(`#<건> <단계>`, 모델이 여럿이면 끝에 참가자). 확인은 아무것도 쓰지 않는다(`POST /api/flows/<이름>/preview`
   → `{problem, restart}`). `Save` 뒤에는 멈춘 흐름 화면으로 돌아와 `Saved. N room(s) will restart with the new settings.
   Press Start to go on.` 을 보인다 — 저장이 흐름을 다시 돌리지 않는다. 거절은 한 문장이고 적던 것은 칸에 남는다.
@@ -495,7 +519,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
   옮긴 것이고(그 밖의 열쇠는 그대로), 옆에 쓰고 바꿔 넣는다.
 - 맞추기: 그 흐름의 방(글의 `flow.name`)마다 같은 두 가지를 한다 — 옛 정의와 새 정의를 견주지 않는다.
   ① 방 폴더의 `STEP.md` 를 그 건의 그 참가자의 지금 글(`flow step-text`)로 다시 쓴다(엔진은 깨울 때마다 `Read STEP.md` 라고 보낸다).
-  ② 글에 저장된 서버·모델·사고·꺼 둔 도구가 새 정의의 값과 다르면 방을 내린 **뒤** 저장값을 바꾼다(노브는 `model`·`thinking`·`tools_off` 만,
+  ② 글에 저장된 서버·모델·사고·꺼 둔 도구·wiki 가 새 정의의 값과 다르면 방을 내린 **뒤** 저장값을 바꾼다(노브는 `model`·`thinking`·`tools_off`·`wiki` 만,
   나머지는 그대로). 떠 있는 방이 보고한 노브는 보드가 거울처럼 저장값에 덮어쓰므로 순서가 중요하다. 다시 띄우는 것은
   엔진이다 — Start 뒤 내려가 있는 방을 평소대로 띄우고, 방은 앞선 대화를 가진 채 새 `STEP.md` 를 읽는다.
   꺼 둔 도구는 순서를 보지 않고, 글에 `tools_off` 가 없으면 모두 켜진 방으로 본다. 바꾼 것이 없으면 화면이 저장까지 가지 않는다.
@@ -519,8 +543,8 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 ## 흐름 지우기
 
 흐름 화면의 `Delete flow…` → 이름을 다시 적는다 → 보드(`POST /f/<이름>/delete`, 사람만)가 Stop(일하던 방까지) →
-인스턴스 종료 → 그 흐름의 방(글의 `flow.name`) 지움 → 폴더를 `flows/.trash/<이름>-<날짜시각>/` 로. 장부·공용 폴더가
-그 안에 남아 되옮기면 돌아온다.
+인스턴스 종료 → 그 흐름의 방(글의 `flow.name`) 지움 → wiki 의 메모: 닫힌 건의 것은 결정과 함께 다음 정리로 넘기고 열린 건의 것은 버림 → 폴더를 `flows/.trash/<이름>-<날짜시각>/` 로. 장부·공용 폴더가
+그 안에 남아 되옮기면 돌아온다. wiki 는 남는다.
 
 ## 알림 (고치지 않는다)
 
@@ -528,4 +552,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 - 감사: Modify 로 고친 흐름의 옛 기록은 옛 정의가 낳은 것이다.
   첫 감사는 기록 전부를 읽는다(상한 없음). `<이름>-audit` 으로 만든 흐름을 감사하면 `<이름>-audit-audit` 이 된다. 감사 모델이 임시 폴더
   밖을 읽는 것과 셸로 하는 일은 막지 않는다 — 격리가 아니다.
+- wiki: 정리 모델이 방의 모델과 다르고 같은 서버를 쓰면 그 서버에 모델 둘이 올라갈 수 있다(`at_once` 는 요청의 수를 센다). 보드의 `Tidy now` 는 흐름의 차례를
+  기다리지 않는다. 한 wiki 의 정리가 겹치면 뒤의 것이 거절되고, 그 메모는 다음 정리까지 기다린다. 늘 실패하는 메모 하나는 뒤의 메모를 막는다 — 결과의 한 줄이
+  그 파일을 말한다.
 - 방의 폴더는 따로다 — 건을 넘어 남길 것은 공용 폴더에, 그 밖에 넘길 것은 `flow send` 의 글에 적는다.

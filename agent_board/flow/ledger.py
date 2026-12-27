@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from agent_board._sqlite import sqlite3  # stdlib sqlite3, or pysqlite3 fallback
-from agent_board.flow.definition import CLOSED
+from agent_board.flow.definition import CLOSED, HUMAN
 
 LEDGER_FILE = Path("state") / "ledger.db"  # 흐름의 폴더에서
 SCHEMA = """
@@ -54,6 +54,21 @@ CREATE TABLE IF NOT EXISTS repos (
   start TEXT NOT NULL
 );
 """
+
+
+PICKED = "Picked: "  # 사람이 고른 `send` 사건의 글의 첫머리 — 뒤에 참가자의 이름
+
+
+def kind(event: dict) -> str:
+    """사건의 종류 — `send`·`accept`·`drop`·`note`·`part`·`vote`."""
+    return event["name"].split(" ")[1]
+
+
+def picked(event: dict) -> str | None:
+    """방문을 끝낸 사건이 사람의 `pick` 이면 고른 참가자 — 첫 줄은 엔진이 적은 것이다."""
+    if event["by"] != HUMAN or kind(event) != "send":
+        return None
+    return event["note"].splitlines()[0].removeprefix(PICKED).rstrip(".")
 
 
 class Moved(Exception):
@@ -159,6 +174,11 @@ class Ledger:
         """``who`` 의 마지막 사건의 번호 — 없으면 0."""
         sql = "SELECT COALESCE(MAX(id), 0) FROM events WHERE by = ?"
         return self.db.execute(sql, (who,)).fetchone()[0]
+
+    def last_closing(self) -> int:
+        """건을 닫은(Accept·Drop) 마지막 사건의 번호 — 없으면 0."""
+        sql = "SELECT COALESCE(MAX(id), 0) FROM events WHERE to_state = ?"
+        return self.db.execute(sql, (CLOSED,)).fetchone()[0]
 
     @contextmanager
     def at(self, n: int, state: str) -> Iterator[None]:

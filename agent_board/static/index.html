@@ -29,6 +29,7 @@
       <input type="checkbox" id="same-tab"> Open in this page
     </label>
     <button id="notify-btn" class="btn-icon" type="button" aria-label="Notifications" aria-pressed="false">🔕</button>
+    <a id="wiki-link" href="/wiki" title="What earlier work learned — pages, notes, tidies">Wiki</a>
     <a id="admin-link" href="/admin" title="admin — edit agent-cli config and models">⚙</a>
     <span id="theme-wrap">
       <button id="theme-btn" class="btn-icon" type="button" title="Theme" aria-haspopup="true" aria-expanded="false">🎨</button>
@@ -80,6 +81,9 @@
       <button id="clone-go" type="button" class="btn-primary">Create clone</button>
     </div>
   </dialog>
+
+  <!-- 있는 wiki 의 이름 (v1.77.0) — 새 글·복제 폼의 Wiki 칸이 고를 것 -->
+  <datalist id="wiki-names"></datalist>
 
   <script src="/static/app.js"></script>
 </body>

@@ -1,19 +1,20 @@
 // 흐름의 모델 단계가 쓰는 모델 줄(`models`)의 칸 — 새 흐름 화면(flow-new.js)과 흐름 고치기 화면(flow-modify.js)이 함께 쓴다.
 // 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·빼기와 끝내는 법(`ends` — 머지면 줄마다 관점 `angle`, 투표면 바퀴의 상한 `rounds`)이
-// 붙는다. 그 단계의 방에서 꺼 두는 도구(`tools_off`), 흐름의 감사 모델(`auditor`), 서버마다 동시에 일하는 방의 수(`at_once`)의 칸도 여기 있다.
+// 붙는다. 그 단계의 방에서 꺼 두는 도구(`tools_off`), 흐름의 감사 모델(`auditor`), 서버마다 동시에 일하는 방의 수(`at_once`), 방들이 읽고 메모를 남기는 `wiki` 의 칸도 여기 있다.
 // 고를 수 있는 것은 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처 /api/endpoints·/api/models), 기본은 보드의 기본
 // 서버의 기본 모델(새 일 폼 flow-task.js 도 폴더로 만드는 글에 그것을 쓴다).
 window.FlowPick = (function () {
   "use strict";
   const CHOICES = []; // [{endpoint, model}]
   let DEFAULT = { endpoint: "", model: "" };
+  let WIKIS = []; // 있는 wiki 의 이름
   let TOOLS = null; // agent-cli 의 노브 표에서 tools_off 의 행 — 끌 수 있는 이름 choices, 화면의 묶음 choice_groups
 
   function esc(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
-  // 서버·모델 목록과 도구 목록을 한 번 읽는다
+  // 서버·모델 목록, 도구 목록, wiki 의 이름을 한 번 읽는다
   async function load() {
     const servers = await fetch("/api/endpoints")
       .then((r) => (r.ok ? r.json() : { default: null, servers: [] }))
@@ -31,6 +32,9 @@ window.FlowPick = (function () {
       .then((r) => (r.ok ? r.json() : { knobs: [] }))
       .catch(() => ({ knobs: [] }));
     TOOLS = spec.knobs.find((k) => k.name === "tools_off") || null;
+    WIKIS = await fetch("/api/wikis")
+      .then((r) => (r.ok ? r.json() : []))
+      .catch(() => []);
   }
 
   // 고를 수 있는 서버·모델 — 저장된 값이 목록에 없으면(서버가 지워졌다) 그것을 맨 앞에 둔다(몰래 바꾸지 않는다)
@@ -156,6 +160,36 @@ window.FlowPick = (function () {
     return `<div data-tools="${i}" style="display:flex;flex-direction:column;gap:6px">${h}</div>`;
   }
 
+  // 흐름 F 의 wiki 와 자동 정리 — 이름을 비우면 두 열쇠가 다 없고, 켜 둔 정리는 적지 않는다
+  function wikiBox(F) {
+    return (
+      '<section><h2>Wiki</h2><div style="display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center">' +
+      `<input type="text" data-wiki list="wikis" aria-label="Wiki" placeholder="No wiki" style="width:auto;flex:0 1 240px" value="${esc(F.wiki || "")}">` +
+      `<datalist id="wikis">${WIKIS.map((w) => `<option value="${esc(w.name)}">`).join("")}</datalist>` +
+      `<label style="display:flex;gap:4px;align-items:center;font-size:13px"><input type="checkbox" data-tidy${F.wiki ? "" : " disabled"}${tidies(F) ? " checked" : ""}>Tidy it when a task closes</label></div>` +
+      '<p class="mute" style="margin:8px 0 0;font-size:13px">The rooms of this flow read this wiki and leave notes for it. Pick a name or type a new one.</p></section>'
+    );
+  }
+  const tidies = (F) => Boolean(F.wiki) && F.tidy !== false;
+
+  // 그 칸(input 의 대상 ``t``)이면 고침을 F 에 옮긴다 → 그 칸이었는가. 다시 그리지 않는다 — 적던 칸의 커서를 빼앗지 않게
+  function editWiki(F, t) {
+    if (t.dataset.wiki !== undefined) {
+      F.wiki = t.value.trim();
+      if (!F.wiki) {
+        delete F.wiki;
+        delete F.tidy;
+      }
+      const box = document.querySelector("[data-tidy]");
+      box.disabled = !F.wiki;
+      box.checked = tidies(F);
+    } else if (t.dataset.tidy !== undefined) {
+      if (t.checked) delete F.tidy;
+      else F.tidy = false;
+    } else return false;
+    return true;
+  }
+
   // 흐름 F 의 감사 모델 — 고르지 않으면 정의에 열쇠가 없다
   function auditorPicker(F, name) {
     const a = F.auditor;
@@ -190,7 +224,7 @@ window.FlowPick = (function () {
       `<input type="number" data-at-once="${esc(sv)}" aria-label="Rooms at once on ${esc(sv)}" min="1" value="${esc(atOnce(F, sv))}" style="width:56px"></label>`;
     return (
       `<section><h2>Rooms at once</h2><div style="display:flex;flex-wrap:wrap;gap:6px 16px">${[...servers].map(row).join("")}</div>` +
-      '<p class="mute" style="margin:8px 0 0;font-size:13px">How many rooms of this flow may work on a server at the same time. The auditor counts as one. ' +
+      '<p class="mute" style="margin:8px 0 0;font-size:13px">How many rooms of this flow may work on a server at the same time. The auditor and the wiki tidy count as one each. ' +
       "This matters when a step has several models or the flow has an auditor; the flow still does one task at a time. " +
       "Raise it only if the server can run that many models at once.</p></section>"
     );
@@ -207,5 +241,5 @@ window.FlowPick = (function () {
     return true;
   }
 
-  return { esc, load, tools, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, pickList, options, picker, edit, entrant, def: () => DEFAULT };
+  return { esc, load, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, pickList, options, picker, edit, entrant, def: () => DEFAULT };
 })();

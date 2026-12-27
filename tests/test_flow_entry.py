@@ -27,7 +27,7 @@ def test_the_entry_needs_the_flows_root(tmp_path) -> None:
     assert out.returncode == 2 and "AGENT_BOARD_FLOWS is not set" in out.stderr
 
 
-def test_the_board_imports_only_the_definition_and_the_look() -> None:
+def test_the_board_does_not_import_the_engine() -> None:
     probe = "import sys, agent_board.app; print(sorted(m for m in sys.modules if m.startswith('agent_board.flow.') or m == 'agent_board.flow'))"
     out = subprocess.run(
         [sys.executable, "-c", probe],
@@ -37,5 +37,6 @@ def test_the_board_imports_only_the_definition_and_the_look() -> None:
         check=True,
     )
     assert out.stdout.strip() == (
-        "['agent_board.flow', 'agent_board.flow.definition', 'agent_board.flow.look']"
+        "['agent_board.flow', 'agent_board.flow.bundle', 'agent_board.flow.definition', "
+        "'agent_board.flow.ledger', 'agent_board.flow.look']"
     )

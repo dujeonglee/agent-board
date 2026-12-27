@@ -90,6 +90,7 @@
         ctl.placeholder = k.default === null || k.default === undefined ? "(default)" : String(k.default);
         const cur = values[k.name];
         ctl.value = cur === undefined || cur === null ? "" : String(cur);
+        if (k.name === "wiki") ctl.setAttribute("list", "wiki-names");
       }
       ctl.dataset.knob = k.name;
       ctl.dataset.kind = k.kind;
@@ -112,6 +113,13 @@
       out[ctl.dataset.knob] = ctl.dataset.kind === "bool" ? v === "on" : v;
     });
     return out;
+  }
+
+  // 새 글 폼의 시작값 — 기본값에, 마지막에 만든 글의 wiki (v1.77.0). 비우고 만들었으면 다음에도 비어 있다.
+  const WIKI_KEY = "agentboard_wiki";
+  function newKnobs() {
+    const wiki = localStorage.getItem(WIKI_KEY);
+    return wiki ? { wiki } : {};
   }
 
   function wireAdvToggle(btn, panel) {
@@ -149,7 +157,7 @@
     const rows = SPEC.knobs.map((k) => {
       const v = knobs[k.name];
       const shown =
-        v === undefined || v === null
+        v === undefined || v === null || (v === "" && k.kind === "text")
           ? "(default)"
           : k.kind === "bool"
             ? (v ? "on" : "off")
@@ -281,8 +289,9 @@
   }
 
   async function loadModels() {
-    const [servers] = await Promise.all([
+    const [servers, wikis] = await Promise.all([
       fetch("/api/endpoints").then((r) => (r.ok ? r.json() : { default: null, servers: [] })),
+      fetch("/api/wikis").then((r) => (r.ok ? r.json() : [])),
       loadSpec(),
     ]);
     SERVERS = servers;
@@ -292,7 +301,8 @@
     $noServer.hidden = SERVERS.servers.length > 0;
     $create.disabled = $model.disabled;
     $newAdv.hidden = !SPEC.full; // 구버전 agent-cli 는 표가 없다 → 폼 숨김
-    knobForm($newKnobs, readKnobForm($newKnobs));
+    document.getElementById("wiki-names").innerHTML = wikis.map((w) => `<option value="${esc(w.name)}">`).join("");
+    knobForm($newKnobs, newKnobs());
   }
 
   // 서버를 바꾸면 모델 선택지가 그 서버의 것으로 바뀌고, 그 서버의 기본 모델이 골라진다.
@@ -992,6 +1002,7 @@
     }
     creating = true;
     $create.disabled = true;
+    const knobs = Object.assign({ model: $model.value }, readKnobForm($newKnobs));
     try {
       const r = await fetch("/api/posts", {
         method: "POST",
@@ -999,7 +1010,7 @@
         body: JSON.stringify({
           topic: topic,
           endpoint: $endpoint.value,
-          knobs: Object.assign({ model: $model.value }, readKnobForm($newKnobs)),
+          knobs,
         }),
       });
       if (!r.ok) {
@@ -1016,7 +1027,8 @@
       $create.disabled = false;
     }
     $topic.value = "";
-    knobForm($newKnobs, {}); // 다음 글은 다시 기본값부터
+    localStorage.setItem(WIKI_KEY, knobs.wiki || "");
+    knobForm($newKnobs, newKnobs());
     load();
   }
 

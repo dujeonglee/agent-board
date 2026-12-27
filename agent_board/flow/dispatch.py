@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 
 from agent_board import osdep
-from agent_board.flow.definition import FLOW_FILE, TOOLS_OFF, tools_off
+from agent_board.flow.definition import FLOW_FILE, TOOLS_OFF, WIKI, tools_off
 from agent_board.flow_env import (
     CASE_ENV,
     ENTRANT_ENV,
@@ -150,7 +150,8 @@ def make_room(
     source: str = "",
     since: int | None = None,
 ) -> dict:
-    """흐름의 방 하나를 만든다 → 그 글. 서버·모델·사고는 그 참가자의 값(`flow room-settings`), 꺼 두는 도구는 단계의 값.
+    """흐름의 방 하나를 만든다 → 그 글. 서버·모델·사고는 그 참가자의 값(`flow room-settings`), 꺼 두는 도구는 단계의 값,
+    wiki 는 흐름의 값(있을 때만).
 
     ``source`` 는 지금의 폴더인 글 — 있으면 그 파일을(대화만 빼고) 복사하는 작업이 보드에서 돌고, 끝나기 전에는 띄울 수
     없다. 없으면 빈 폴더다. ``since`` 는 앞으로 들어올 때마다 새 방인 건(글에서 시작했거나 저장소를 함께 쓴다)에만."""
@@ -165,6 +166,8 @@ def make_room(
         "thinking": thinking,
         TOOLS_OFF: tools_off(next(s for s in defined["steps"] if s["name"] == step)),
     }
+    if WIKI in defined:
+        knobs[WIKI] = defined[WIKI]
     flow = {"name": name, "step": step, "entrant": entrant, "case": case}
     if since is not None:
         flow["since"] = since

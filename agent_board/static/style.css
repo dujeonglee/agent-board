@@ -118,6 +118,7 @@ header h1 { margin: 0; font-size: 18px; }
   border: 1px solid var(--border-2); background: var(--surface); color: var(--text); font-family: inherit;
 }
 .kf-row input { width: 72px; }
+.kf-row input[data-kind="text"] { width: 150px; }
 .kf-unit { color: var(--muted); font-size: 11px; white-space: nowrap; }
 #new-topic { flex: 0 1 320px; }
 #new input {
@@ -306,6 +307,8 @@ header h1 { margin: 0; font-size: 18px; }
 }
 
 /* admin link (⚙) — header 우측 (open-mode 가 auto 마진 소유) */
+#wiki-link { text-decoration: none; opacity: .7; color: var(--text); }
+#wiki-link:hover { opacity: 1; }
 #admin-link { text-decoration: none; font-size: 1.1rem; opacity: .7; color: var(--text); }
 #admin-link:hover { opacity: 1; }
 
