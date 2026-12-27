@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from agent_board.app import SHUTDOWN_GRACE_S
+
 pytestmark = pytest.mark.browser
 
 
@@ -107,7 +109,13 @@ class BoardStack:
             keepalive=_FakeKeepalive(),
         )
         self._uv = uvicorn.Server(
-            uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
+            uvicorn.Config(
+                app,
+                host="127.0.0.1",
+                port=0,
+                log_level="error",
+                timeout_graceful_shutdown=SHUTDOWN_GRACE_S,
+            )
         )
         self._thread = threading.Thread(target=self._uv.run, daemon=True)
 
@@ -125,7 +133,8 @@ class BoardStack:
 
     def stop(self):
         self._uv.should_exit = True
-        self._thread.join(timeout=5)
+        # 상한을 다 쓴 뒤에 lifespan 의 정리가 돈다 — 그보다 먼저 떠나면 정리가 인터프리터 종료 도중에 돌아 오류를 찍는다
+        self._thread.join(timeout=SHUTDOWN_GRACE_S + 5)
 
     def seed_post(
         self,

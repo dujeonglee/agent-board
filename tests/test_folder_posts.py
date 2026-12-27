@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from test_app import BOARD_URL, _client
 
-from agent_board import clone
+from agent_board import clone, osdep
 
 ORIGIN = {"Origin": BOARD_URL}  # 브라우저의 요청 — 사람만 하는 쓰기에는 꼭 있어야 한다
 GIT = (
@@ -123,7 +123,13 @@ def test_the_copy_is_what_was_counted_and_the_folder_stays(board, project) -> No
     before = sorted(p.relative_to(project) for p in project.rglob("*"))
     size = c.get("/api/folder", params={"path": str(project)}).json()
     names = ("a.txt", "src/b.txt", ".git/HEAD")
-    assert size == {"name": "project", "files": 3, "bytes": len("".join(names))}
+    assert size == {
+        "name": "project",
+        "path": str(project.resolve()),
+        "files": 3,
+        "bytes": len("".join(names)),
+        "repo": {"branch": "", "commit": None},  # `.git/HEAD` 가 git 의 것이 아니다
+    }
     r = _make(c, str(project))
     assert r.status_code == 200
     post_id = r.json()["post_id"]
@@ -139,6 +145,18 @@ def test_the_copy_is_what_was_counted_and_the_folder_stays(board, project) -> No
     assert sorted(p.relative_to(project) for p in project.rglob("*")) == before
     post = store.get(post_id)
     assert (post.topic, post.flow, post.session_id) == ("project", None, None)
+
+
+def test_a_repository_says_its_branch_and_commit(board, project) -> None:
+    git = project / ".git"
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    (git / "refs" / "heads").mkdir(parents=True)
+    (git / "refs" / "heads" / "main").write_text("a" * 40 + "\n")
+    ask = {"path": str(project)}
+    got = board[2].get("/api/folder", params=ask).json()
+    assert got["repo"] == {"branch": "main", "commit": "a" * 40}
+    osdep.remove_tree(git)
+    assert board[2].get("/api/folder", params=ask).json()["repo"] is None
 
 
 def test_the_home_folder_is_spelled_out(board, project, monkeypatch) -> None:

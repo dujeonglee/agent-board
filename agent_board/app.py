@@ -40,6 +40,7 @@ from agent_board import (
     models_registry,
     osdep,
     presets,
+    repo,
     session_schedules,
     sessions,
 )
@@ -48,6 +49,7 @@ from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
 from agent_board.flow.definition import MODEL, entrants, picture, room_title
 from agent_board.flow.look import page
+from agent_board.flow_env import SHARE
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
     KeepAliveManager,
@@ -235,7 +237,7 @@ def build_log_config(log_file: str | Path) -> dict:
 class FlowRef(BaseModel):
     """흐름의 방의 소속(실험 기능) — 흐름 이름·단계·참가자(그 단계의 몇째 모델인가, `A`·`B`…)·건 번호.
 
-    ``since`` 는 글에서 시작한 건의 방에만 있다 — 건이 그 단계에 마지막으로 앞으로 들어온 사건(`flow.rounds.since`)."""
+    ``since`` 는 글에서 시작했거나 저장소를 함께 쓰는 건의 방에만 있다 — 건이 그 단계에 마지막으로 앞으로 들어온 사건(`flow.rounds.since`)."""
 
     name: str
     step: str
@@ -877,6 +879,14 @@ def create_app(
             raise HTTPException(status_code=404, detail="no such flow")
         return RedirectResponse(f"/f/{name}/")
 
+    @app.post("/f/{name}/task")
+    async def flow_task(name: str, request: Request):
+        """새 일 — 인스턴스로 넘긴다. 적은 저장소에 방들이 커밋하는 일은 사람만 넣는다: `Origin` 은 넘길 때 떼므로 여기서 본다."""
+        await request.body()  # 읽어 두면 넘길 때 다시 흐른다
+        if (await request.form()).get("how") == SHARE:
+            _need_origin(request)
+        return await flow_proxy(name, "task", request)
+
     @app.api_route(
         "/f/{name}/{path:path}",
         methods=["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"],
@@ -1175,10 +1185,20 @@ def create_app(
 
     @app.get("/api/folder")
     async def folder_size(path: str):
-        """이 컴퓨터의 폴더 (v1.71.0) → ``{name, files, bytes}`` — ``clone_folder`` 가 복사할 것과 같은 수. 못 쓰는
-        폴더면 409 와 그 문장."""
+        """이 컴퓨터의 폴더 (v1.71.0) → ``{name, path, files, bytes, repo}`` — 수는 ``clone_folder`` 가 복사할 것과 같다.
+        ``repo`` 는 git 저장소면 지금의 ``{branch, commit}``(브랜치가 없으면 "", 커밋을 읽지 못하면 null), 아니면 null.
+        못 쓰는 폴더면 409 와 그 문장."""
         folder = await _folder(path)
-        return {"name": folder.name, **await _counted(folder)}
+        shared = None
+        if (folder / ".git").is_dir():
+            branch, commit = repo.head(folder) or ("", None)
+            shared = {"branch": branch, "commit": commit}
+        return {
+            "name": folder.name,
+            "path": str(folder),
+            **await _counted(folder),
+            "repo": shared,
+        }
 
     @app.post("/api/posts")
     async def create_post(body: NewPost, request: Request):

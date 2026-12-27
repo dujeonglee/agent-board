@@ -6,6 +6,8 @@
   사건을 적을 때만 바뀐다. 여럿인 단계는 참가자마다 `"<상태> part"`(투표면 `"<상태> vote <누구에게>"` 도), 끝나면 `"<상태> send"` 하나다.
 - `files`: 글의 작업 폴더에서 시작한 건에만 한 줄 — 고른 글의 id(`source`)와, Accept 뒤 보통 글이 된 방의 id(`result`:
   NULL 이면 없다, `''` 이면 바꿀 방이 아직 남았다). 지금의 폴더는 적지 않는다 — 사건에서 계산한다(`rounds.files_at`).
+- `repos`: 저장소를 함께 쓰는 건에만 한 줄 — 저장소의 경로, 넣을 때의 브랜치(없었으면 `''`)와 커밋(`start`). 방의 브랜치 이름은
+  적지 않는다 — 사건에서 계산한다(`rounds.branch`). 한 건은 `files` 와 `repos` 가운데 많아야 하나에 있다.
 
 여러 프로세스(방의 `flow`, 인스턴스, 사람)가 같은 파일을 쓴다. 쓰기는 한 트랜잭션(`at`)에서 "지금 상태가 기대한
 것인지" 를 보고 사건(`add`)과 상태를 함께 적는다.
@@ -45,6 +47,12 @@ CREATE TABLE IF NOT EXISTS files (
   source TEXT NOT NULL,
   result TEXT
 );
+CREATE TABLE IF NOT EXISTS repos (
+  case_n INTEGER PRIMARY KEY REFERENCES cases(n),
+  path TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  start TEXT NOT NULL
+);
 """
 
 
@@ -73,9 +81,19 @@ class Ledger:
         finally:
             ledger.db.close()
 
-    def new_case(self, state: str, title: str, body: str, source: str = "") -> int:
-        """새 건. ``source`` 는 고른 글의 id — 없으면 빈 방에서 시작한다."""
+    @contextmanager
+    def writing(self) -> Iterator[None]:
+        """쓰기 한 트랜잭션 — 안에서 무엇이든 올라오면 아무것도 적지 않는다."""
         self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        self.db.execute("COMMIT")
+
+    def new_case(self, state: str, title: str, body: str, source: str = "") -> int:
+        """새 건 — :meth:`writing` 안에서만. ``source`` 는 고른 글의 id."""
         n = self.db.execute(
             "INSERT INTO cases (state, title, body, created_at) VALUES (?, ?, ?, ?)",
             (state, title, body, _now()),
@@ -84,8 +102,21 @@ class Ledger:
             self.db.execute(
                 "INSERT INTO files (case_n, source) VALUES (?, ?)", (n, source)
             )
-        self.db.execute("COMMIT")
         return n
+
+    def share(self, n: int, path: str, branch: str, start: str) -> None:
+        """새 건이 함께 쓸 저장소 — :meth:`new_case` 와 같은 트랜잭션에서."""
+        self.db.execute(
+            "INSERT INTO repos (case_n, path, branch, start) VALUES (?, ?, ?, ?)",
+            (n, path, branch, start),
+        )
+
+    def repo(self, n: int) -> dict | None:
+        """저장소를 함께 쓰는 건이면 ``{path, branch, start}``."""
+        row = self.db.execute(
+            "SELECT path, branch, start FROM repos WHERE case_n = ?", (n,)
+        ).fetchone()
+        return dict(row) if row else None
 
     def files(self, n: int) -> dict | None:
         """글에서 시작한 건이면 ``{source, result}``."""
@@ -131,18 +162,12 @@ class Ledger:
 
     @contextmanager
     def at(self, n: int, state: str) -> Iterator[None]:
-        """건이 ``state`` 에 있는 동안의 쓰기 한 트랜잭션 — 안에서 :meth:`add`. 건이 거기 없으면 `Moved`, 안에서 무엇이든
-        올라오면 아무것도 적지 않는다."""
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
+        """건이 ``state`` 에 있는 동안의 :meth:`writing` — 안에서 :meth:`add`. 건이 거기 없으면 `Moved`."""
+        with self.writing():
             case = self.case(n)
             if case is None or case["state"] != state:
                 raise Moved(case["state"] if case else "missing")
             yield
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        self.db.execute("COMMIT")
 
     def add(
         self, n: int, by: str, name: str, from_state: str, to_state: str, note: str
