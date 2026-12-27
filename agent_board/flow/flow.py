@@ -107,7 +107,7 @@ DIFF_OTHERS = (
     "`flow diff <model>` lists another model's changes, once every model has sent."
 )
 
-# ── 저장소를 함께 쓰는 건의 방이 읽는 글 전부 — 실제 모델로 잰 문장이다. 글자를 바꾸면 다시 잰다 ──
+# ── 저장소를 함께 쓰는 건의 방이 읽는 글 전부 — 바꾸면 실제 모델로 다시 잰다 ──
 PASSES_REPO = {  # `PASSES_COPY` 의 자리
     "": "When you send the task forward, the step that gets it starts from your branch; "
     "a step you send it back to keeps its own.",

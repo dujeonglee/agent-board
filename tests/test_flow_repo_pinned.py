@@ -63,8 +63,12 @@ def form() -> str:
     )[0]
 
 
-def test_the_form_asks_only_for_the_folder() -> None:
+def test_the_form_asks_for_the_folder_and_how_a_repository_is_used() -> None:
     assert form() == (
-        "<input type='text' id='from-path' aria-label='Folder path' placeholder='/Users/you/project' "
-        "style='flex:1 1 240px;min-width:0' hidden></div><div style='margin-top:6px'>"
+        "<input type='text' id='from-path' name='path' aria-label='Folder path' placeholder='/Users/you/project' "
+        "style='flex:1 1 240px;min-width:0' hidden></div>"
+        "<div id='from-how' data-flow='t' style='margin-top:6px' hidden>"
+        "<label><input type='radio' name='how' value='copy' checked> Copy it for every room</label> "
+        "<label><input type='radio' name='how' value='share'> Rooms share it — each on its own branch</label></div>"
+        "<div style='margin-top:6px'>"
     )

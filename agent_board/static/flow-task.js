@@ -1,6 +1,7 @@
 // 흐름 화면의 새 일 폼 (v1.71.0) — `Files from` 에서 고른 것의 한 줄과, 이 컴퓨터의 폴더에서 시작하기.
 // 규칙 하나: 일은 글의 폴더에서 시작한다. 폴더를 적으면 보드가 먼저 보통 글을 만들어 복사하고(POST /api/posts 의
 // `clone_folder`), 다 복사되면 그 글을 고른 폼을 보낸다 — 복사에 실패하면 일은 생기지 않는다.
+// 적은 폴더가 git 저장소면 고르는 칸이 나온다(v1.73.0): 함께 쓰기를 고르면 복사 없이 폼을 그대로 보낸다.
 // 기본 서버·모델은 새 흐름 화면과 같은 FlowPick.def().
 (function () {
   "use strict";
@@ -9,6 +10,7 @@
   const task = form.querySelector("textarea");
   const add = form.querySelector("button.primary");
   const path = document.getElementById("from-path");
+  const how = document.getElementById("from-how");
   const line = document.getElementById("from-size");
   const NOTHING = line.innerHTML; // 아무것도 고르지 않은 줄은 서버가 그렸다
   const FOLDER = "folder"; // 항목의 값 — 글의 id 에는 `l`·`o` 가 없다
@@ -46,12 +48,30 @@
     );
   }
 
+  const shares = () => choice.value === FOLDER && !how.hidden && form.elements.how.value === "share";
+
+  // 저장소를 함께 쓰기의 줄 — 보드가 커밋을 읽지 못했으면 고를 수 없다
+  function sayShared({ branch, commit }) {
+    add.disabled = !commit;
+    if (!commit) {
+      const why = "The board could not find this repository's current commit, so rooms cannot share it.";
+      return say(`${why} It may have no commits yet.`, true);
+    }
+    const from = branch ? `${branch} (${commit.slice(0, 7)})` : `commit ${commit.slice(0, 7)}`;
+    say(
+      `Nothing is copied. Each room adds its own worktree and its own branch, cut from ${from}. ` +
+        "Files you have not committed are not there. Commits land in this repository on branches named " +
+        `flow/${how.dataset.flow}-<task>-<step>-<model>. Your own checkout is not touched.`
+    );
+  }
+
   // 고른 것의 줄. 폴더면 쓸 수 있다는 답이 온 동안에만 Add task 가 켜진다
   async function show(wait) {
     const mine = ++turn;
     clearTimeout(timer);
     const folder = choice.value === FOLDER;
     path.hidden = !folder;
+    if (!folder || wait) how.hidden = true; // 다시 적는 동안에는 앞 폴더의 것이다
     add.disabled = folder;
     if (!choice.value) {
       line.className = "mute";
@@ -75,8 +95,10 @@
       if (folder && e.status === 409) why = e.message;
     }
     if (mine !== turn) return;
+    how.hidden = !(got && got.repo);
     if (!got) return say(why, folder);
     if (!folder) return say(`${amount(got)} Each step's room starts from a copy. The post itself is not changed.`);
+    if (shares()) return sayShared(got.repo);
     name = got.name;
     add.disabled = false;
     say(
@@ -86,6 +108,7 @@
   }
 
   function lock(on) {
+    how.inert = on;
     choice.disabled = path.disabled = add.disabled = task.readOnly = on;
   }
 
@@ -128,6 +151,7 @@
     e.preventDefault();
     if (add.disabled) return;
     if (!task.value.trim()) return say("Write the task first.", true);
+    if (shares()) return form.submit();
     say("Copying files… 0%");
     lock(true);
     try {
@@ -142,5 +166,6 @@
   });
   choice.addEventListener("change", () => show());
   path.addEventListener("input", () => show(true));
+  how.addEventListener("change", () => show());
   show(); // 뒤로 가기로 돌아오면 고른 것이 남아 있다
 })();

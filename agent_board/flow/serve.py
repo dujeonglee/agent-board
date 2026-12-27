@@ -40,7 +40,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from agent_board import osdep
+from agent_board import osdep, repo
 from agent_board.flow.audit import AUDITING, Audit
 from agent_board.flow.compare import Change, against, capped, changes, find, n_files
 from agent_board.flow.definition import (
@@ -68,7 +68,7 @@ from agent_board.flow.dispatch import (
 )
 from agent_board.flow.look import page
 from agent_board.flow.rounds import BALLOT, NOTE, PART, kind, voted_for
-from agent_board.flow_env import PRESETS_DIR
+from agent_board.flow_env import PRESETS_DIR, SHARE
 from agent_board.request_origin import (
     ALLOWED_HOSTS_ENV,
     allowed_hosts,
@@ -315,6 +315,20 @@ class Instance:
             if source not in [p["post_id"] for p in startable(posts)]:
                 return "That post is gone or is still being cloned. Choose another."
         return self.human("new", *([source] if source else []), note=text)
+
+    def share_task(self, text: str, path: str) -> str | None:
+        """방들이 저장소를 함께 쓰는 새 일 — ``path`` 는 사람이 적은 폴더. 쓸 수 있는 폴더인가는 복사할 때와 같은 보드의 판정이다.
+        거절이면 그 문장."""
+        ask = "/api/folder?" + urllib.parse.urlencode({"path": path})
+        try:
+            found = board(self.board, "GET", ask)
+        except Refused as e:
+            return str(e)
+        except OSError:
+            return "The board is not reachable to look at that folder."
+        if found["repo"] is None:
+            return "That folder is not a git repository."
+        return self.human("new", "repo", found["path"], note=text)
 
     def decide(self, n: int, verb: str, note: str = "", to: str = "") -> str | None:
         """사람의 결정 하나(send·accept·drop·note·pick) — 화면의 폼과 `/api/` 가 함께 쓰는 판정. 거절이면 그 문장.
@@ -608,12 +622,13 @@ class Instance:
 
 # ── 화면 ────────────────────────────────────────────────────────────────
 
-# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나, 글을 골랐거나, 열어 본 기록이 있으면 건너뛴다
+# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나, 글을 골랐거나, 열어 본 기록이 있거나, 글자를 고르는 중이면(명령을 옮겨 적는다)
+# 건너뛴다
 REFRESH = """<script>
 setInterval(function () {
   var typing = Array.prototype.some.call(document.querySelectorAll('textarea, select'), function (t) {
     return t.value || t === document.activeElement; });
-  if (!typing && !document.querySelector('details[open]')) location.reload();
+  if (!typing && !document.querySelector('details[open]') && getSelection().isCollapsed) location.reload();
 }, REFRESH_MS);
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
 
@@ -764,8 +779,12 @@ def flow_page(
         "<div class='btns' style='margin-top:6px'><label>Files from <select name='from' style='max-width:100%'>"
         f"<option value=''>Nothing — rooms start empty</option>{options}"
         "<option value='folder'>A folder on this computer…</option></select></label>"
-        "<input type='text' id='from-path' aria-label='Folder path' placeholder='/Users/you/project' "
+        "<input type='text' id='from-path' name='path' aria-label='Folder path' placeholder='/Users/you/project' "
         "style='flex:1 1 240px;min-width:0' hidden></div>"
+        # git 저장소를 적었을 때만 보인다
+        f"<div id='from-how' data-flow='{escape(s['name'])}' style='margin-top:6px' hidden>"
+        "<label><input type='radio' name='how' value='copy' checked> Copy it for every room</label> "
+        f"<label><input type='radio' name='how' value='{SHARE}'> Rooms share it — each on its own branch</label></div>"
         f"<div style='margin-top:6px'><span id='from-size' class='mute' style='font-size:13px'>{NOTHING}</span></div>"
         "<div class='btns' style='margin-top:6px'><button class='primary'>Add task</button>"
         f"{stopped}</div></form></section>"
@@ -879,6 +898,7 @@ def case_page(
         f"{entrants_line(seen['entrants'].get(str(n)))}"
         f"{files_lines(c, name, seen['steps'], posts)}"
         f"{changes_lines(n, name, base, seen, posts)}"
+        f"{repo_lines(c)}"
         f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
@@ -964,6 +984,48 @@ def files_lines(c: dict, name: str, steps: list[dict], posts: list[dict] | None)
     if result:
         lines.append(f"Result: {link(result, result['topic'])}")
     return "".join(f"<div>{line}</div>" for line in lines)
+
+
+def repo_lines(c: dict) -> str:
+    """저장소를 함께 쓰는 건 — 저장소와 시작한 곳, 방마다의 브랜치, 닫힌 뒤에는 결과의 브랜치와 사람이 할 명령."""
+    shared = c.get("repo")
+    if not shared:
+        return ""
+    where, now, start = shared["path"], shared["now"], shared["start"][:7]
+    start = f"{shared['branch']} ({start})" if shared["branch"] else f"commit {start}"
+    there = (Path(where) / ".git").is_dir()
+    lines = [
+        f"Repository: {where} · started from {start} · nothing is copied"
+        + ("" if there else " · it is not there now")
+    ]
+    lines += [
+        f"{b['who']} — branch {b['branch']}"
+        + (" · branch now" if b["branch"] == now and not c["closed"] else "")
+        for b in shared["branches"]
+    ]
+    commands = ""
+    if c["closed"]:
+        result = now if kind(c["events"][-1]) == "accept" else None
+        if result:
+            lines.append(f"Result: branch {result} in {where}")
+        commands = repo_commands(where, shared["branches"], result)
+    return "".join(f"<div>{escape(line)}</div>" for line in lines) + commands
+
+
+def repo_commands(where: str, branches: list[dict], result: str | None) -> str:
+    """닫힌 건의 저장소에 사람이 할 일 — 결과를 합치고, 나머지를 치운다. 방의 폴더가 없어진 뒤 `prune` 을 해야 git 이 그 브랜치를
+    놓아준다."""
+    git = repo.git(where)
+    rest = [b["branch"] for b in branches if b["branch"] != result]
+    clear = [
+        "# clear the rest — after the board has removed this task's rooms (the flow must be running)",
+        f"{git} worktree prune",
+        *([f"{git} branch -D {' '.join(rest)}"] if rest else []),
+    ]
+    take = ["# take the result into the branch you are on", f"{git} merge {result}"]
+    blocks = [*([take] if result else []), clear]
+    texts = ["\n".join(b) for b in blocks]
+    return "".join(f"<pre>{escape(text)}</pre>" for text in texts)
 
 
 def changes_lines(
@@ -1276,8 +1338,13 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 inst.stop()
                 self.see_other(f"{inst.base}/")
             elif path == "/task":  # 새 일 — 첫 단계의 차례가 된다(`flow new`)
-                text, source = (form.get(k, [""])[0] for k in ("task", "from"))
-                refused = inst.new_task(text, source)
+                text, source, how, path = (
+                    form.get(k, [""])[0] for k in ("task", "from", "how", "path")
+                )
+                if source == "folder" and how == SHARE:
+                    refused = inst.share_task(text, path)
+                else:
+                    refused = inst.new_task(text, source)
                 if refused is None:
                     self.see_other(f"{inst.base}/")
                 else:

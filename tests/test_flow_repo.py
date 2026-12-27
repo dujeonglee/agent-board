@@ -206,7 +206,7 @@ def test_there_is_no_post_to_compare_with(bench, project) -> None:  # noqa: F811
 
 SECTION = """## The repository
 
-This task works in the git repository at `{repo}`.
+This task works in the git repository at `{path}`.
 Your branch is `{branch}`. Make your worktree once, from your room's folder:
 
     git -C '{repo}' worktree add "$PWD/work" -b {branch} {start}
@@ -233,7 +233,9 @@ def section(bench, who: str, n: int) -> str:  # noqa: F811
 
 
 def expected(project: Path, name: str, start: str) -> str:
-    return SECTION.format(repo=project.as_posix(), branch=f"flow/t-{name}", start=start)
+    return SECTION.format(
+        path=project, repo=project.as_posix(), branch=f"flow/t-{name}", start=start
+    )
 
 
 def arrive(bench, project: Path, step: str) -> int:  # noqa: F811

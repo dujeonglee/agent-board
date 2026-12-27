@@ -119,6 +119,7 @@ AGENT_BOARD_PORT=8080 AGENT_BOARD_HOME=~/agent-board-data agent-board
 
 단계는 자유롭게 정한다. 질문으로 요구사항을 받는 첫 단계, 조건에 따라 건너뛰는 단계도 된다.
 일을 보드의 글이나 이 컴퓨터의 폴더에서 시작하면(`Files from`) 방마다 그 파일에서 무엇을 바꿨는지 건 화면에서 볼 수 있다.
+git 저장소면 복사하지 않고 방마다 자기 브랜치에서 일하게 할 수도 있다. 결과는 그 저장소의 브랜치로 남는다.
 자세한 것은 [docs/FLOW.md](docs/FLOW.md) 에 있다.
 
 ## 더 보기

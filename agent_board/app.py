@@ -48,6 +48,7 @@ from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
 from agent_board.flow.definition import MODEL, entrants, picture, room_title
 from agent_board.flow.look import page
+from agent_board.flow_env import SHARE
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
     KeepAliveManager,
@@ -869,6 +870,14 @@ def create_app(
         if name not in flows.names():
             raise HTTPException(status_code=404, detail="no such flow")
         return RedirectResponse(f"/f/{name}/")
+
+    @app.post("/f/{name}/task")
+    async def flow_task(name: str, request: Request):
+        """새 일 — 인스턴스로 넘긴다. 적은 저장소에 방들이 커밋하는 일은 사람만 넣는다: `Origin` 은 넘길 때 떼므로 여기서 본다."""
+        await request.body()  # 읽어 두면 넘길 때 다시 흐른다
+        if (await request.form()).get("how") == SHARE:
+            _need_origin(request)
+        return await flow_proxy(name, "task", request)
 
     @app.api_route(
         "/f/{name}/{path:path}",
