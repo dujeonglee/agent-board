@@ -83,7 +83,7 @@ def bench(tmp_path: Path, monkeypatch) -> Bench:
     return b
 
 
-def test_the_final_answer_of_the_run(bench: Bench) -> None:
+def test_the_command_of_the_run(bench: Bench) -> None:
     bench.cli(RESULT)
     assert bench.run() == "done"
     got = bench.got()
