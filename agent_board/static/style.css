@@ -118,6 +118,7 @@ header h1 { margin: 0; font-size: 18px; }
   border: 1px solid var(--border-2); background: var(--surface); color: var(--text); font-family: inherit;
 }
 .kf-row input { width: 72px; }
+.kf-row input[data-kind="text"] { width: 150px; }
 .kf-unit { color: var(--muted); font-size: 11px; white-space: nowrap; }
 #new-topic { flex: 0 1 320px; }
 #new input {
