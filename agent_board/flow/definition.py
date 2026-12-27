@@ -12,7 +12,10 @@
 
 흐름의 `ask`(true·false, 없으면 false)는 그 흐름의 모든 방의 노브 `ask` 다 — 방이 사람에게 물을 수 있는가(:func:`may_ask`).
 
-프리셋(초안의 시작값)은 같은 모양에서 `name`·`auditor` 와 모델 줄의 서버·모델을 뺀 것이다 — :func:`as_preset`,
+흐름의 `at_once`(서버 이름 → 1 이상의 정수, 없어도 된다)는 그 서버에서 이 흐름의 방을 동시에 몇 개까지 깨우는가다 — 적지
+않은 서버는 1(:func:`at_once`). 쓰지 않는 서버의 이름은 아무 일도 하지 않는다.
+
+프리셋(초안의 시작값)은 같은 모양에서 `name`·`auditor`·`at_once` 와 모델 줄의 서버·모델을 뺀 것이다 — :func:`as_preset`,
 :func:`preset_problem`. 보드(`presets`)와 감사가 함께 쓴다.
 
 규칙 하나: 단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다 — `to` 가 비면 바로 아래 단계 하나,
@@ -34,6 +37,7 @@ MERGE, VOTE = "merge", "vote"
 ROUNDS = 10  # 투표 바퀴의 상한(`rounds`)의 가장 큰 값이자 기본값
 AUDITOR = "auditor"  # 정의의 열쇠 — 감사 모델
 ASK = "ask"  # 정의의 열쇠이자 방의 노브 — 방이 사람에게 물을 수 있는가
+AT_ONCE = "at_once"  # 정의의 열쇠 — 서버 이름 → 이 흐름의 방이 거기서 동시에 몇 개까지
 AUDIT_SUFFIX = "-audit"  # 감사가 쓰는 프리셋의 이름 = 흐름의 이름 + 이것
 #: 판정 때 모델 줄에 채우는 서버·모델 — 프리셋에는 없다(컴퓨터마다 다르다). 고르면 초안이 보드 기본값으로 채운다
 _FILLED = {"endpoint": "preset", "model": "preset"}
@@ -51,6 +55,11 @@ def problem(flow) -> str | None:
         return "The flow name uses lowercase letters, digits and hyphens."
     if type(flow.get(ASK, False)) is not bool:
         return "The flow's ask is true or false."
+    counts = flow.get(AT_ONCE, {})
+    if not isinstance(counts, dict) or any(
+        type(n) is not int or n < 1 for n in counts.values()
+    ):
+        return "The flow's at_once is a whole number from 1 for each server."
     if AUDITOR in flow:
         auditor = flow[AUDITOR]
         if not _has_model(auditor):
@@ -146,8 +155,8 @@ def _with_lines(step, change: Callable[[dict], dict]):
 
 
 def as_preset(flow: dict) -> dict:
-    """흐름의 정의를 프리셋으로 — 이름·감사 모델과 모델 줄의 서버·모델을 뺀다."""
-    out = {k: v for k, v in flow.items() if k not in ("name", AUDITOR)}
+    """흐름의 정의를 프리셋으로 — 이름·감사 모델·서버마다의 수와 모델 줄의 서버·모델을 뺀다."""
+    out = {k: v for k, v in flow.items() if k not in ("name", AUDITOR, AT_ONCE)}
     out["steps"] = [
         _with_lines(s, lambda m: {k: v for k, v in m.items() if k not in _FILLED})
         for s in flow["steps"]
@@ -166,6 +175,11 @@ def preset_problem(name: str, raw) -> str | None:
 def may_ask(flow: dict) -> bool:
     """이 흐름의 방이 사람에게 물을 수 있는가 — 적지 않았으면 아니다."""
     return flow.get(ASK, False)
+
+
+def at_once(flow: dict, server: str) -> int:
+    """``server`` 에서 이 흐름의 방(과 감사)이 동시에 몇 개까지 일하는가 — 적지 않았으면 하나."""
+    return flow.get(AT_ONCE, {}).get(server, 1)
 
 
 def limit(step: dict) -> int:
