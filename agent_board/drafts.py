@@ -8,18 +8,17 @@
 - ``check``: 정의의 판정(``definition.problem``) → 없으면 같은 이름의 흐름(폴더). 검사 줄·초안 줄·Create 가 함께 쓴다.
 - ``create``: 검사가 None 일 때만, 흐름의 폴더와 공용 폴더(``shared/``)를 만들고 ``flow.json`` 을 옮기고 ``.draft`` 폴더를 지운다.
 - ``write_prompt``: 모델 단계 하나의 "하고자 하는 일" 을 ``writer`` 로 한 번 물어 프롬프트로 바꾼다 —
-  보드는 모델과 직접 말하지 않고 ``agent-cli run`` 을 빈 임시 폴더에서 한 번 띄운다(끝나면 그 폴더를 지운다).
+  묻는 법은 옆 실행(:func:`agent_board.side_run.run`) 하나다.
 """
 
 from __future__ import annotations
 
 import json
-import subprocess
-import tempfile
+import threading
 from pathlib import Path
 from string import Template
 
-from agent_board import osdep
+from agent_board import osdep, side_run
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE, HUMAN, destinations, problem
 from agent_board.flow_env import SHARED_DIR
@@ -146,11 +145,10 @@ def without_checked_lines(answer: str) -> str:
     return answer.strip()
 
 
-def write_prompt(config: Config, i: int) -> str:
+def write_prompt(config: Config, i: int, stop: threading.Event) -> str:
     """초안의 단계 i 의 글을 프롬프트를 쓰는 모델(``writer``)로 프롬프트로 바꾼다 → 그 글. 못 하면 `DraftProblem`.
 
-    `agent-cli run` 한 번: 빈 임시 폴더에서(읽을 것이 없다), 턴 상한, `--result-file` 의 답 원문만 읽는다.
-    `--auto-approve` 는 주지 않는다 — 확인이 필요한 명령은 묻는 사람이 없어 거절된다."""
+    읽을 것은 주지 않고, 런의 끝내는 답이 프롬프트다. ``stop`` 이 켜지면 그만둔다 — 보드가 끝날 때."""
     flow = load(config)
     steps = flow.get("steps") if flow else None
     if not isinstance(steps, list) or not 0 <= i < len(steps):
@@ -167,53 +165,20 @@ def write_prompt(config: Config, i: int) -> str:
         or not writer.get("model")
     ):
         raise DraftProblem("Choose the prompt writer's server and model first.")
-    work = Path(tempfile.mkdtemp(prefix="agent-board-prompt-"))
-    answer = work / "answer.md"
-    cmd = [
-        config.agent_cli_bin,
-        "run",
-        "--endpoint",
-        str(writer["endpoint"]),
-        "--model",
-        str(writer["model"]),
-        "--thinking",
-        "on" if writer.get("thinking") == "on" else "off",
-        "--max-turns",
-        str(WRITE_TURNS),
-        "--no-record-turns",
-        "--result-file",
-        str(answer),
-        query(flow, i),
-    ]
     try:
-        try:
-            out = subprocess.run(
-                cmd,
-                cwd=work,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                encoding=osdep.TEXT_ENCODING,
-                timeout=WRITE_S,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            raise DraftProblem(
-                f"The model did not answer in {WRITE_S} seconds."
-            ) from None
-        except OSError as e:
-            raise DraftProblem(f"agent-cli could not start: {e}") from None
-        text = (
-            without_checked_lines(answer.read_text(encoding="utf-8"))
-            if answer.is_file()
-            else ""
+        answer = side_run.run(
+            config.agent_cli_bin,
+            writer,
+            query(flow, i),
+            turns=WRITE_TURNS,
+            seconds=WRITE_S,
+            stop=stop,
+            files={},
+            writes=None,
         )
-        if not text:
-            said = (out.stderr or out.stdout).strip().splitlines()
-            tail = f": {said[-1]}" if said else ""
-            raise DraftProblem(
-                f"The model gave no prompt (agent-cli exit {out.returncode}){tail}"
-            )
-        return text
-    finally:
-        osdep.remove_tree(work)
+    except side_run.NoAnswer as e:
+        raise DraftProblem(f"The model gave no prompt: {e}.") from None
+    text = without_checked_lines(answer)
+    if not text:
+        raise DraftProblem("The model gave no prompt: the answer is empty.")
+    return text
