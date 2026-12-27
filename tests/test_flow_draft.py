@@ -352,6 +352,15 @@ def test_write_prompt_needs_text_first(client):
     assert r.json()["detail"] == "Write what the step should do first."
 
 
+def test_the_prompt_writer_may_only_write_files(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_ANSWER", "x")
+    draft_with(client)
+    client.post("/api/draft/write-prompt", json={"step": 1})
+    args = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"]
+    off = args[args.index("--tools-off") + 1]
+    assert off == "read_file,edit_file,shell,ask"
+
+
 def test_an_empty_prompt_file_is_no_prompt(client, monkeypatch):
     monkeypatch.setenv("FAKE_ANSWER", " \n")
     draft_with(client)
