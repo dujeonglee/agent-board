@@ -167,3 +167,18 @@ def test_a_stop_that_came_first_leaves_no_run(bench: Bench) -> None:
     time.sleep(0.5)
     got = bench.tmp / "got.json"  # 무엇을 적기도 전에 끝났을 수 있다
     assert not got.exists() or not pid_alive(json.loads(got.read_text())["pid"])
+
+
+def test_the_auditor_of_the_environment(bench: Bench, monkeypatch) -> None:
+    """보드의 환경이 켜 둔 감사자를 명령이 끄지 않는다."""
+    monkeypatch.setenv("AGENT_CLI_AUDITOR", "1")
+    bench.cli("Path('answer.json').write_text('{}')")
+    bench.run(writes="answer.json")
+    assert "--no-auditor" not in bench.got()["args"]
+
+
+def test_an_agent_cli_that_lists_no_tools(bench: Bench) -> None:
+    """도구의 표를 주지 않는 agent-cli 로도 런이 뜬다 — 도구가 모두 켜진 채로."""
+    bench.cli("Path('answer.json').write_text('{}')")
+    assert bench.run(writes="answer.json") == "{}"
+    assert "--tools-off" not in bench.got()["args"]
