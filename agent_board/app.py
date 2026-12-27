@@ -236,7 +236,7 @@ def build_log_config(log_file: str | Path) -> dict:
 class FlowRef(BaseModel):
     """흐름의 방의 소속(실험 기능) — 흐름 이름·단계·참가자(그 단계의 몇째 모델인가, `A`·`B`…)·건 번호.
 
-    ``since`` 는 글에서 시작한 건의 방에만 있다 — 건이 그 단계에 마지막으로 앞으로 들어온 사건(`flow.rounds.since`)."""
+    ``since`` 는 글에서 시작했거나 저장소를 함께 쓰는 건의 방에만 있다 — 건이 그 단계에 마지막으로 앞으로 들어온 사건(`flow.rounds.since`)."""
 
     name: str
     step: str
