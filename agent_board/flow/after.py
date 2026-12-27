@@ -1,4 +1,4 @@
-"""after — 사람의 결정 뒤에 흐름이 자기 스레드에서 하는 일(감사 `audit`)을 띄우고 멈추고 닫는다. 한 종류에 한 번에 하나.
+"""after — 사람의 결정 뒤에 흐름이 자기 스레드에서 하는 일(wiki 정리 `tidy`, 감사 `audit`)을 띄우고 멈추고 닫는다. 한 종류에 한 번에 하나.
 
 - 언제 도는가는 인스턴스의 바퀴(`serve.Instance.dispatch`)가 정한다: ``wants()`` 가 서버의 이름을 주고 그 서버에 자리가 있으면
   ``start()``. 도는 동안 ``server`` 가 그 이름이라, 바퀴가 방 하나처럼 자리 하나로 센다.
@@ -54,7 +54,7 @@ class After:
             self.thread.join()
 
     def close(self) -> None:
-        """인스턴스가 끝난다 — 도는 것을 끝내고, 바퀴가 그 뒤에 새로 시작하지 못하게 한다."""
+        """인스턴스가 끝난다 — 바퀴가 그 뒤에 새로 시작하지 못하게 하고, 도는 것에 멈추라고 한다. 끝나기는 :meth:`stop` 이 기다린다."""
         with self.lock:
             self.closed = True
-        self.stop()
+        self.halt.set()

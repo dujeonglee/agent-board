@@ -2,7 +2,7 @@
 
 보드는 흐름의 방(글에 `flow` 소속이 있는 방)을 띄울 때 환경에 흐름 이름·단계·참가자·건 번호(`FLOW_NAME`·
 `FLOW_STEP`·`FLOW_ENTRANT`·`FLOW_CASE`), 흐름 데이터의 뿌리(`AGENT_BOARD_FLOWS`), 흐름의 공용 폴더(`FLOW_SHARED`), PATH 맨 앞에 `flow` 명령의
-폴더를 넣는다. 엔진은 같은 이름에서 읽는다.
+폴더를 넣는다. 엔진은 같은 이름에서 읽는다. 글에 wiki 가 있으면 그 건의 메모 묶음의 이름(`AGENT_CLI_WIKI_BUNDLE`)도 넣는다.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ ENTRANT_ENV = (
 CASE_ENV = "FLOW_CASE"
 SHARED_ENV = "FLOW_SHARED"  # 흐름의 공용 폴더(절대 경로) — `<뿌리>/<이름>/shared`
 SHARED_DIR = "shared"
+BUNDLE_ENV = "AGENT_CLI_WIKI_BUNDLE"  # 그 건의 wiki 메모가 모이는 묶음의 이름(`flow.bundle`) — agent-cli 가 읽는다
 PRESETS_DIR = ".presets"  # 사용자의 흐름 프리셋 — `<뿌리>/.presets/<이름>.json` (보드가 쓰고 흐름 화면이 본다)
 SHARE = "share"  # 새 일의 폼의 `how` — 적은 저장소를 방들이 함께 쓴다(보드가 출처를 보고 인스턴스가 받는다)
 

@@ -98,6 +98,17 @@ def fake_knob_spec(monkeypatch):
     return FAKE_SPEC
 
 
+@pytest.fixture(autouse=True)
+def wiki_root(monkeypatch, tmp_path):
+    """이 시험의 wiki 들 — 사용자의 `~/.agent-cli/wikis` 를 읽지도 쓰지도 않게 한다. 폴더는 만들지 않는다. 시험이 띄우는
+    프로세스에는 닿지 않는다 — wiki 를 쓰는 흐름의 인스턴스를 띄우는 시험은 `HOME` 도 바꾼다."""
+    from agent_board import wikis
+
+    root = tmp_path / "home" / ".agent-cli" / "wikis"
+    monkeypatch.setattr(wikis, "root", lambda: root)
+    return root
+
+
 @pytest.fixture
 def agent_cli_config(monkeypatch, tmp_path):
     """교차 저장소 계약용 — agent-cli 의 설정 모듈이 ``tmp_path`` 의 config.json·models.json 을

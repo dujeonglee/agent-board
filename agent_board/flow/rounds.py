@@ -11,28 +11,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from agent_board.flow.definition import HUMAN, VOTE, entrants, from_party, limit
+from agent_board.flow.ledger import kind, picked
 
 NOTE, PART, BALLOT = "note", "part", "vote"  # 건을 움직이지 않는 사건의 종류
-
-
-def kind(event: dict) -> str:
-    """사건의 종류 — `send`·`accept`·`drop`·`note`·`part`·`vote`."""
-    return event["name"].split(" ")[1]
 
 
 def voted_for(event: dict) -> str:
     """표 하나가 누구에게 갔는가 — 엔진이 사건의 이름 끝에 적은 참가자."""
     return event["name"].split(" ")[2]
-
-
-PICKED = "Picked: "  # 사람이 고른 `send` 사건의 글의 첫머리 — 뒤에 참가자의 이름
-
-
-def picked(event: dict) -> str | None:
-    """방문을 끝낸 사건이 사람의 `pick` 이면 고른 참가자 — 첫 줄은 엔진이 적은 것이다."""
-    if event["by"] != HUMAN or kind(event) != "send":
-        return None
-    return event["note"].splitlines()[0].removeprefix(PICKED).rstrip(".")
 
 
 def moved(event: dict) -> bool:

@@ -162,7 +162,7 @@ def test_modify_restarts_the_rooms_whose_tools_differ(
     assert r.json() == {"url": f"/f/t/?saved={int(down)}"}
     assert _on_disk(bench) == new
     assert stops == ([(room, "m")] if down else [])
-    after = {"thinking": "off", "tools_off": ",".join(off)} if down else {}
+    after = {"thinking": "off", "tools_off": ",".join(off), "wiki": ""} if down else {}
     assert store.get(room).knobs == {"model": "m", **stored, **after}
 
 

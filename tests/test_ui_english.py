@@ -69,6 +69,7 @@ def _hangul_lines(lines: list[str]) -> list[str]:
         ("admin.html", strip_html_comments),
         ("app.js", strip_js_comments),
         ("admin.js", strip_js_comments),
+        ("wiki.js", strip_js_comments),
         ("style.css", strip_js_comments),
     ],
 )

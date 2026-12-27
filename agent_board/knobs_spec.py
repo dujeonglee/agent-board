@@ -104,7 +104,7 @@ def validate(spec, knobs: dict | None) -> dict:
 
     빈 값(None·"")은 "기본값" 이라 키를 뺀다 — 목록(``list``, 쉼표로 이은 이름들)만은 "" 가 "하나도 없음" 이라 남긴다
     (빼면 보드의 환경 변수가 정한다). 표에 없는 이름, 선택지 밖의
-    값(목록의 ``mcp__…`` 는 표가 모르는 이름이라 받는다), 숫자가 아니거나 표의 범위(``min``·``max``·``off``) 밖인 숫자·기간 노브는 ``ValueError`` —
+    값(목록의 ``mcp__…`` 는 표가 모르는 이름이라 받는다), 표의 모양(``pattern``)과 다른 글, 숫자가 아니거나 표의 범위(``min``·``max``·``off``) 밖인 숫자·기간 노브는 ``ValueError`` —
     서버가 400 으로 돌려준다. agent-cli 는 범위 밖의 값을 거절하므로(≥ 10.194.0), 여기서
     받으면 만들어지고도 뜨지 못하는 글이 된다."""
     table = by_name(spec)
@@ -148,7 +148,10 @@ def validate(spec, knobs: dict | None) -> dict:
                     raise ValueError(f"{name}: unknown tool '{n}'")
             out[name] = ",".join(names)
         else:  # text
-            out[name] = str(value).strip()
+            v = str(value).strip()
+            if k.get("pattern") and not re.fullmatch(k["pattern"], v):
+                raise ValueError(f"{name}: {v!r} does not match {k['pattern']}")
+            out[name] = v
     return out
 
 

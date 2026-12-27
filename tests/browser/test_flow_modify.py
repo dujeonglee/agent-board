@@ -68,7 +68,7 @@ def test_review_and_save_change_the_flow_and_the_room(board, browser):
     page = _open(board, browser)
     steps = page.locator("#modify .step")
     assert steps.count() == 2
-    assert page.locator("#modify input[type=text]").count() == 0  # 이름 칸이 없다
+    assert page.locator("#modify .step input[type=text]").count() == 0  # 이름 칸이 없다
     assert steps.first.locator("select option").all_inner_texts() == ["home · m"]
     assert steps.nth(1).inner_text().endswith("Nothing to change.")
     page.fill("textarea[data-k='prompt']", "Write it again.")
@@ -97,6 +97,7 @@ def test_review_and_save_change_the_flow_and_the_room(board, browser):
         "model": "m",
         "thinking": "on",
         "tools_off": "",
+        "wiki": "",
     }
     step_md = (board.cfg.workspace_for(post) / "STEP.md").read_text()
     assert step_md.startswith("Write it again.")
