@@ -58,26 +58,37 @@ def run(
             for name, text in files.items():
                 (work / name).parent.mkdir(exist_ok=True)
                 (work / name).write_text(text, encoding="utf-8", newline="\n")
-            with log.open("wb") as out:
-                child = subprocess.Popen(
-                    cmd,
-                    cwd=work,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    **osdep.group_popen_kwargs(),
-                )
         except OSError as e:
             raise NoAnswer(f"agent-cli could not start: {e}") from None
-        _wait(child, seconds, stop)
+        code, tail = _child(cmd, work, log, seconds, stop)
         if answer.is_file():
             return answer.read_text(encoding="utf-8", errors="replace")
-        said = log.read_text(encoding=osdep.TEXT_ENCODING, errors="replace")
-        lines = said.strip().splitlines()
-        tail = f": {lines[-1].strip()}" if lines else ""
-        raise NoAnswer(f"there is no answer (agent-cli exit {child.returncode}{tail})")
+        tail = f": {tail}" if tail else ""
+        raise NoAnswer(f"there is no answer (agent-cli exit {code}{tail})")
     finally:
         osdep.remove_tree(place)
+
+
+def _child(
+    cmd: list[str], work: Path, log: Path, seconds: float, stop: threading.Event
+) -> tuple[int, str]:
+    """``work`` 에서 돌려 끝까지 기다린다 → (종료 코드, 출력의 마지막 줄)."""
+    try:
+        with log.open("wb") as out:
+            child = subprocess.Popen(
+                cmd,
+                cwd=work,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                **osdep.group_popen_kwargs(),
+            )
+    except OSError as e:
+        raise NoAnswer(f"agent-cli could not start: {e}") from None
+    _wait(child, seconds, stop)
+    said = log.read_text(encoding=osdep.TEXT_ENCODING, errors="replace")
+    lines = said.strip().splitlines()
+    return child.returncode, lines[-1].strip() if lines else ""
 
 
 def _wait(child: subprocess.Popen, seconds: float, stop: threading.Event) -> None:
