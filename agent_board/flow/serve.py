@@ -492,14 +492,9 @@ class Instance:
         current = now_at[0][:2] if now_at else None
         # 서버마다 `at_once` 까지 — 감사도 그 하나다. 방보다 먼저 본다: 뒤에 보면 일이 이어지는 동안 방이 늘 그 서버를 먼저 잡는다
         servers = Counter(models[s][e]["endpoint"] for _n, s, e in busy)
-        auditor = self.audit.auditor()
-        if (
-            auditor
-            and not self.audit.server
-            and servers[auditor["endpoint"]] < at_once(view, auditor["endpoint"])
-            and self.audit.due()
-        ):
-            self.audit.start(auditor)
+        server = "" if self.audit.server else self.audit.wants()
+        if server and servers[server] < at_once(view, server):
+            self.audit.start()
         servers[self.audit.server] += 1
         said = []
         for key in ready:
