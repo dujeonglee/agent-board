@@ -2,11 +2,11 @@
 
 - **흐름의 목록 = 폴더**: 이름 규칙에 맞는 ``<data_dir>/flows/<이름>/`` 에 ``flow.json`` 이 있으면 흐름이다(v1.58.0) —
   그래서 ``.draft``·``.trash`` 는 저절로 빠진다. 보드는 흐름을 저장하지 않는다.
-- **인스턴스**: 흐름마다 ``python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>``.
+- **인스턴스**: 흐름마다 ``python -m agent_board.flow serve <이름> --port 0 --board URL --base-path /f/<이름>``.
   방처럼 별도 세션의 프로세스라 보드가 내려가도 계속 돈다. 인스턴스가 흐름 폴더에 쓰는 ``serve.json``
   ``{pid, port}`` 이 방의 ``web.json`` 자리다 — 보드가 다시 뜨면 살아 있는 것을 그대로 잇는다.
-  포트는 방과 같은 함수(:func:`instances.pick_free_port`)로, 살아 있음은 같은 함수(:func:`instances.pid_alive`)로
-  본다. 죽은 인스턴스는 보드가 뜰 때, ``/f/<이름>/…`` 요청이 올 때, 목록을 그릴 때 다시 띄운다 — 한 흐름에
+  포트는 인스턴스가 OS 에서 받아 적는다 — 보드가 골라 주면 인스턴스가 잡기 전에 남이 잡을 수 있다. 살아 있음은 방과
+  같은 함수(:func:`instances.pid_alive`)로 본다. 죽은 인스턴스는 보드가 뜰 때, ``/f/<이름>/…`` 요청이 올 때, 목록을 그릴 때 다시 띄운다 — 한 흐름에
   둘이 동시에 뜨지 않게 흐름마다 잠금 하나.
 - **목록의 한 줄**(``GET /api/flows``): 인스턴스의 ``/api/state`` 를 읽어 만든다(저장하지 않는다).
 
@@ -103,9 +103,8 @@ class Flows:
                 "The board does not know its own address to give the flow."
             )
         folder = self.folder(name)
-        port = instances.pick_free_port(self.config.port_min, self.config.port_max)
         cmd = [sys.executable, "-m", "agent_board.flow", "serve", name]
-        cmd += ["--port", str(port), "--board", self.config.self_url]
+        cmd += ["--port", "0", "--board", self.config.self_url]
         cmd += ["--base-path", f"/f/{name}"]
         with (folder / "serve.log").open("a", encoding="utf-8", newline="\n") as log:
             proc = subprocess.Popen(

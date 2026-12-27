@@ -270,8 +270,9 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 ## 흐름 인스턴스
 
-흐름 하나 = 프로세스 하나(`python -m agent_board.flow serve <이름> --port N --board URL --base-path /f/<이름>`).
+흐름 하나 = 프로세스 하나(`python -m agent_board.flow serve <이름> --port 0 --board URL --base-path /f/<이름>`).
 보드가 띄우고, 방처럼 별도 세션이라 보드가 내려가도 돈다. 흐름 폴더의 `serve.json` `{pid, port}` 으로 보드가 잇는다.
+포트는 인스턴스가 OS 에서 받아(`--port 0`) 듣기 시작한 뒤에 적는다 — 방의 포트 범위와 상관없다.
 
 **인스턴스는 방의 loopback 포트로 직접 말하고, 보드에는 보드의 일만 묻는다**(v1.58.1). 보드에는 글 목록·방 만들기·
 띄우기·지우기를, 방에는 그 포트(글 목록의 `port`)로 준비 확인(`GET /api/health`)·깨우기(`POST /api/input`)·

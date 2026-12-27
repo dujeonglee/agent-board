@@ -15,6 +15,7 @@ import sys
 import time
 from collections.abc import Iterator
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from test_app import FakeKeepalive, FakeOrch, _registry
@@ -23,7 +24,7 @@ from test_flow_engine import Bench
 from agent_board import instances, osdep
 from agent_board.app import create_app
 from agent_board.config import Config
-from agent_board.flows import FlowProblem, Flows
+from agent_board.flows import Flows
 from agent_board.store import Store
 
 BOARD_URL = "http://localhost"
@@ -284,8 +285,10 @@ def taken(monkeypatch) -> Iterator[int]:
 
 
 def test_a_port_someone_took_first_does_not_stop_the_instance(tmp_path, bench, taken):
-    with pytest.raises(FlowProblem, match="Address already in use"):
-        Flows(_config(tmp_path)).spawn("t")
+    got = Flows(_config(tmp_path)).spawn("t")
+    assert got["port"] != taken
+    page = httpx.get(f"http://127.0.0.1:{got['port']}/api/state")
+    assert page.json()["name"] == "t"
 
 
 def test_the_address_a_dead_instance_left_is_not_used(tmp_path, bench, taken):
@@ -294,5 +297,6 @@ def test_the_address_a_dead_instance_left_is_not_used(tmp_path, bench, taken):
     gone.wait()
     old = {"pid": gone.pid, "port": taken}
     (bench.dir / "serve.json").write_text(json.dumps(old), encoding="utf-8")
-    with pytest.raises(FlowProblem, match="Address already in use"):
-        asyncio.run(Flows(_config(tmp_path)).ensure("t"))
+    got = asyncio.run(Flows(_config(tmp_path)).ensure("t"))
+    assert got == json.loads((bench.dir / "serve.json").read_text(encoding="utf-8"))
+    assert got["pid"] != gone.pid and got["port"] != taken
