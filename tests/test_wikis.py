@@ -149,7 +149,8 @@ def tidying(board, shop, side):  # noqa: F811
     (shop / "wiki.json").write_text(json.dumps(WITH))
     cfg = dataclasses.replace(cfg, agent_cli_bin=str(side.tmp / "agent-cli"))
     app = create_app(cfg, store=store, orchestrator=FakeOrch(), keepalive=FakeKeepalive())  # fmt: skip
-    return side, TestClient(app, base_url="http://localhost")
+    yield side, TestClient(app, base_url="http://localhost")
+    (side.tmp / "go").touch()  # 실패한 시험의 정리도 끝난다
 
 
 def _until_done(c: TestClient) -> str:

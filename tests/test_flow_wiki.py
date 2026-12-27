@@ -311,8 +311,8 @@ def test_a_room_that_may_still_write_keeps_its_bundle_open(lab, monkeypatch) -> 
         return got
 
     monkeypatch.setattr(lab.inst, "engine", closed_just_after)
-    lab.lap()
-    assert not (place / "decisions.md").exists() and lab.runs() == []
+    assert "Tidying" not in lab.lap()
+    assert not (place / "decisions.md").exists()
     assert lab.lap() == "Tidying the wiki…"
     assert (place / "decisions.md").exists() and lab.board.created == []
     lab.started(1)

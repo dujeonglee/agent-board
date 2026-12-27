@@ -9,8 +9,10 @@ from test_flow_engine import FLOW
 from test_flow_modify import (  # noqa: F401
     ORIGIN,
     _on_disk,
+    _room,
     bench,
     board,
+    stops,
 )
 
 from agent_board import knobs_spec
@@ -33,11 +35,21 @@ def test_a_preset_does_not_keep_the_wiki() -> None:
     assert as_preset({**copy.deepcopy(FLOW), **WIKI}).keys() == {"rules", "steps"}
 
 
-def test_modify_takes_the_wiki_and_takes_it_away(board, bench) -> None:  # noqa: F811
-    _cfg, _store, c = board
-    for new in ({**FLOW, **WIKI}, FLOW):
+def test_modify_restarts_the_rooms_only_when_the_wiki_changes(board, bench, stops) -> None:  # noqa: F811  # fmt: skip
+    cfg, store, c = board
+    n = bench.new()
+    knobs = {"model": "m", "thinking": "off"}
+    room = _room(store, cfg, flow="t", step="write", case=n, knobs=knobs)
+    for new, restart in (
+        ({**FLOW, "wiki": "shop"}, [f"#{n} write"]),
+        ({**FLOW, **WIKI}, []),  # 정리만 껐다
+        (FLOW, [f"#{n} write"]),
+    ):
+        got = c.post("/api/flows/t/preview", json=new).json()
+        assert got == {"problem": None, "restart": restart}
         r = c.post("/f/t/modify", json=new, headers=ORIGIN)
         assert r.status_code == 200 and _on_disk(bench) == new
+        assert store.get(room).knobs["wiki"] == new.get("wiki", "")
 
 
 def test_a_text_knob_fits_its_pattern() -> None:
