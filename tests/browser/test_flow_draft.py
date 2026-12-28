@@ -332,8 +332,10 @@ def test_the_last_step_closes_the_task_when_you_do_not(board, browser):
     assert "closes the task" in last.inner_text()
     assert last.locator("[data-who]").count() == 0
     assert _wait(
-        lambda: [(s["name"], s["by"]) for s in _saved(board)["steps"]]
-        == [("write", "model"), ("check", "model")]
+        lambda: (
+            [(s["name"], s["by"]) for s in _saved(board)["steps"]]
+            == [("write", "model"), ("check", "model")]
+        )
     )
     assert _wait(lambda: not page.locator("#create").is_disabled())
     page.check("[data-you-close]")
