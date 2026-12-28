@@ -67,8 +67,7 @@ def test_a_new_draft_starts_with_a_model_step_and_your_step(board, browser):
         ],
     }
     assert (
-        page.locator(".step").nth(1).locator(".chip.you").inner_text()
-        == "You · always last"
+        page.locator(".step").nth(1).locator(".chip.you").inner_text() == "You · last"
     )
     # 검사의 한 문장은 저장의 답으로 온다 — 답이 닿을 때까지
     assert _wait(lambda: page.locator("#check").inner_text() == "Name the flow.")
@@ -314,6 +313,32 @@ def test_my_preset_can_be_deleted_from_the_start_screen(board, browser):
     row.locator("button[data-act='delete-preset']").click()
     assert _wait(lambda: page.locator(".preset", has_text="mine").count() == 0)
     assert not (board.cfg.flows_root / ".presets" / "mine.json").exists()
+
+
+# ── 누가 닫는가 (v1.79.0) ──
+
+
+def test_the_last_step_closes_the_task_when_you_do_not(board, browser):
+    page = _open(board, browser)
+    page.fill("input[data-f='name']", "look")
+    page.fill("input[data-s='0'][data-k='name']", "write")
+    page.fill("textarea[data-s='0'][data-k='prompt']", "Write it.")
+    page.click("button[data-act='add']")
+    page.fill("input[data-s='1'][data-k='name']", "check")
+    page.fill("textarea[data-s='1'][data-k='prompt']", "Check it.")
+    assert page.locator("[data-you-close]").is_checked()
+    page.uncheck("[data-you-close]")
+    last = page.locator("#draft .step").last
+    assert "closes the task" in last.inner_text()
+    assert last.locator("[data-who]").count() == 0
+    assert _wait(
+        lambda: [(s["name"], s["by"]) for s in _saved(board)["steps"]]
+        == [("write", "model"), ("check", "model")]
+    )
+    assert _wait(lambda: not page.locator("#create").is_disabled())
+    page.check("[data-you-close]")
+    assert _wait(lambda: _saved(board)["steps"][-1]["by"] == "human")
+    assert "You · last" in page.locator("#draft .step").last.inner_text()
 
 
 # ── 모델이 여럿인 단계 (v1.65.0) ──
