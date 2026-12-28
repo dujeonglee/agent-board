@@ -6,7 +6,7 @@
 - 건의 상태 = 단계 이름 또는 `closed`. 새 건은 첫 단계의 차례다.
 - 명령: `new [<post>] FILE`(사람만, 새 건 — 글을 주면 방은 그 글의 작업 폴더의 복사본에서 시작한다. `new repo <folder> FILE` 이면
   방마다 그 git 저장소의 worktree 와 브랜치를 갖는다), `send [<step>] FILE`(그 단계의 차례인 쪽 — 모델 단계의 방 또는 사람 단계의 사람),
-  `accept`(사람만, 마지막 단계에서, 건을 닫는다), `drop FILE`(사람만, 어느 상태에서든, 건을 닫는다),
+  `accept [FILE]`(마지막 단계의 차례인 쪽, 건을 닫는다 — 모델이면 글을 주고, 사람은 주지 않는다), `drop FILE`(사람만, 어느 상태에서든, 건을 닫는다),
   `note FILE`(사람만, 닫히지 않은 건에 의견 하나 — 건은 그 자리에 있다).
 - 사건 하나 = 명령 하나: `"<상태> send|accept|drop|note"`, 누가(단계 이름 또는 `human`), 어디서 어디로, 글.
 - 모델이 여럿인 단계에서는 참가자의 `send` 가 `"<상태> part"` 를 적는다(누가 = `<단계>/<참가자>`). 머지(`ends: "merge"`)는
@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from string import Template
 
-from agent_board import osdep, repo
+from agent_board import osdep, repo, wikis
 from agent_board.flow.compare import against, capped, changes, find
 from agent_board.flow.definition import (
     AT_ONCE,
@@ -40,6 +40,8 @@ from agent_board.flow.definition import (
     MERGE,
     MODEL,
     VOTE,
+    WIKI,
+    closes,
     destinations,
     entrants,
     limit,
@@ -90,13 +92,19 @@ FOLDER_COPY = (
     "Work on the files here."
 )
 PASSES = "Other than that, only what you send with `flow send` passes between steps."
-PASSES_COPY = {  # 단계의 끝내는 법(모델이 하나면 "") → 문장
+PASSES_COPY = {  # 단계의 끝내는 법(모델이 하나면 "", 건을 닫는 단계면 CLOSED) → 문장
+    CLOSED: "When you close the task, this folder as you leave it is its result; "
+    "a step you send it back to keeps its own folder.",
     "": "When you send the task forward, the step that gets it starts from a copy of this folder "
     "as you leave it; a step you send it back to keeps its own folder.",
     VOTE: "The step after this one starts from a copy of the folder of the result that is chosen.",
     MERGE: "Changes you make here stay here: other than the shared folder, "
     "only what you send with `flow send` passes on.",
 }
+# 흐름에 wiki 가 있을 때만 한 줄 더 — `$wiki` 는 그 폴더의 자리
+WIKI_FOLDER = Template(
+    "$wiki is the wiki's folder. It is not the flow's shared folder."
+)
 # 글에서 시작한 건의 방에만 한 줄 더 — 다른 모델의 것은 투표에서만 볼 때가 있다(머지는 모두 보내면 건이 떠난다)
 DIFF = (
     "`flow diff` lists what this folder changes from the files the task started with."
@@ -107,6 +115,8 @@ DIFF_OTHERS = (
 
 # ── 저장소를 함께 쓰는 건의 방이 읽는 글 전부 — 바꾸면 실제 모델로 다시 잰다 ──
 PASSES_REPO = {  # `PASSES_COPY` 의 자리
+    CLOSED: "When you close the task, your branch is its result; "
+    "a step you send it back to keeps its own.",
     "": "When you send the task forward, the step that gets it starts from your branch; "
     "a step you send it back to keeps its own.",
     VOTE: "The step after this one starts from the branch of the result that is chosen.",
@@ -189,8 +199,16 @@ def goes(state: str) -> list[str]:
 
 
 def usage(state: str) -> str:
-    """그 단계의 `send` 의 모양 — 곳이 여럿이면 곳을 적는다."""
-    return "flow send <step> FILE" if len(goes(state)) > 1 else "flow send FILE"
+    """그 모델 단계를 끝내는 명령의 모양 — 곳이 여럿이면 곳을 적는다. 건을 닫는 단계면 닫는 명령이 앞이다."""
+    send = "flow send <step> FILE" if len(goes(state)) > 1 else "flow send FILE"
+    if not closes(STEPS, INDEX[state]):
+        return send
+    return f"{accept_usage(state)} or {send}" if goes(state) else accept_usage(state)
+
+
+def accept_usage(state: str) -> str:
+    """마지막 단계 ``state`` 가 건을 닫는 명령의 모양."""
+    return "flow accept FILE" if closes(STEPS, INDEX[state]) else "flow accept"
 
 
 def body_of(path: str) -> str:
@@ -345,18 +363,23 @@ def case_on_turn() -> dict:
     return case
 
 
+def branch_ready(case: dict) -> None:
+    """저장소를 함께 쓰는 건의 방은 자기 브랜치가 있어야 건을 넘기거나 닫는다 — 없으면 다음 방이 갈라질 곳도, 결과도 없다."""
+    shared = LEDGER.repo(case["n"]) if MODELS else None
+    if shared:
+        mine = my_branch(case["n"], ENTRANT or next(iter(MODELS)))
+        if repo.commit_of(Path(shared["path"]), mine) is None:
+            die(NO_BRANCH.substitute(branch=mine, repo=shared["path"]))
+
+
 def cmd_send(args: list[str]) -> None:
     """Send this case on to one of the step's destinations, with what was done or why."""
     case = case_on_turn()
     state = case["state"]
-    shared = LEDGER.repo(case["n"]) if MODELS else None
-    if shared:  # 없는 브랜치를 넘기면 다음 방이 갈라질 곳이 없다
-        mine = my_branch(case["n"], ENTRANT or next(iter(MODELS)))
-        if repo.commit_of(Path(shared["path"]), mine) is None:
-            die(NO_BRANCH.substitute(branch=mine, repo=shared["path"]))
+    branch_ready(case)
     places = goes(state)
     if not places:
-        die(f"{state} is the last step: accept the task or drop it")
+        die(f"{state} is the last step: close the task with {accept_usage(state)}")
     if len(args) == 2:
         to, file = args
     elif len(args) == 1 and len(places) == 1:
@@ -421,22 +444,23 @@ def cmd_pick(args: list[str]) -> None:
 
 
 def cmd_accept(args: list[str]) -> None:
-    """Accept the task at the last step (human only) — it closes."""
+    """Accept the task at the last step — it closes. A model step gives FILE: what was done; a person gives nothing."""
     case = case_now()
-    if ACTOR != HUMAN:
-        die("only a person accepts a task (FLOW_STEP=human)")
-    if args:
-        die("usage: flow accept")
     if case["state"] != LAST:
         die(
             f"case #{case['n']} is at {case['state']}; only the last step ({LAST}) accepts"
         )
+    case_on_turn()
     n, state = case["n"], case["state"]
+    if len(args) != (1 if MODELS else 0):
+        die(f"usage: {accept_usage(state)}")
+    branch_ready(case)
+    note = body_of(args[0]) if args else "Accepted."
     with writing(case):
+        LEDGER.add(n, ACTOR, f"{state} accept", state, CLOSED, note)
         # 지금의 폴더인 방이 있으면 결과로 남긴다 — 보통 글로 바꾸는 것은 인스턴스의 바퀴다(`flow result`)
         if LEDGER.files(n) and files_at(ORDER, LEDGER.events(n)):
             LEDGER.set_result(n, "")
-        LEDGER.add(n, ACTOR, f"{state} accept", state, CLOSED, "Accepted.")
     print(f"case #{n}: {state} accept — now {CLOSED}")
 
 
@@ -719,11 +743,16 @@ def cmd_step_text(_args) -> None:
     ends = STEP[ACTOR].get("ends", "")
     copied = CASE is not None and LEDGER.files(CASE) is not None
     shared = None if CASE is None else LEDGER.repo(CASE)
-    folder, passes = FOLDER, PASSES_REPO[ends] if shared else PASSES
+    closing = closes(STEPS, INDEX[ACTOR])
+    how = CLOSED if closing else ends
+    folder, passes = FOLDER, PASSES_REPO[how] if shared else PASSES
     if copied:
-        passes = PASSES_COPY[ends]
+        passes = PASSES_COPY[how]
         others = f" {DIFF_OTHERS}" if ends == VOTE else ""
         folder = f"{FOLDER_COPY}\n- {DIFF}{others}"
+    if WIKI in FLOW:
+        wiki = WIKI_FOLDER.substitute(wiki=wikis.root() / FLOW[WIKI])
+        passes = f"{wiki}\n- {passes}"
     places = goes(ACTOR)
     head = "the task then goes to"
     if ends == VOTE:
@@ -738,6 +767,8 @@ def cmd_step_text(_args) -> None:
         rows = f"| `flow send FILE` | {places[0]}{when} |"
     else:
         rows = "\n".join(f"| `flow send {p} FILE` | {p} |" for p in places)
+    if closing:
+        rows = f"| `{accept_usage(ACTOR)}` | the task closes |\n{rows}".rstrip()
     angle = str(line().get("angle") or "").strip()
     parts = [
         STEP[ACTOR]["prompt"].strip(),
@@ -923,7 +954,7 @@ def main() -> None:
     for name, (_f, _n, use) in READERS.items():
         print(f"  flow {name} {use}".rstrip(), file=sys.stderr)
     print(
-        "  flow new [<post> | repo <folder>] FILE | send [<step>] FILE | vote <model> FILE | pick <model> | accept | drop FILE | note FILE",
+        "  flow new [<post> | repo <folder>] FILE | send [<step>] FILE | vote <model> FILE | pick <model> | accept [FILE] | drop FILE | note FILE",
         file=sys.stderr,
     )
     print(

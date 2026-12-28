@@ -48,6 +48,7 @@ from agent_board.flow.definition import (
     FLOW_FILE,
     HUMAN,
     at_once,
+    closes,
     entrants,
     from_party,
     party,
@@ -730,6 +731,14 @@ def done_by(step: dict) -> str:
     return f"{m['endpoint']} · {m['model']}"
 
 
+def leads_to(steps: list[dict], i: int) -> str:
+    """단계 i 의 뒤 — 갈 곳, 건을 닫는 단계면 그것도(고치기 화면의 같은 말은 flow-modify.js)."""
+    to = ", ".join(steps[i]["to"])
+    if closes(steps, i):
+        return f"sends to {to}, or closes the task" if to else "closes the task"
+    return f"sends to {to or 'the end'}"
+
+
 def models_list(step: dict) -> str:
     """모델이 여럿인 단계의 참가자 줄들 — 이름, 서버·모델, 관점."""
     if len(step["models"]) < 2:
@@ -842,7 +851,7 @@ def flow_page(
     cols += f"<div class='col'><h2>done</h2><ul>{items(s['done'], {})}</ul></div>"
     notes = "".join(
         f"<div class='note'><b>{i}. {escape(st['name'])}</b> <span class='mute'>"
-        f"{escape(done_by(st))} · sends to {escape(', '.join(st['to']) or 'the end')}</span>"
+        f"{escape(done_by(st))} · {escape(leads_to(s['steps'], i - 1))}</span>"
         + models_list(st)
         + (f"<pre>{escape(st['prompt'])}</pre>" if st["prompt"] else "")
         + "</div>"

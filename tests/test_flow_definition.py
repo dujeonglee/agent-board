@@ -54,9 +54,10 @@ def test_the_test_flow_has_no_problem() -> None:
             flow_with(
                 s4_by="model",
                 s4_prompt="p",
-                s4_models=[{"endpoint": "e", "model": "m"}],
+                s4_models=[{"endpoint": "e", "model": "m"}] * 2,
+                s4_ends="merge",
             ),
-            "The last step is done by you.",
+            "Step 4 (you) closes the task, so it has one model.",
         ),
         (flow_with(s2_prompt=" "), "Step 2 (review) needs a prompt."),
         (
