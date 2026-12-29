@@ -87,7 +87,7 @@ def problem(flow) -> str | None:
             )
     steps = flow["steps"]
     if len(steps) < 2:
-        return "A flow has a model step and your step at least."
+        return "A flow has at least two steps."
     seen: set[str] = set()
     for i, s in enumerate(steps):
         n = i + 1

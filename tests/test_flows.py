@@ -127,7 +127,7 @@ def test_the_row_counts_open_tasks_and_human_turns(tmp_path, bench):
 def test_a_broken_flow_json_says_why_on_the_row(tmp_path, bench):
     (bench.dir / "flow.json").write_text('{"name": "t", "steps": []}', encoding="utf-8")
     (row,) = TestClient(_app(tmp_path), base_url=BOARD_URL).get("/api/flows").json()
-    assert "A flow has a model step and your step at least." in row["problem"]
+    assert "A flow has at least two steps." in row["problem"]
 
 
 def test_boot_spawns_a_dead_instance_and_adopts_a_live_one(tmp_path, bench):

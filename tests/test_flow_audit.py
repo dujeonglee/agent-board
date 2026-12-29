@@ -321,7 +321,7 @@ def test_a_good_answer_becomes_the_preset(lab: Audited) -> None:
         ({"rules": ""}, "The flow file is not a flow definition"),
         (
             {**ANSWER, "steps": ANSWER["steps"][:1]},
-            "A flow has a model step and your step at least",
+            "A flow has at least two steps",
         ),
         (None, "there is no answer (agent-cli exit 1: no model answered)"),
     ],

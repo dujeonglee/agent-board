@@ -38,7 +38,7 @@ def test_the_test_flow_has_no_problem() -> None:
         ),
         (
             {"name": "t", "steps": [FLOW["steps"][0]]},
-            "A flow has a model step and your step at least.",
+            "A flow has at least two steps.",
         ),
         (flow_with(s2_name=""), "Step 2 needs a name."),
         (
