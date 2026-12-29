@@ -23,8 +23,9 @@
 프리셋(초안의 시작값)은 같은 모양에서 `name`·`auditor`·`at_once`·`wiki`·`tidy` 와 모델 줄의 서버·모델을 뺀 것이다 — :func:`as_preset`,
 :func:`preset_problem`. 보드(`presets`)와 감사가 함께 쓴다.
 
-규칙 하나: 단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다 — `to` 가 비면 바로 아래 단계 하나,
-마지막 단계의 빈 `to` 는 "보낼 곳 없음"(사람이 Accept 로 닫는다).
+규칙 하나: 단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다 — `to` 가 비면 바로 아래 단계 하나. 마지막 단계는
+건을 닫는다: 사람이면 화면의 Accept, 모델이면 그 방의 `flow accept FILE`(:func:`closes`, 모델은 하나). 그 `to` 는 되돌릴 곳이고
+비면 없다.
 """
 
 from __future__ import annotations
@@ -86,7 +87,7 @@ def problem(flow) -> str | None:
             )
     steps = flow["steps"]
     if len(steps) < 2:
-        return "A flow has a model step and your step at least."
+        return "A flow has at least two steps."
     seen: set[str] = set()
     for i, s in enumerate(steps):
         n = i + 1
@@ -106,14 +107,14 @@ def problem(flow) -> str | None:
             return f"Step {n} ({sname}) is done by a model or by you."
         if i == 0 and s["by"] != MODEL:
             return "The first step is done by a model."
-        if i == len(steps) - 1 and s["by"] != HUMAN:
-            return "The last step is done by you."
         if s["by"] == MODEL:
             if not str(s.get("prompt", "")).strip():
                 return f"Step {n} ({sname}) needs a prompt."
             why = _models_problem(s)
             if why:
                 return f"Step {n} ({sname}) {why}"
+            if closes(steps, i) and len(s["models"]) > 1:
+                return f"Step {n} ({sname}) closes the task, so it has one model."
             off = s.get(TOOLS_OFF, [])
             if not isinstance(off, list) or not all(isinstance(t, str) for t in off):
                 return f"Step {n} ({sname}): tools_off is a list of tool names."
@@ -230,6 +231,11 @@ def room_title(room: dict, step: dict) -> str:
     """방의 이름 — `#<건> <단계>`, 모델이 여럿인 단계면 끝에 참가자. ``room`` 은 글에 기록한 소속(`flow`)."""
     name = f"#{room['case']} {room['step']}"
     return name if len(step["models"]) == 1 else f"{name} {room['entrant']}"
+
+
+def closes(steps: list[dict], i: int) -> bool:
+    """단계 i 의 방이 건을 닫는가 — 마지막 단계이고 모델이 한다. 사람이 하는 마지막 단계는 화면의 Accept 가 닫는다."""
+    return i == len(steps) - 1 and steps[i].get("by") == MODEL
 
 
 def destinations(steps: list[dict], i: int) -> list[str]:

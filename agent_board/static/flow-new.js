@@ -73,6 +73,11 @@
   }
 
   // ── 그리기 ──
+  // 건을 닫는 모델 단계인가 — 마지막 단계이고 모델이 한다(definition.closes). 마지막 카드의 `You close the task` 가 정하고,
+  // 따로 저장하는 값은 없다: 마지막 단계의 `by` 가 그 스위치다
+  const closes = (i) => i === D.steps.length - 1 && D.steps[i].by === "model";
+  // 옮기고 더할 수 있는 마지막 자리 — 사람이 닫으면 그 카드는 언제나 끝이라 그 앞까지
+  const end = () => D.steps.length - (closes(D.steps.length - 1) ? 1 : 2);
   function dests(i) {
     const s = D.steps[i];
     const last = i === D.steps.length - 1;
@@ -80,8 +85,11 @@
     if (!cands.length) return "";
     const below = !last && D.steps[i + 1].name;
     const n = s.to.length;
-    const say =
-      s.by === "human"
+    const say = closes(i)
+      ? n
+        ? "— or it closes the task."
+        : "— nothing chosen: it can only close the task."
+      : s.by === "human"
         ? n
           ? "— one button for each."
           : last
@@ -117,16 +125,19 @@
       '<section><h2>Steps</h2><p class="mute" style="margin:0 0 8px">A task goes through the steps from top to bottom. Each model step gets its own room and reads what the steps before it wrote.</p><div class="steps">';
     D.steps.forEach((s, i) => {
       const you = s.by === "human";
-      const fixed = i === last;
+      const fixed = i === last && you; // 건을 닫는 사람 카드 — 옮기거나 지우지 않는다
       h +=
         `<div class="step${you ? " you" : ""}"><div class="head"><span class="num">${i + 1}</span>` +
         `<input type="text" data-s="${i}" data-k="name" value="${esc(s.name)}" placeholder="step name">` +
-        (fixed
-          ? '<span class="chip you">You · always last</span>'
+        (i === last
+          ? `<span class="chip${you ? " you" : ""}">${you ? "You · last" : "closes the task"}</span>` +
+            `<label style="display:flex;gap:4px;align-items:center;font-size:13px"><input type="checkbox" data-you-close${you ? " checked" : ""}>You close the task</label>`
           : `<span class="seg"><button data-who="${i}" data-v="model" class="${you ? "" : "on"}">Model</button>` +
-            `<button data-who="${i}" data-v="human" class="${you ? "on" : ""}"${i === 0 ? " disabled" : ""}>You</button></span>` +
-            `<button data-mv="${i}" data-d="-1"${i === 0 ? " disabled" : ""} aria-label="Move up">↑</button>` +
-            `<button data-mv="${i}" data-d="1"${i >= last - 1 ? " disabled" : ""} aria-label="Move down">↓</button>` +
+            `<button data-who="${i}" data-v="human" class="${you ? "on" : ""}"${i === 0 ? " disabled" : ""}>You</button></span>`) +
+        (fixed
+          ? ""
+          : `<button data-mv="${i}" data-d="-1"${i === 0 ? " disabled" : ""} aria-label="Move up">↑</button>` +
+            `<button data-mv="${i}" data-d="1"${i >= end() ? " disabled" : ""} aria-label="Move down">↓</button>` +
             `<button data-rm="${i}"${last < 2 ? " disabled" : ""} aria-label="Remove step">✕</button>`) +
         "</div>" +
         (you ? "" : picker(s, i) + tools(s, i)) +
@@ -147,8 +158,9 @@
               : '<span class="mute" style="font-size:12px">Write what the step should do in a line or two; the prompt writer turns it into a full prompt you can edit.</span>') +
             "</div>") +
         `<div data-dests="${i}">${dests(i)}</div>` +
+        (closes(i) ? '<div class="mute" style="font-size:13px">You can still drop a task on its page.</div>' : "") +
         "</div>";
-      if (i === last - 1) h += '<div class="down"><button data-act="add">+ Add step</button></div>';
+      if (i === end()) h += '<div class="down"><button data-act="add">+ Add step</button></div>';
       else if (i < last) h += '<div class="down">↓</div>';
     });
     h +=
@@ -192,6 +204,9 @@
     inherit(i);
   }
 
+  // 건을 닫는 사람 단계 — 빈 초안의 끝과, `You close the task` 를 켤 때
+  const youStep = () => ({ name: "decide", by: "human", models: [], to: [] });
+
   // ── 고침 ──
   document.addEventListener("input", (e) => {
     const t = e.target;
@@ -228,6 +243,10 @@
       if (!t.checked && j >= 0) s.to.splice(j, 1);
     } else if (t.dataset.pick || t.dataset.think || t.dataset.tool || t.dataset.ends !== undefined) {
       edit(D.steps, t);
+    } else if (t.dataset.youClose !== undefined) {
+      if (t.checked) D.steps.push(youStep());
+      else D.steps.pop();
+      fixBacks();
     } else if (editAuditor(D, t)) {
       // 아래에서 다시 그리고 저장한다
     } else if (t.dataset.writer !== undefined) {
@@ -297,7 +316,7 @@
       s.prompt = prev.get(s);
       prev.delete(s);
     } else if (a === "add") {
-      newStep(D.steps.length - 1);
+      newStep(end() + 1);
     } else if (a === "board") {
       await flush();
       location.href = "/";
@@ -463,7 +482,7 @@
   function startBlank() {
     D = { name: "", rules: "", writer: { ...window.FlowPick.def(), thinking: "off" }, steps: [] };
     newStep(0);
-    D.steps.push({ name: "decide", by: "human", models: [], to: [] });
+    D.steps.push(youStep());
     render();
     saveNow();
   }

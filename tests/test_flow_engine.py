@@ -248,7 +248,7 @@ def test_the_last_step_does_not_send(bench: Bench) -> None:
     bench.send("review", n, "check")
     bench.human(n, "send", "you", note="ok")
     said = bench.human(n, "send", note="x", ok=False)
-    assert "you is the last step: accept the task or drop it" in said
+    assert "you is the last step: close the task with flow accept" in said
 
 
 def test_new_accept_and_drop_are_for_a_person(bench: Bench) -> None:
@@ -258,7 +258,7 @@ def test_new_accept_and_drop_are_for_a_person(bench: Bench) -> None:
     assert "only a person drops a task" in bench.refused(
         "drop", note, step="write", case=n
     )
-    assert "only a person accepts a task" in bench.refused(
+    assert "only the last step (you) accepts" in bench.refused(
         "accept", step="write", case=n
     )
 

@@ -18,6 +18,13 @@
     return i + 1 < F.steps.length ? [F.steps[i + 1].name] : [];
   }
 
+  // 단계의 뒤 — 갈 곳, 모델이 하는 마지막 단계면 건을 닫는 것도(흐름 화면의 serve.leads_to 와 같은 말)
+  function leadsTo(i) {
+    const to = dests(i).join(", ");
+    if (i === F.steps.length - 1 && F.steps[i].by === "model") return to ? `sends to ${to}, or closes the task` : "closes the task";
+    return to ? "sends to " + to : "the end";
+  }
+
   function render() {
     let h =
       `<div class="bar"><h1>Modify ${esc(NAME)}</h1><span class="chip ${RUNNING ? "run" : "stop"}">${RUNNING ? "Running" : "Stopped"}</span></div>` +
@@ -26,11 +33,10 @@
       '<section><div class="steps">';
     F.steps.forEach((s, i) => {
       const you = s.by === "human";
-      const to = dests(i);
       h +=
         `<div class="step${you ? " you" : ""}"><div class="head"><span class="num">${i + 1}</span><b>${esc(s.name)}</b>` +
         (you ? '<span class="chip you">you</span>' : "") +
-        `<span class="mute" style="font-size:13px">${to.length ? "sends to " + esc(to.join(", ")) : "the end"}</span></div>` +
+        `<span class="mute" style="font-size:13px">${esc(leadsTo(i))}</span></div>` +
         (you
           ? '<div class="mute" style="font-size:13px">Nothing to change.</div>'
           : picker(s, i) + tools(s, i) + `<textarea data-s="${i}" data-k="prompt">${esc(s.prompt || "")}</textarea>`) +

@@ -33,6 +33,9 @@ here = Path({here!r})
 if sys.argv[1] == "knobs":  # 옆 실행이 묻는 표 — 런이 아니다
     print({table!r})
     sys.exit(0)
+if sys.argv[1:3] == ["wiki", "commit"]:  # 건이 닫힐 때의 커밋 — 런이 아니다
+    print("Nothing to commit in shop: no page changed.")
+    sys.exit(0)
 seen = {{str(p): p.read_text(encoding="utf-8") for p in sorted(Path(".").rglob("*")) if p.is_file()}}
 runs = here / "runs"
 n = len(list(runs.iterdir()))
@@ -318,7 +321,7 @@ def test_a_good_answer_becomes_the_preset(lab: Audited) -> None:
         ({"rules": ""}, "The flow file is not a flow definition"),
         (
             {**ANSWER, "steps": ANSWER["steps"][:1]},
-            "A flow has a model step and your step at least",
+            "A flow has at least two steps",
         ),
         (None, "there is no answer (agent-cli exit 1: no model answered)"),
     ],

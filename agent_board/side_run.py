@@ -1,5 +1,5 @@
 """옆 실행 — 보드가 `agent-cli` 를 새 임시 폴더에서 한 번 돌리는 길. :func:`run` 은 모델에게 한 번 묻고 그 답의 글을,
-:func:`tidy` 는 wiki 를 정리하고 그 결과의 한 줄을 돌려준다.
+:func:`tidy` 와 :func:`commit` 은 wiki 를 정리하고 커밋하고 그 결과의 한 줄을 돌려준다.
 
 보드(`drafts`, Wiki 화면)와 흐름 인스턴스(`flow.audit`·`flow.tidy`)가 함께 쓴다. 폴더와 프로세스는 부른 스레드 하나가 처음부터 끝까지
 갖고, 다른 스레드는 ``stop`` 만 켠다. 폴더는 격리가 아니다 — 켜 둔 파일 도구가
@@ -18,6 +18,7 @@ from agent_board import knobs_spec, osdep
 
 END_S = 10  # 끝내라고 한 런이 스스로 정리하기를 기다리는 상한
 TIDY_S = 1800  # wiki 정리 한 번의 시간 상한 — 메모 하나에 런이 하나씩 돈다
+COMMIT_S = 30  # wiki 커밋 한 번의 시간 상한 — 모델을 부르지 않는다
 LOOK_S = 0.1  # 런이 끝났는지, 멈추라고 했는지 보는 간격
 
 
@@ -86,12 +87,7 @@ def tidy(cli: str, name: str, stop: threading.Event) -> str:
     """wiki ``name`` 을 정리한다(`agent-cli wiki tidy`) → 사람에게 보일 한 문장. 명령이 스스로 끝났으면 그 마지막 줄 그대로다 — 됐는지
     못 했는지 풀어 읽지 않는다(일부만 된 정리도 그 줄이 말한다)."""
     try:
-        place = Path(tempfile.mkdtemp(prefix="agent-board-run-"))
-        try:
-            cmd = [cli, "wiki", "tidy", name]
-            code, said = _child(cmd, place, place / "run.log", TIDY_S, stop)
-        finally:
-            osdep.remove_tree(place)
+        code, said = _alone([cli, "wiki", "tidy", name], TIDY_S, stop)
     except TooLong:
         return (
             f"The tidy of {name} was stopped after {TIDY_S // 60} minutes. Notes it had "
@@ -99,9 +95,32 @@ def tidy(cli: str, name: str, stop: threading.Event) -> str:
         )
     except NoAnswer as e:
         return f"Could not tidy {name}: {e}."
-    except OSError as e:
-        return f"Could not tidy {name}: agent-cli could not start: {e}."
     return said or f"Could not tidy {name}: agent-cli said nothing (exit {code})."
+
+
+def commit(cli: str, name: str, message: str) -> str:
+    """있는 wiki ``name`` 의 바뀐 문서를 커밋한다(`agent-cli wiki commit`) → 사람에게 보일 한 문장. 정리처럼 명령의 마지막 줄
+    그대로다. 종료 코드 2 만 읽는다: wiki 가 있으니, 이 명령을 모르는 옛 agent-cli 다."""
+    cmd = [cli, "wiki", "commit", name, "--message", message]
+    try:
+        code, said = _alone(cmd, COMMIT_S, threading.Event())
+    except NoAnswer as e:
+        return f"Could not commit {name}: {e}."
+    if code == 2:
+        return f"Could not commit {name}: agent-cli 10.199.0 or newer is needed."
+    return said or f"Could not commit {name}: agent-cli said nothing (exit {code})."
+
+
+def _alone(cmd: list[str], seconds: float, stop: threading.Event) -> tuple[int, str]:
+    """새 임시 폴더에서 돌린다 → (종료 코드, 출력의 마지막 줄)."""
+    try:
+        place = Path(tempfile.mkdtemp(prefix="agent-board-run-"))
+        try:
+            return _child(cmd, place, place / "run.log", seconds, stop)
+        finally:
+            osdep.remove_tree(place)
+    except OSError as e:
+        raise NoAnswer(f"agent-cli could not start: {e}") from None
 
 
 def _child(

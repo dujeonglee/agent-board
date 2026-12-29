@@ -5,7 +5,7 @@
 - 배차 바퀴(5 초마다, Start·새 일·사람의 결정 때는 곧바로): Accept 한 건의 파일이 든 방을 보통 글로 바꾸고, 닫힌 건의 방을 지우고, 진행 중인 건·단계(없으면 모델
   단계의 차례인 가장 오래된 건 — `flow todo` 의 첫 줄)의 참가자 가운데 지금 낼 것(결과, 또는 표)이 남은 것을
   서버마다 정의의 `at_once`(없으면 하나)까지 (방이 없으면 만들어) 깨운다. 한 번에 건 하나가 진행한다. 모델이 하나인 단계는 참가자가 하나라
-  한 번에 방 하나가 일한다. 사람의 결정이 생겼으면 wiki 정리(`tidy`)와 감사(`audit`)도 여기서 시작한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
+  한 번에 방 하나가 일한다. 건이 닫혔으면 wiki 커밋과 정리(`tidy`)도, 사람의 결정이 생겼으면 감사(`audit`)도 여기서 시작한다. 바퀴마다 무엇을 했고 왜 멈춰 있는지 한 문장을 남긴다(메모리 안).
 - HTTP(`--port`, 127.0.0.1): 흐름 화면 `/`, 건 화면 `/case/<n>`, 방의 바뀐 파일 `/case/<n>/diff/<글 id>[?file=…]`, `GET /api/state`, 새 일 `POST /task`,
   사람의 결정 `POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`. 상태를 바꾸는 것은 POST 뿐이다.
   방 안의 `flow diff` 는 `GET /api/case/<n>/folders` 로 폴더의 경로를 묻는다.
@@ -48,6 +48,7 @@ from agent_board.flow.definition import (
     FLOW_FILE,
     HUMAN,
     at_once,
+    closes,
     entrants,
     from_party,
     party,
@@ -247,10 +248,11 @@ class Instance:
         view = self.engine("view")
         seen = self.look(here, view)
         audit = self.audit.line() if self.audit.auditor() else ""
-        tidy = self.tidy.line()
+        commit, tidy = self.tidy.committed(), self.tidy.line()
         return {
             **view,
             **seen,
+            **({"commit": commit} if commit else {}),
             **({"tidy": tidy} if tidy else {}),
             **({"audit": audit} if audit else {}),
             "need_you": view["need_you"] + len({*seen["waiting"], *seen["ended"]}),
@@ -465,7 +467,8 @@ class Instance:
                 here[key_of(r)] = r
             elif not now:
                 board(self.board, "DELETE", f"/api/posts/{r['post_id']}")
-        # 방을 지운 뒤에 — 닫힌 건의 wiki 메모를 사람의 결정과 함께 다음 정리로 넘긴다. 못 써도 흐름은 간다(다음 바퀴에 다시)
+        # 방을 지운 뒤에 — 닫힌 건이 wiki 에 쓴 문서를 커밋하고, 그 메모를 사람의 결정과 함께 다음 정리로 넘긴다. 못 써도 흐름은 간다(다음 바퀴에 다시)
+        self.tidy.commit()
         try:
             bundle.close(self.dir, rooms_of=set(passed))
             wiki = []
@@ -730,6 +733,14 @@ def done_by(step: dict) -> str:
     return f"{m['endpoint']} · {m['model']}"
 
 
+def leads_to(steps: list[dict], i: int) -> str:
+    """단계 i 의 뒤 — 갈 곳, 건을 닫는 단계면 그것도(고치기 화면의 같은 말은 flow-modify.js)."""
+    to = ", ".join(steps[i]["to"])
+    if closes(steps, i):
+        return f"sends to {to}, or closes the task" if to else "closes the task"
+    return f"sends to {to or 'the end'}"
+
+
 def models_list(step: dict) -> str:
     """모델이 여럿인 단계의 참가자 줄들 — 이름, 서버·모델, 관점."""
     if len(step["models"]) < 2:
@@ -786,7 +797,7 @@ def flow_page(
         # 도는 정리와 감사는 바퀴의 문장이 말한다
         + "".join(
             f"<p class='sentence mute'>{escape(s[k])}</p>"
-            for k in ("tidy", "audit")
+            for k in ("commit", "tidy", "audit")
             if s.get(k) and s[k] not in s["sentence"]
         )
     )
@@ -842,7 +853,7 @@ def flow_page(
     cols += f"<div class='col'><h2>done</h2><ul>{items(s['done'], {})}</ul></div>"
     notes = "".join(
         f"<div class='note'><b>{i}. {escape(st['name'])}</b> <span class='mute'>"
-        f"{escape(done_by(st))} · sends to {escape(', '.join(st['to']) or 'the end')}</span>"
+        f"{escape(done_by(st))} · {escape(leads_to(s['steps'], i - 1))}</span>"
         + models_list(st)
         + (f"<pre>{escape(st['prompt'])}</pre>" if st["prompt"] else "")
         + "</div>"

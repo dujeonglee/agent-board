@@ -61,7 +61,7 @@ agent_board/
   cron.py         ⏰ cron 식 엔진 (parse/next_fire/prev_fire/describe — 의존 0)
   scheduler.py    ⏰ 예약 발화 루프 (sleep-until-next + rearm; schedule-design.md §4)
   sched_contract.py ⏰ 에이전트 파일 계약 (schedule-requests.jsonl → state.json; §7)
-  side_run.py     보드가 모델에게 한 번 묻는 길 — agent-cli run 한 번, wiki 정리 (FLOW.md "옆 실행")
+  side_run.py     보드가 모델에게 한 번 묻는 길 — agent-cli run 한 번, wiki 정리와 커밋 (FLOW.md "옆 실행")
   wikis.py        agent-cli 가 쌓는 wiki 폴더 읽기 (FLOW.md "wiki")
   json_file.py    JSON 파일 읽기·원자 쓰기
   static/         보드 UI (index.html · app.js · style.css)
@@ -433,6 +433,8 @@ PORT_RANGE       = (50000, 60000)                  # 인스턴스 포트 할당
   흐름의 한 문장에 보인다([FLOW.md](FLOW.md)). 보통 글은 상관없다.
 - **v10.198.0** — wiki: 노브 `wiki`(글, 모양 `pattern`), 환경 값 `AGENT_CLI_WIKI_BUNDLE`(메모가 `inbox/<묶음>/` 에 모인다), 폴더의 모양(`wikis.py` 머리말),
   `agent-cli wiki tidy <이름>` 과 그 마지막 줄이 결과라는 약속. 보드 v1.77.0 은 wiki 를 쓰는 글과 흐름에서만 이것을 전제로 한다.
+- **v10.199.0** — `agent-cli wiki commit <이름> --message <글>` 과 그 마지막 줄이 결과라는 약속. 보드는 종료 코드 2 만 읽는다(있는 wiki 에 부르므로, 명령을
+  모르는 옛 판이다). 보드 v1.79.0 의 흐름이 건이 닫힐 때 부른다 — 없으면 한 문장을 말하고 건은 닫힌다.
 
 ## 15. v2+ (범위 밖, 설계 여지만)
 - 글별 권한/소유권, 기존 CLI 세션 노출, 검색/필터, presence, 멀티호스트.

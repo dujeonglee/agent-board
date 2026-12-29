@@ -20,7 +20,13 @@ from string import Template
 
 from agent_board import osdep, side_run
 from agent_board.config import Config
-from agent_board.flow.definition import FLOW_FILE, HUMAN, destinations, problem
+from agent_board.flow.definition import (
+    FLOW_FILE,
+    HUMAN,
+    closes,
+    destinations,
+    problem,
+)
 from agent_board.flow_env import SHARED_DIR
 
 WRITER = "writer"  # 초안에만 있는 열쇠 — 프롬프트를 쓰는 모델
@@ -107,9 +113,24 @@ def query(flow: dict, i: int) -> str:
     def line(n: int, s: dict) -> str:
         who = "a person" if s.get("by") == HUMAN else "a model"
         to = ", ".join(destinations(steps, n)) or "nothing (the task ends here)"
+        if closes(steps, n):
+            to = f"{to}, or closes it" if s.get("to") else "nothing: it closes the task"
         return f"{n + 1}. {s.get('name') or '(unnamed)'}, done by {who}, sends the task to {to}"
 
-    if len(places) > 1:
+    goes_to = ", ".join(places) or "nothing"
+    if closes(steps, i):
+        send = "`flow accept FILE` closes the task."
+        criteria = ""
+        goes_to = "nothing: it closes the task"
+        if places:
+            back = "flow send <step> FILE" if len(places) > 1 else "flow send FILE"
+            goes_to = f"{', '.join(places)}, or closes it"
+            send += f" `{back}` sends it back to: {', '.join(places)}."
+            criteria = (
+                "- when to close the task, and when to send it back to: "
+                f"{', '.join(places)}."
+            )
+    elif len(places) > 1:
         send = f"`flow send <step> FILE`, where <step> is one of: {', '.join(places)}."
         criteria = (
             "- for each place it can send the task to, when to send it there: "
@@ -124,7 +145,7 @@ def query(flow: dict, i: int) -> str:
         steps="\n".join(line(n, s) for n, s in enumerate(steps)),
         rules=str(flow.get("rules") or "").strip() or "(none)",
         step=step.get("name") or f"step {i + 1}",
-        places=", ".join(places) or "nothing",
+        places=goes_to,
         text=str(step.get("prompt") or "").strip(),
         send=send,
         criteria=criteria,

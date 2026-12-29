@@ -88,11 +88,11 @@ def since(order: list[str], step: str, events: list[dict]) -> int:
 
 
 def _sender(stay: list[dict]) -> str | None:
-    """방문을 끝낸 `send` 가 파일을 넘기는 참가자 — 머지와 사람 단계는 글만 넘긴다(None).
+    """방문을 끝낸 `send` 나 `accept` 가 파일을 넘기는 참가자 — 머지와 사람 단계는 글만 넘긴다(None).
 
     정의를 보지 않고 사건만으로 가른다 — 흐름 고치기가 단계의 모델 수나 끝내는 법을 바꿔도 지난 방문의 뜻은 그대로다."""
     end = stay[-1]
-    if kind(end) != "send":
+    if kind(end) not in ("send", "accept"):
         return None
     if any(kind(e) == PART for e in stay):
         return picked(end) or rounds(stay)[-1].agreed()
