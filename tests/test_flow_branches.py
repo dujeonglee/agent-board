@@ -28,7 +28,7 @@ def names(project: Path) -> list[str]:  # noqa: F811
     return git(project, "branch", "--format=%(refname:short)").split()
 
 
-def rooms(lab: Lab, tmp: Path, n: int, *who: str) -> list[Room]:  # noqa: F811
+def rooms(lab: Lab, tmp: Path, n: int, *who: str) -> list[Room]:
     """``who`` 의 방들이 저마다 자기 worktree 를 만든다."""
     return [Room(lab, tmp / f"{n}-{w.replace('/', '-')}", w, n) for w in who]
 
@@ -39,12 +39,12 @@ def gone(*made: Room) -> None:
         shutil.rmtree(one.folder)
 
 
-def drop(lab: Lab, n: int) -> str:  # noqa: F811
+def drop(lab: Lab, n: int) -> str:
     lab.human(n, "drop", note="no")
     return lab.lap()
 
 
-def said(lab: Lab) -> str:  # noqa: F811
+def said(lab: Lab) -> str:
     return lab.inst.state().get("branches", "").partition(" · ")[2]
 
 
