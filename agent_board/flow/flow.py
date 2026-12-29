@@ -310,20 +310,24 @@ def record_share(case: dict, note: str, voted: str = "") -> None:
 
 def cmd_new(args: list[str]) -> None:
     """A new task (human only): FILE's text is its body, its first line the title. Prints its number.
-    With a post's id, the task's rooms start from copies of that post's folder. With a git repository's folder,
-    each room works on its own branch of it."""
+    With a post's id, the task's rooms start from copies of that post's folder; `copy` also records the
+    folder that post was copied from. With a git repository's folder, each room works on its own branch of it."""
     if ACTOR != HUMAN:
         die("only a person starts a task (FLOW_STEP=human)")
-    shares = args[:1] == ["repo"]  # 글의 id 에는 `o` 가 없다
-    if len(args) not in ((3,) if shares else (1, 2)):
-        die("usage: flow new [<post> | repo <folder>] FILE")
-    *start, file = args
+    # 글의 id 에는 `o` 가 없다
+    how = next((w for w in ("copy", "repo") if args[:1] == [w]), "")
+    if len(args) not in {"copy": (4,), "repo": (3,), "": (1, 2)}[how]:
+        die("usage: flow new [<post> | copy <post> <folder> | repo <folder>] FILE")
+    *start, file = args[1:] if how else args
+    post = "" if how == "repo" or not start else start[0]
     body = body_of(file)
     title = body.splitlines()[0].lstrip("#").strip()
     with LEDGER.writing():
-        n = LEDGER.new_case(STEPS[0]["name"], title, body, *([] if shares else start))
-        if shares:
-            LEDGER.share(n, start[1], *branches_from(n, Path(start[1])))
+        n = LEDGER.new_case(STEPS[0]["name"], title, body, post)
+        if how == "copy":
+            LEDGER.copied_from(n, start[1])
+        if how == "repo":
+            LEDGER.share(n, start[0], *branches_from(n, Path(start[0])))
     print(n)
 
 
@@ -835,8 +839,10 @@ def cmd_view(_args) -> None:
         for s in STEPS
     ]
 
+    last = LEDGER.last_folder()
     view = {
         "name": NAME,
+        **({"last_folder": last} if last else {}),  # 새 일 칸의 시작값
         "running": (DIR / "state" / "started").is_file(),
         "shared": str(SHARED),
         "steps": steps,
@@ -954,7 +960,7 @@ def main() -> None:
     for name, (_f, _n, use) in READERS.items():
         print(f"  flow {name} {use}".rstrip(), file=sys.stderr)
     print(
-        "  flow new [<post> | repo <folder>] FILE | send [<step>] FILE | vote <model> FILE | pick <model> | accept [FILE] | drop FILE | note FILE",
+        "  flow new [<post> | copy <post> <folder> | repo <folder>] FILE | send [<step>] FILE | vote <model> FILE | pick <model> | accept [FILE] | drop FILE | note FILE",
         file=sys.stderr,
     )
     print(

@@ -102,6 +102,8 @@ def test_the_commands_can_be_selected(board, browser, flow, project):  # noqa: F
     _add(page).click()
     page.click("text=#1 Fix the total")
     page.fill("textarea[name=note]", "no")
+    commit(project, "b.txt")
+    git(project, "branch", "flow/t-1-build-A")  # 커밋이 있다
     page.click("text=Drop the task")
     page.click("text=#1 Fix the total")
     command = page.locator("pre", has_text="worktree prune")

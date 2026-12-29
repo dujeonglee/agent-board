@@ -118,7 +118,10 @@ def test_a_new_task_that_cannot_share(bench, project, tmp_path) -> None:  # noqa
             f"could not find the current commit of {folder}; it may have no commits yet"
         )
         assert refused(bench, str(folder)) == said
-    assert refused(bench) == "usage: flow new [<post> | repo <folder>] FILE"
+    assert (
+        refused(bench)
+        == "usage: flow new [<post> | copy <post> <folder> | repo <folder>] FILE"
+    )
     taken = (
         "{} already has the branch {}, so this task cannot make its own. "
         "Rename or delete that branch first."

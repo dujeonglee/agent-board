@@ -69,8 +69,9 @@ from agent_board.flow.dispatch import (
     rooms,
     rooms_among,
 )
-from agent_board.flow.ledger import kind
+from agent_board.flow.ledger import Ledger, kind
 from agent_board.flow.look import page
+from agent_board.flow.record import Record
 from agent_board.flow.rounds import BALLOT, NOTE, PART, voted_for
 from agent_board.flow.tidy import TIDYING, Tidy
 from agent_board.flow_env import PRESETS_DIR, SHARE
@@ -162,6 +163,7 @@ class Instance:
         # id 로 묻는다. 메모리에만 — Start 가 지운다(다시 해 본다)
         self.copying: dict[tuple, str] = {}
         self.tidy = Tidy(self.dir, self.wake.set)
+        self.dropped = Record(self.dir / "state" / "branches.json")
         self.audit = Audit(name, self.dir, self.wake.set)
         # 사람의 결정 뒤에 하는 일, 먼저 볼 것부터 — 정리한 문서는 다음 방이 읽고, 감사의 프리셋은 사람이 읽는다
         self.jobs = (self.tidy, self.audit)
@@ -248,10 +250,12 @@ class Instance:
         view = self.engine("view")
         seen = self.look(here, view)
         audit = self.audit.line() if self.audit.auditor() else ""
+        branches = self.dropped.line()
         commit, tidy = self.tidy.committed(), self.tidy.line()
         return {
             **view,
             **seen,
+            **({"branches": branches} if branches else {}),
             **({"commit": commit} if commit else {}),
             **({"tidy": tidy} if tidy else {}),
             **({"audit": audit} if audit else {}),
@@ -318,15 +322,18 @@ class Instance:
         found = changes(Path(source["workspace"]), Path(r["workspace"]))
         return party(step, r["entrant"]), source["topic"], found
 
-    def new_task(self, text: str, source: str) -> str | None:
-        """새 일 — ``source`` 는 고른 글의 id(없으면 빈 방에서). 거절이면 그 문장."""
+    def new_task(self, text: str, source: str, folder: str = "") -> str | None:
+        """새 일 — ``source`` 는 고른 글의 id(없으면 빈 방에서), ``folder`` 는 그 글이 방금 복사한 폴더. 거절이면 그 문장."""
+        folder = folder.strip()
         if source:
             posts = self.posts()
             if posts is None:
                 return "The board is not reachable to look up that post."
             if source not in [p["post_id"] for p in startable(posts)]:
                 return "That post is gone or is still being cloned. Choose another."
-        return self.human("new", *([source] if source else []), note=text)
+            start = ["copy", source, folder] if folder else [source]
+            return self.human("new", *start, note=text)
+        return self.human("new", note=text)
 
     def share_task(self, text: str, path: str) -> str | None:
         """방들이 저장소를 함께 쓰는 새 일 — ``path`` 는 사람이 적은 폴더. 쓸 수 있는 폴더인가는 복사할 때와 같은 보드의 판정이다.
@@ -440,6 +447,22 @@ class Instance:
             if refused:
                 raise EngineError(refused)
 
+    def drop_empty(self) -> None:
+        """그 사이 닫힌, 저장소를 함께 쓰는 건마다 커밋이 없는 브랜치를 지운다. 못 한 것만 화면에 말하고, 다시 하지 않는다."""
+        with Ledger.reading(self.dir) as ledger:
+            closed = ledger.shared_closed(self.dropped.tried(), self.tidy.closing)
+        failed = []
+        for n in closed:
+            shared = self.engine("view-case", case=n)["repo"]
+            names = [b["branch"] for b in shared["branches"]]
+            try:
+                repo.drop_empty(Path(shared["path"]), names, shared["start"])
+            except OSError as e:
+                where = f"#{n} in {shared['path']}"
+                failed.append(f"Could not remove the empty branches of {where}: {e}")
+        if closed:
+            self.dropped.write(self.tidy.closing, "; ".join(failed))
+
     def dispatch(self, view: dict) -> list[str]:
         """방을 지우고 깨운다 → 문장들: 한 일이나 도는 것, 내지 않고 끝난 방(없으면 빈 목록)."""
         # 단계 → 그 참가자들(사람 단계는 없음)
@@ -467,7 +490,8 @@ class Instance:
                 here[key_of(r)] = r
             elif not now:
                 board(self.board, "DELETE", f"/api/posts/{r['post_id']}")
-        # 방을 지운 뒤에 — 닫힌 건이 wiki 에 쓴 문서를 커밋하고, 그 메모를 사람의 결정과 함께 다음 정리로 넘긴다. 못 써도 흐름은 간다(다음 바퀴에 다시)
+        # 방을 지운 뒤에 — 닫힌 건이 저장소에 남긴 빈 브랜치를 지우고, wiki 에 쓴 문서를 커밋하고, 그 메모를 사람의 결정과 함께 다음 정리로 넘긴다. 못 써도 흐름은 간다(다음 바퀴에 다시)
+        self.drop_empty()
         self.tidy.commit()
         try:
             bundle.close(self.dir, rooms_of=set(passed))
@@ -651,12 +675,15 @@ class Instance:
 
 # ── 화면 ────────────────────────────────────────────────────────────────
 
-# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나, 글을 골랐거나, 열어 본 기록이 있거나, 글자를 고르는 중이면(명령을 옮겨 적는다)
+# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나, 그려진 값에서 바꾼 칸이 있거나, 열어 본 기록이 있거나, 글자를 고르는 중이면(명령을 옮겨 적는다)
 # 건너뛴다
 REFRESH = """<script>
 setInterval(function () {
-  var typing = Array.prototype.some.call(document.querySelectorAll('textarea, select'), function (t) {
-    return t.value || t === document.activeElement; });
+  var typing = Array.prototype.some.call(document.querySelectorAll('textarea, select, input'), function (t) {
+    if (t === document.activeElement) return true;
+    if (t.tagName === 'TEXTAREA') return t.value; // 거절된 화면은 쓰던 사유를 채워 그린다
+    if (t.tagName === 'SELECT') return t.value !== (t.querySelector('[selected]') || t.options[0]).value;
+    return t.value !== t.defaultValue || t.checked !== t.defaultChecked; });
   if (!typing && !document.querySelector('details[open]') && getSelection().isCollapsed) location.reload();
 }, REFRESH_MS);
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
@@ -797,7 +824,7 @@ def flow_page(
         # 도는 정리와 감사는 바퀴의 문장이 말한다
         + "".join(
             f"<p class='sentence mute'>{escape(s[k])}</p>"
-            for k in ("commit", "tidy", "audit")
+            for k in ("branches", "commit", "tidy", "audit")
             if s.get(k) and s[k] not in s["sentence"]
         )
     )
@@ -810,18 +837,22 @@ def flow_page(
         f"<option value='{escape(p['post_id'])}'>{escape(first(p['topic'], 60))}</option>"
         for p in posts or []
     )
+    # 폼의 시작값은 가장 최근 건이 쓴 값이다. 두 고르는 칸은 저장소인 줄 아는 함께 쓰기에만 보인 채로 그린다
+    last = s.get("last_folder")
+    shared = bool(last and last["shared"])
+    folder = f"value='{escape(last['path'])}'" if last else "hidden"
     task = (
         f"<section><h2>New task</h2><form method='post' action='{base}/task'>"
         "<textarea name='task' placeholder='What should this flow do? The first step gets this text.'></textarea>"
         "<div class='btns' style='margin-top:6px'><label>Files from <select name='from' style='max-width:100%'>"
         f"<option value=''>Nothing — rooms start empty</option>{options}"
-        "<option value='folder'>A folder on this computer…</option></select></label>"
+        f"<option value='folder'{' selected' if last else ''}>A folder on this computer…</option></select></label>"
         "<input type='text' id='from-path' name='path' aria-label='Folder path' placeholder='/Users/you/project' "
-        "style='flex:1 1 240px;min-width:0' hidden></div>"
+        f"style='flex:1 1 240px;min-width:0' {folder}></div>"
         # git 저장소를 적었을 때만 보인다
-        f"<div id='from-how' data-flow='{escape(s['name'])}' style='margin-top:6px' hidden>"
-        "<label><input type='radio' name='how' value='copy' checked> Copy it for every room</label> "
-        f"<label><input type='radio' name='how' value='{SHARE}'> Rooms share it — each on its own branch</label></div>"
+        f"<div id='from-how' data-flow='{escape(s['name'])}' style='margin-top:6px'{'' if shared else ' hidden'}>"
+        f"<label><input type='radio' name='how' value='copy'{'' if shared else ' checked'}> Copy it for every room</label> "
+        f"<label><input type='radio' name='how' value='{SHARE}'{' checked' if shared else ''}> Rooms share it — each on its own branch</label></div>"
         f"<div style='margin-top:6px'><span id='from-size' class='mute' style='font-size:13px'>{NOTHING}</span></div>"
         "<div class='btns' style='margin-top:6px'><button class='primary'>Add task</button>"
         f"{stopped}</div></form></section>"
@@ -1024,7 +1055,10 @@ def files_lines(c: dict, name: str, steps: list[dict], posts: list[dict] | None)
 
 
 def repo_lines(c: dict) -> str:
-    """저장소를 함께 쓰는 건 — 저장소와 시작한 곳, 방마다의 브랜치, 닫힌 뒤에는 결과의 브랜치와 사람이 할 명령."""
+    """저장소를 함께 쓰는 건 — 저장소와 시작한 곳, 방마다의 브랜치, 닫힌 뒤에는 결과의 브랜치와 사람이 할 명령.
+
+    닫힌 뒤의 결과와 명령은 커밋이 있는 브랜치의 것만이다 — 시작한 커밋 그대로인 것은 바퀴가 지운다. 저장소가 없어졌으면 알 수
+    없으므로 모두 보인다."""
     shared = c.get("repo")
     if not shared:
         return ""
@@ -1035,17 +1069,30 @@ def repo_lines(c: dict) -> str:
         f"Repository: {where} · started from {start} · nothing is copied"
         + ("" if there else " · it is not there now")
     ]
+
+    def commit(branch: str) -> str | None:
+        return repo.commit_of(Path(where), branch)
+
+    def note(branch: str) -> str:
+        if not c["closed"]:
+            return " · branch now" if branch == now else ""
+        return " · not there now" if there and commit(branch) is None else ""
+
     lines += [
-        f"{b['who']} — branch {b['branch']}"
-        + (" · branch now" if b["branch"] == now and not c["closed"] else "")
+        f"{b['who']} — branch {b['branch']}{note(b['branch'])}"
         for b in shared["branches"]
     ]
     commands = ""
     if c["closed"]:
+        empty = (None, shared["start"]) if there else ()
+        kept = [b for b in shared["branches"] if commit(b["branch"]) not in empty]
         result = now if kind(c["events"][-1]) == "accept" else None
-        if result:
+        if result and commit(result) in empty:
+            lines.append("Result: no commits to merge")
+            result = None
+        elif result:
             lines.append(f"Result: branch {result} in {where}")
-        commands = repo_commands(where, shared["branches"], result)
+        commands = repo_commands(where, kept, result) if kept or result else ""
     return "".join(f"<div>{escape(line)}</div>" for line in lines) + commands
 
 
@@ -1381,7 +1428,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 if source == "folder" and how == SHARE:
                     refused = inst.share_task(text, path)
                 else:
-                    refused = inst.new_task(text, source)
+                    refused = inst.new_task(text, source, path)
                 if refused is None:
                     self.see_other(f"{inst.base}/")
                 else:

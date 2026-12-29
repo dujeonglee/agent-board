@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS repos (
   branch TEXT NOT NULL,
   start TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS folders (
+  case_n INTEGER PRIMARY KEY REFERENCES cases(n),
+  path TEXT NOT NULL
+);
 """
 
 
@@ -126,6 +130,21 @@ class Ledger:
             (n, path, branch, start),
         )
 
+    def copied_from(self, n: int, path: str) -> None:
+        """새 건의 글이 사람이 적은 폴더 ``path`` 의 사본이다 — :meth:`new_case` 와 같은 트랜잭션에서."""
+        self.db.execute("INSERT INTO folders (case_n, path) VALUES (?, ?)", (n, path))
+
+    def last_folder(self) -> dict | None:
+        """가장 최근에 만든 건이 폴더에서 시작했으면 ``{path, shared}`` — ``shared`` 는 복사하지 않고 함께 쓰는가."""
+        row = self.db.execute(
+            "SELECT COALESCE(repos.path, folders.path) AS path, repos.path IS NOT NULL AS shared "
+            "FROM cases LEFT JOIN repos ON repos.case_n = n LEFT JOIN folders ON folders.case_n = n "
+            "ORDER BY n DESC LIMIT 1"
+        ).fetchone()
+        if row is None or row["path"] is None:
+            return None
+        return {"path": row["path"], "shared": bool(row["shared"])}
+
     def repo(self, n: int) -> dict | None:
         """저장소를 함께 쓰는 건이면 ``{path, branch, start}``."""
         row = self.db.execute(
@@ -179,6 +198,14 @@ class Ledger:
         """건을 닫은(Accept·Drop) 마지막 사건의 번호 — 없으면 0."""
         sql = "SELECT COALESCE(MAX(id), 0) FROM events WHERE to_state = ?"
         return self.db.execute(sql, (CLOSED,)).fetchone()[0]
+
+    def shared_closed(self, after: int, upto: int) -> list[int]:
+        """``after`` 뒤, ``upto`` 까지의 사건이 닫은, 저장소를 함께 쓰는 건들."""
+        sql = (
+            "SELECT events.case_n FROM events JOIN repos ON repos.case_n = events.case_n "
+            "WHERE to_state = ? AND id > ? AND id <= ? ORDER BY id"
+        )
+        return [r[0] for r in self.db.execute(sql, (CLOSED, after, upto))]
 
     def closed_at(self, event_id: int) -> sqlite3.Row:
         """그 사건이 닫은 건."""

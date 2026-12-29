@@ -70,7 +70,7 @@
     const mine = ++turn;
     clearTimeout(timer);
     const folder = choice.value === FOLDER;
-    path.hidden = !folder;
+    path.hidden = path.disabled = !folder; // 끈 칸은 보내지 않는다 — 경로는 폴더에서 시작한 일에만 간다
     if (!folder || wait) how.hidden = true; // 다시 적는 동안에는 앞 폴더의 것이다
     add.disabled = folder;
     if (!choice.value) {
@@ -167,5 +167,11 @@
   choice.addEventListener("change", () => show());
   path.addEventListener("input", () => show(true));
   how.addEventListener("change", () => show());
-  show(); // 뒤로 가기로 돌아오면 고른 것이 남아 있다
+  if (path.hidden) {
+    show(); // 뒤로 가기로 돌아오면 고른 것이 남아 있다
+  } else {
+    // 서버가 앞선 일의 폴더로 채워 그렸다. 화면은 몇 초마다 다시 그려지므로, 파일을 세는 일은 폼에 손을 댈 때 한 번만 한다
+    say("Filled in from the last task.");
+    form.addEventListener("focusin", () => show(), { once: true });
+  }
 })();
