@@ -180,6 +180,11 @@ class Ledger:
         sql = "SELECT COALESCE(MAX(id), 0) FROM events WHERE to_state = ?"
         return self.db.execute(sql, (CLOSED,)).fetchone()[0]
 
+    def closed_at(self, event_id: int) -> sqlite3.Row:
+        """그 사건이 닫은 건."""
+        sql = "SELECT c.* FROM cases c JOIN events e ON e.case_n = c.n WHERE e.id = ?"
+        return self.db.execute(sql, (event_id,)).fetchone()
+
     @contextmanager
     def at(self, n: int, state: str) -> Iterator[None]:
         """건이 ``state`` 에 있는 동안의 :meth:`writing` — 안에서 :meth:`add`. 건이 거기 없으면 `Moved`."""
