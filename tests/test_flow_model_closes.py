@@ -11,6 +11,7 @@ from test_flow_files import FLOW as SEVERAL
 from test_flow_files import Log, start
 from test_flow_merge import Rooms
 from test_flow_repo import _branch, project, refused, share  # noqa: F401
+from test_repo import commit
 
 from agent_board import drafts, wikis
 from agent_board.flow import serve
@@ -133,6 +134,7 @@ def test_the_branch_of_the_room_that_closed_is_the_result(bench, project) -> Non
     said = _close(bench, n, code=2)
     assert f"your branch flow/t-{n}-check-A is not in" in said
     assert bench.state(n) == "check"
+    commit(project, "fix")
     _branch(project, f"{n}-check-A")
     _close(bench, n)
     lines = serve.repo_lines(bench.view_case(n))

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from test_app import BOARD_URL
 from test_flow_files_lap import _close, lab, screen  # noqa: F401
 from test_flow_repo import Room, _branch, project, section, share, vote  # noqa: F401
-from test_repo import git
+from test_repo import commit, git
 
 from agent_board.flow import serve
 
@@ -60,6 +60,9 @@ def test_back_is_the_same_room_and_forward_is_a_new_one(lab, n) -> None:  # noqa
 
 @pytest.mark.parametrize("how", ["accept", "drop"])
 def test_a_closed_task_leaves_no_room_and_no_post(lab, n, project, how) -> None:  # noqa: F811
+    later = commit(project, "later")
+    for name in git(project, "branch", "--list", "flow/*").split():
+        git(project, "branch", "-f", name, later)  # 방마다 커밋이 있다
     lab.read(n)
     lab.design(n)
     lab.build(n, "you")
@@ -170,6 +173,9 @@ def test_what_to_do_with_the_branches_of_a_closed_task(
     how,
 ) -> None:
     git(project, "branch", "-D", "flow/t-1-build-A-2")  # 이 길에서는 만들지 않는다
+    later = commit(project, "later")
+    for name in git(project, "branch", "--list", "flow/*").split():
+        git(project, "branch", "-f", name, later)  # 방마다 커밋이 있다
     lab.read(n)
     lab.design(n)
     lab.build(n, "you")
