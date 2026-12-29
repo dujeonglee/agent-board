@@ -238,8 +238,14 @@ class TestRunLoop:
         q = live.subscribe()
         task = asyncio.create_task(live.run())
         try:
-            await asyncio.sleep(0.05)  # let it prime (no emit for existing state)
-            assert q.empty()
+            # 첫 읽기가 끝난 뒤에 파일을 바꾼다 — 그 전에 바꾸면 바뀐 값이 처음 상태가
+            # 되어 알림이 오지 않는다 (느린 러너에서 고정 0.05초가 모자랐다)
+            async def primed():
+                while not live._sigs:
+                    await asyncio.sleep(0.01)
+
+            await asyncio.wait_for(primed(), timeout=5.0)
+            assert q.empty()  # 이미 있던 상태는 알리지 않는다
             d = cfg.workspace_for(post.post_id) / ".agent-cli" / "sessions" / "S1"
             _write(d, "status.json", {"busy": True}, mtime=9000.0)
             msg = await asyncio.wait_for(q.get(), timeout=1.0)
