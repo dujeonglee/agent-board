@@ -318,15 +318,18 @@ class Instance:
         found = changes(Path(source["workspace"]), Path(r["workspace"]))
         return party(step, r["entrant"]), source["topic"], found
 
-    def new_task(self, text: str, source: str) -> str | None:
-        """새 일 — ``source`` 는 고른 글의 id(없으면 빈 방에서). 거절이면 그 문장."""
+    def new_task(self, text: str, source: str, folder: str = "") -> str | None:
+        """새 일 — ``source`` 는 고른 글의 id(없으면 빈 방에서), ``folder`` 는 그 글이 방금 복사한 폴더. 거절이면 그 문장."""
+        folder = folder.strip()
         if source:
             posts = self.posts()
             if posts is None:
                 return "The board is not reachable to look up that post."
             if source not in [p["post_id"] for p in startable(posts)]:
                 return "That post is gone or is still being cloned. Choose another."
-        return self.human("new", *([source] if source else []), note=text)
+            start = ["copy", source, folder] if folder else [source]
+            return self.human("new", *start, note=text)
+        return self.human("new", note=text)
 
     def share_task(self, text: str, path: str) -> str | None:
         """방들이 저장소를 함께 쓰는 새 일 — ``path`` 는 사람이 적은 폴더. 쓸 수 있는 폴더인가는 복사할 때와 같은 보드의 판정이다.
@@ -651,12 +654,15 @@ class Instance:
 
 # ── 화면 ────────────────────────────────────────────────────────────────
 
-# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나, 글을 골랐거나, 열어 본 기록이 있거나, 글자를 고르는 중이면(명령을 옮겨 적는다)
+# 몇 초마다 다시 그린다 — 사유를 쓰는 중이거나, 그려진 값에서 바꾼 칸이 있거나, 열어 본 기록이 있거나, 글자를 고르는 중이면(명령을 옮겨 적는다)
 # 건너뛴다
 REFRESH = """<script>
 setInterval(function () {
-  var typing = Array.prototype.some.call(document.querySelectorAll('textarea, select'), function (t) {
-    return t.value || t === document.activeElement; });
+  var typing = Array.prototype.some.call(document.querySelectorAll('textarea, select, input'), function (t) {
+    if (t === document.activeElement) return true;
+    if (t.tagName === 'TEXTAREA') return t.value; // 거절된 화면은 쓰던 사유를 채워 그린다
+    if (t.tagName === 'SELECT') return t.value !== (t.querySelector('[selected]') || t.options[0]).value;
+    return t.value !== t.defaultValue || t.checked !== t.defaultChecked; });
   if (!typing && !document.querySelector('details[open]') && getSelection().isCollapsed) location.reload();
 }, REFRESH_MS);
 </script>""".replace("REFRESH_MS", str(REFRESH_SECONDS * 1000))
@@ -810,18 +816,22 @@ def flow_page(
         f"<option value='{escape(p['post_id'])}'>{escape(first(p['topic'], 60))}</option>"
         for p in posts or []
     )
+    # 폼의 시작값은 가장 최근 건이 쓴 값이다. 두 고르는 칸은 저장소인 줄 아는 함께 쓰기에만 보인 채로 그린다
+    last = s.get("last_folder")
+    shared = bool(last and last["shared"])
+    folder = f"value='{escape(last['path'])}'" if last else "hidden"
     task = (
         f"<section><h2>New task</h2><form method='post' action='{base}/task'>"
         "<textarea name='task' placeholder='What should this flow do? The first step gets this text.'></textarea>"
         "<div class='btns' style='margin-top:6px'><label>Files from <select name='from' style='max-width:100%'>"
         f"<option value=''>Nothing — rooms start empty</option>{options}"
-        "<option value='folder'>A folder on this computer…</option></select></label>"
+        f"<option value='folder'{' selected' if last else ''}>A folder on this computer…</option></select></label>"
         "<input type='text' id='from-path' name='path' aria-label='Folder path' placeholder='/Users/you/project' "
-        "style='flex:1 1 240px;min-width:0' hidden></div>"
+        f"style='flex:1 1 240px;min-width:0' {folder}></div>"
         # git 저장소를 적었을 때만 보인다
-        f"<div id='from-how' data-flow='{escape(s['name'])}' style='margin-top:6px' hidden>"
-        "<label><input type='radio' name='how' value='copy' checked> Copy it for every room</label> "
-        f"<label><input type='radio' name='how' value='{SHARE}'> Rooms share it — each on its own branch</label></div>"
+        f"<div id='from-how' data-flow='{escape(s['name'])}' style='margin-top:6px'{'' if shared else ' hidden'}>"
+        f"<label><input type='radio' name='how' value='copy'{'' if shared else ' checked'}> Copy it for every room</label> "
+        f"<label><input type='radio' name='how' value='{SHARE}'{' checked' if shared else ''}> Rooms share it — each on its own branch</label></div>"
         f"<div style='margin-top:6px'><span id='from-size' class='mute' style='font-size:13px'>{NOTHING}</span></div>"
         "<div class='btns' style='margin-top:6px'><button class='primary'>Add task</button>"
         f"{stopped}</div></form></section>"
@@ -1381,7 +1391,7 @@ def handler_for(inst: Instance) -> type[BaseHTTPRequestHandler]:
                 if source == "folder" and how == SHARE:
                     refused = inst.share_task(text, path)
                 else:
-                    refused = inst.new_task(text, source)
+                    refused = inst.new_task(text, source, path)
                 if refused is None:
                     self.see_other(f"{inst.base}/")
                 else:
