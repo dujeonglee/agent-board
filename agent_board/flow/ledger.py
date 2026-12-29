@@ -199,6 +199,14 @@ class Ledger:
         sql = "SELECT COALESCE(MAX(id), 0) FROM events WHERE to_state = ?"
         return self.db.execute(sql, (CLOSED,)).fetchone()[0]
 
+    def shared_closed(self, after: int, upto: int) -> list[int]:
+        """``after`` 뒤, ``upto`` 까지의 사건이 닫은, 저장소를 함께 쓰는 건들."""
+        sql = (
+            "SELECT events.case_n FROM events JOIN repos ON repos.case_n = events.case_n "
+            "WHERE to_state = ? AND id > ? AND id <= ? ORDER BY id"
+        )
+        return [r[0] for r in self.db.execute(sql, (CLOSED, after, upto))]
+
     def closed_at(self, event_id: int) -> sqlite3.Row:
         """그 사건이 닫은 건."""
         sql = "SELECT c.* FROM cases c JOIN events e ON e.case_n = c.n WHERE e.id = ?"

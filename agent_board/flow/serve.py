@@ -69,8 +69,9 @@ from agent_board.flow.dispatch import (
     rooms,
     rooms_among,
 )
-from agent_board.flow.ledger import kind
+from agent_board.flow.ledger import Ledger, kind
 from agent_board.flow.look import page
+from agent_board.flow.record import Record
 from agent_board.flow.rounds import BALLOT, NOTE, PART, voted_for
 from agent_board.flow.tidy import TIDYING, Tidy
 from agent_board.flow_env import PRESETS_DIR, SHARE
@@ -162,6 +163,7 @@ class Instance:
         # id 로 묻는다. 메모리에만 — Start 가 지운다(다시 해 본다)
         self.copying: dict[tuple, str] = {}
         self.tidy = Tidy(self.dir, self.wake.set)
+        self.dropped = Record(self.dir / "state" / "branches.json")
         self.audit = Audit(name, self.dir, self.wake.set)
         # 사람의 결정 뒤에 하는 일, 먼저 볼 것부터 — 정리한 문서는 다음 방이 읽고, 감사의 프리셋은 사람이 읽는다
         self.jobs = (self.tidy, self.audit)
@@ -248,10 +250,12 @@ class Instance:
         view = self.engine("view")
         seen = self.look(here, view)
         audit = self.audit.line() if self.audit.auditor() else ""
+        branches = self.dropped.line()
         commit, tidy = self.tidy.committed(), self.tidy.line()
         return {
             **view,
             **seen,
+            **({"branches": branches} if branches else {}),
             **({"commit": commit} if commit else {}),
             **({"tidy": tidy} if tidy else {}),
             **({"audit": audit} if audit else {}),
@@ -443,6 +447,22 @@ class Instance:
             if refused:
                 raise EngineError(refused)
 
+    def drop_empty(self) -> None:
+        """그 사이 닫힌, 저장소를 함께 쓰는 건마다 커밋이 없는 브랜치를 지운다. 못 한 것만 화면에 말하고, 다시 하지 않는다."""
+        with Ledger.reading(self.dir) as ledger:
+            closed = ledger.shared_closed(self.dropped.tried(), self.tidy.closing)
+        failed = []
+        for n in closed:
+            shared = self.engine("view-case", case=n)["repo"]
+            names = [b["branch"] for b in shared["branches"]]
+            try:
+                repo.drop_empty(Path(shared["path"]), names, shared["start"])
+            except OSError as e:
+                where = f"#{n} in {shared['path']}"
+                failed.append(f"Could not remove the empty branches of {where}: {e}")
+        if closed:
+            self.dropped.write(self.tidy.closing, "; ".join(failed))
+
     def dispatch(self, view: dict) -> list[str]:
         """방을 지우고 깨운다 → 문장들: 한 일이나 도는 것, 내지 않고 끝난 방(없으면 빈 목록)."""
         # 단계 → 그 참가자들(사람 단계는 없음)
@@ -470,7 +490,8 @@ class Instance:
                 here[key_of(r)] = r
             elif not now:
                 board(self.board, "DELETE", f"/api/posts/{r['post_id']}")
-        # 방을 지운 뒤에 — 닫힌 건이 wiki 에 쓴 문서를 커밋하고, 그 메모를 사람의 결정과 함께 다음 정리로 넘긴다. 못 써도 흐름은 간다(다음 바퀴에 다시)
+        # 방을 지운 뒤에 — 닫힌 건이 저장소에 남긴 빈 브랜치를 지우고, wiki 에 쓴 문서를 커밋하고, 그 메모를 사람의 결정과 함께 다음 정리로 넘긴다. 못 써도 흐름은 간다(다음 바퀴에 다시)
+        self.drop_empty()
         self.tidy.commit()
         try:
             bundle.close(self.dir, rooms_of=set(passed))
@@ -803,7 +824,7 @@ def flow_page(
         # 도는 정리와 감사는 바퀴의 문장이 말한다
         + "".join(
             f"<p class='sentence mute'>{escape(s[k])}</p>"
-            for k in ("commit", "tidy", "audit")
+            for k in ("branches", "commit", "tidy", "audit")
             if s.get(k) and s[k] not in s["sentence"]
         )
     )
@@ -1034,7 +1055,10 @@ def files_lines(c: dict, name: str, steps: list[dict], posts: list[dict] | None)
 
 
 def repo_lines(c: dict) -> str:
-    """저장소를 함께 쓰는 건 — 저장소와 시작한 곳, 방마다의 브랜치, 닫힌 뒤에는 결과의 브랜치와 사람이 할 명령."""
+    """저장소를 함께 쓰는 건 — 저장소와 시작한 곳, 방마다의 브랜치, 닫힌 뒤에는 결과의 브랜치와 사람이 할 명령.
+
+    닫힌 뒤의 결과와 명령은 커밋이 있는 브랜치의 것만이다 — 시작한 커밋 그대로인 것은 바퀴가 지운다. 저장소가 없어졌으면 알 수
+    없으므로 모두 보인다."""
     shared = c.get("repo")
     if not shared:
         return ""
@@ -1045,17 +1069,30 @@ def repo_lines(c: dict) -> str:
         f"Repository: {where} · started from {start} · nothing is copied"
         + ("" if there else " · it is not there now")
     ]
+
+    def commit(branch: str) -> str | None:
+        return repo.commit_of(Path(where), branch)
+
+    def note(branch: str) -> str:
+        if not c["closed"]:
+            return " · branch now" if branch == now else ""
+        return " · not there now" if there and commit(branch) is None else ""
+
     lines += [
-        f"{b['who']} — branch {b['branch']}"
-        + (" · branch now" if b["branch"] == now and not c["closed"] else "")
+        f"{b['who']} — branch {b['branch']}{note(b['branch'])}"
         for b in shared["branches"]
     ]
     commands = ""
     if c["closed"]:
+        empty = (None, shared["start"]) if there else ()
+        kept = [b for b in shared["branches"] if commit(b["branch"]) not in empty]
         result = now if kind(c["events"][-1]) == "accept" else None
-        if result:
+        if result and commit(result) in empty:
+            lines.append("Result: no commits to merge")
+            result = None
+        elif result:
             lines.append(f"Result: branch {result} in {where}")
-        commands = repo_commands(where, shared["branches"], result)
+        commands = repo_commands(where, kept, result) if kept or result else ""
     return "".join(f"<div>{escape(line)}</div>" for line in lines) + commands
 
 
