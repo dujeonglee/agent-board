@@ -15,7 +15,7 @@
 ## 요구사항
 
 - Python 3.10 이상
-- PATH 에 `agent-cli` ≥ 10.197.0 (노브 `tools_off` — 그보다 낮으면 흐름의 방이 만들어지지 않는다. wiki, 흐름의 감사, `Write the prompt from this` 를 쓰려면 ≥ 10.198.1. 10.144.0 미만이면 어느 방도 뜨지 않는다.
+- PATH 에 `agent-cli` ≥ 10.197.0 (노브 `tools_off` — 그보다 낮으면 흐름의 방이 만들어지지 않는다. wiki, 흐름의 감사, `Write the prompt from this` 를 쓰려면 ≥ 10.198.1, 흐름이 쓴 wiki 의 이력을 남기려면 ≥ 10.199.0. 10.144.0 미만이면 어느 방도 뜨지 않는다.
   버전별 기능은 [REFERENCE](docs/REFERENCE.md#agent-cli-버전별-기능))
 - agent-cli 에 모델 서버가 하나 이상 저장돼 있고(`agent-cli setup` 또는 보드의 ⚙ admin), 그 서버의 모델 중
   dialect 가 정해진 것이 하나 이상. 서버별 설정은 agent-cli 와 함께 올린다
@@ -113,7 +113,7 @@ AGENT_BOARD_PORT=8080 AGENT_BOARD_HOME=~/agent-board-data agent-board
 
 **결정하기.** 건이 마지막 단계에 오면 `need you` 에 뜬다. 각 단계가 남긴 글을 읽고 `Accept` 하거나
 까닭을 적어 돌려보낸다. 이 예에서는 로컬 35B 모델이 실패하는 테스트를 쓰고, 고치고, 전체 테스트를 돌려 본 뒤
-82초 만에 사람에게 넘겼다.
+82초 만에 사람에게 넘겼다. 마지막 카드의 `You close the task` 를 끄면 사람 없이 마지막 모델이 건을 닫는다.
 
 ![건 화면](docs/images/flow-case.png)
 
