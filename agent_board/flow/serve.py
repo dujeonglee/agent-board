@@ -151,6 +151,7 @@ class Instance:
         self.base = base.rstrip("/")
         self.sentence = "Starting"
         self.stop_note = ""  # Stop 이 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
+        self.wiki_note = ""  # Start 가 wiki 의 폴더를 만들지 못한 것 — 다음 Start 까지 한 줄로 남는다
         self.wake = threading.Event()
         # 이 인스턴스가 깨운 방 → (깨운 때(monotonic), 그때의 할 일(`flow next` 의 말), 다시 깨운 것인가). 메모리에만 —
         # 인스턴스가 다시 뜨면 처음부터다. 그 일을 마쳤거나 건이 그 단계를 떠나면 지우고, Start 는 모두 지운다(명세 7-4).
@@ -255,6 +256,7 @@ class Instance:
         return {
             **view,
             **seen,
+            **({"wiki": self.wiki_note} if self.wiki_note else {}),
             **({"branches": branches} if branches else {}),
             **({"commit": commit} if commit else {}),
             **({"tidy": tidy} if tidy else {}),
@@ -367,6 +369,7 @@ class Instance:
     def switch(self, on: bool) -> None:
         started = self.dir / "state" / "started"
         if on:
+            self.wiki_note = self.tidy.make()  # 첫 바퀴가 방을 깨우기 전에
             started.parent.mkdir(parents=True, exist_ok=True)
             started.touch()
             self.stop_note = ""
@@ -824,7 +827,7 @@ def flow_page(
         # 도는 정리와 감사는 바퀴의 문장이 말한다
         + "".join(
             f"<p class='sentence mute'>{escape(s[k])}</p>"
-            for k in ("branches", "commit", "tidy", "audit")
+            for k in ("wiki", "branches", "commit", "tidy", "audit")
             if s.get(k) and s[k] not in s["sentence"]
         )
     )
