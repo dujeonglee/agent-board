@@ -69,7 +69,7 @@
 
   function render() {
     if (!LIST.length) {
-      $root.innerHTML = mute("No wiki yet. Give a post or a flow a wiki name; it appears here with its first note.");
+      $root.innerHTML = mute("No wiki yet. Give a post or a flow a wiki name; it appears here when the flow starts or with the first note.");
       return;
     }
     const row = (w) =>

@@ -37,9 +37,19 @@ class Tidy(After):
         self.closing = 0  # 이번 바퀴가 아는 마지막 닫은 사건의 번호(:meth:`look`)
 
     def folder(self) -> Path | None:
-        """흐름의 wiki 의 폴더 — 흐름에 wiki 가 없거나, 아직 아무것도 쓰지 않았으면(폴더가 없다) None."""
+        """흐름의 wiki 의 폴더 — 흐름에 wiki 가 없거나, 그 폴더가 없으면(아직 Start 하지 않았거나, 못 만들었거나, 지웠다) None."""
         flow = json_file.read(self.dir / FLOW_FILE) or {}
         return wikis.folders().get(flow.get(WIKI))
+
+    def make(self) -> str:
+        """흐름의 wiki 의 폴더를 만든다 — Start 가 부른다. 못 하면 그 문장, 됐거나 wiki 가 없으면 ""."""
+        flow = json_file.read(self.dir / FLOW_FILE) or {}
+        try:
+            if WIKI in flow:
+                wikis.make(flow[WIKI])
+        except OSError as e:
+            return f"Could not make the wiki folder: {e}"
+        return ""
 
     def wiki(self) -> Path | None:
         """정리할 wiki 의 폴더 — :meth:`folder` 가 없거나, 정리를 껐으면 None."""

@@ -7,8 +7,8 @@
     inbox/*.md     다음 정리를 기다리는 메모
     inbox/<묶음>/   흐름의 건 하나의 메모 — ``decisions.md`` 가 생기면 다음 정리에 들어간다(`flow.bundle`)
 
-보드가 쓰는 것은 ``wiki.json`` 과 ``decisions.md`` 뿐이다. 나머지는 agent-cli 가 쓰고, 정리도 그 명령이 한다
-(`side_run.tidy`). 이름은 언제나 있는 것의 목록에서 찾는다 — 받은 글자로 경로를 만들지 않는다.
+보드가 쓰는 것은 ``wiki.json`` 과 ``decisions.md``, 그리고 흐름을 Start 할 때 만드는 빈 폴더(:func:`make`)뿐이다. 나머지는 agent-cli 가 쓰고, 정리도 그 명령이 한다
+(`side_run.tidy`). 읽을 이름은 언제나 있는 것의 목록에서 찾는다 — 받은 글자로 경로를 만들지 않는다.
 """
 
 from __future__ import annotations
@@ -35,6 +35,11 @@ def folders() -> dict[str, Path]:
     except OSError:
         return {}
     return {p.name: p for p in found if NAME.fullmatch(p.name)}
+
+
+def make(name: str) -> None:
+    """그 wiki 의 빈 폴더를 만든다. 이미 있으면 그대로 둔다. ``name`` 은 정의의 판정(`definition.problem`)을 지난 이름이다."""
+    (root() / name).mkdir(parents=True, exist_ok=True)
 
 
 def _markdown(place: Path, *but: str) -> list[Path]:
