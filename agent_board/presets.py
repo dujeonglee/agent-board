@@ -1,7 +1,7 @@
 """흐름 프리셋 (v1.60.0, 실험 기능) — 프리셋은 초안의 시작값이다. 고르면 초안에 복사되고, 그 뒤로 프리셋과 흐름은
 아무 관계가 없다.
 
-- 모양: ``flow.json`` 과 같되 ``name``·``auditor``·``at_once``·``wiki``·``tidy`` 가 없고 모델 단계의 ``models`` 줄마다 ``endpoint``·``model`` 이 없다. ``description``·
+- 모양: ``flow.json`` 과 같되 ``name``·``auditor``·``at_once``·``wiki``·``tidy``·``goal`` 이 없고 모델 단계의 ``models`` 줄마다 ``endpoint``·``model`` 이 없다. ``description``·
   ``audit``(감사의 보고 글)·단계의 ``why`` 는 프리셋에만 있는 열쇠(고르는 화면용, 초안으로 옮기지 않는다). **파일 이름(확장자 뺀 것)이 프리셋의 이름**이고 흐름 이름의 시작값이다.
 - 폴더 둘: 딸려 오는 것 ``agent_board/flow/presets/*.json``, 사용자의 것 ``<flows_root>/.presets/*.json``. 같은 이름이면
   사용자의 것만 보인다.
