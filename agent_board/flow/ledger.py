@@ -153,9 +153,9 @@ class Ledger:
         row = self.db.execute("SELECT why FROM goals WHERE case_n = ?", (n,))
         return next((r[0] for r in row), None)
 
-    def goal_count(self) -> int:
-        """목표의 모델이 만든 건의 수."""
-        return self.db.execute("SELECT COUNT(*) FROM goals").fetchone()[0]
+    def goal_cases(self) -> set[int]:
+        """목표의 모델이 만든 건들."""
+        return {r[0] for r in self.db.execute("SELECT case_n FROM goals")}
 
     def goal_accepted(self) -> list[int]:
         """목표의 모델이 만들고 Accept 로 닫힌 건들 — 가장 최근에 닫힌 것부터."""

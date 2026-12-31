@@ -10,6 +10,7 @@ import json
 import shutil
 import sys
 import tempfile
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from test_flow_repo import project  # noqa: F401
 from test_flow_wiki import WITH
 from test_repo import commit, git
 
+from agent_board import clone
 from agent_board.flow import serve
 from agent_board.flow.goal import Stuck, judge
 
@@ -114,9 +116,7 @@ def test_it_stops_after_the_tasks_of_one_start(make) -> None:
     for _ in range(2):
         lab.asked()
         lab.dropped()
-    assert lab.lap() == "Nothing to do — add a task"
-    assert lab.line() == "Goal: 2 tasks made. Press Stop, then Start to go on."
-    lab.inst.stop()
+    assert lab.lap() == "Stopped" and not lab.bench.view()["running"]
     assert lab.line() == "Goal: 2 tasks made. Press Start to go on."
     lab.inst.switch(True)
     assert lab.line() == "Goal: 0 of 2 tasks made since Start."
@@ -127,7 +127,7 @@ def test_it_stops_after_the_tasks_of_one_start(make) -> None:
 def test_done_ends_it_until_the_next_start(make) -> None:
     lab = make(_flow())
     lab.asked(DONE)
-    assert lab.lap() == "Nothing to do — add a task"
+    assert lab.lap() == "Stopped" and not lab.bench.view()["running"]
     assert lab.line() == "Goal reached: Task #1 checked every page."
     lab.inst = serve.Instance("t", lab.board.url, "/f/t")  # 인스턴스가 다시 떠도
     lab.lap()
@@ -150,8 +150,8 @@ def test_a_wrong_answer_is_not_asked_again(make, answer, why) -> None:
     lab = make(_flow())
     lab.asked(answer)
     lab.lap()
-    said = f"Goal: no next task — {why}. Press Stop, then Start to ask again."
-    assert lab.line() == said
+    assert lab.line() == f"Goal: no next task — {why}. Press Start to ask again."
+    assert not lab.bench.view()["running"]
     assert len(lab.runs()) == 1 and lab.bench.view()["open"] == 0
 
 
@@ -169,6 +169,56 @@ def test_no_answer_stops_it_too(make) -> None:
     assert "no next task — there is no answer (agent-cli exit 1" in lab.line()
     lab.lap()
     assert len(lab.runs()) == 1
+
+
+def test_the_last_audit_ends_before_the_flow_stops(make) -> None:
+    lab = make({**_flow(tasks=1), "auditor": {"endpoint": "far", "model": "big"}})
+    lab.asked()
+    lab.lap()
+    lab.dropped()
+    assert lab.lap() == "Auditing…"
+    assert lab.lap() == "Auditing…"
+    lab.started(2)
+    lab.end()
+    assert lab.lap() == "Stopped"
+
+
+def test_a_persons_task_runs_before_the_flow_stops(make) -> None:
+    lab = make(_flow())
+    lab.asked(DONE)
+    lab.bench.new("# Mine")
+    assert lab.lap() == "Woke #1 write"
+    lab.dropped()
+    assert lab.lap() == "Stopped"
+
+
+def test_a_task_added_during_the_last_lap_keeps_it_running(make, monkeypatch) -> None:
+    lab = make(_flow())
+    lab.asked(DONE)
+    dispatch = lab.inst.dispatch
+
+    def late(view: dict) -> list[str]:
+        said = dispatch(view)
+        lab.bench.new("# Mine")
+        return said
+
+    monkeypatch.setattr(lab.inst, "dispatch", late)
+    assert lab.lap() == "Nothing to do — add a task"
+    assert lab.bench.view()["running"]
+
+
+def test_a_task_added_after_the_look_is_not_doubled(make, monkeypatch) -> None:
+    """바퀴가 본 뒤에 일이 생겼다(목표의 앞 물음이 막 만든 것일 수도 있다) — 또 묻지 않는다."""
+    lab = make(_flow())
+    look = lab.inst.goal.look
+
+    def late(view: dict) -> None:
+        look(view)
+        lab.bench.new("# Mine")
+
+    monkeypatch.setattr(lab.inst.goal, "look", late)
+    lab.lap()
+    assert lab.inst.goal.server == "" and lab.runs() == []
 
 
 def test_a_task_a_person_adds_meanwhile_goes_first(make) -> None:
@@ -248,6 +298,11 @@ def test_what_the_model_reads(make) -> None:
     assert files["tasks.md"].splitlines()[0] == "- #1 Look — dropped: Not needed."
 
 
+def test_the_model_may_think(make) -> None:
+    lab = make(_flow(thinking="on"))
+    assert lab.asked()["args"][5:7] == ["--thinking", "on"]
+
+
 def test_the_answer_is_the_first_object() -> None:
     said = json.dumps(NEXT)
     assert judge(f"Here:\n```json\n{said}\n```") == (NEXT["task"], NEXT["why"])
@@ -265,12 +320,15 @@ def test_the_screens_say_who_wrote_the_task(make) -> None:
     state = lab.inst.state()
     page = serve.flow_page(state, "/f/t")
     assert "<p class='sentence mute'>Goal: 1 of 10 tasks made since Start.</p>" in page
+    assert page.count("<span class='chip'>AI</span>") == 1
     shown = serve.case_page(lab.bench.view_case(1), "/f/t", "t", seen=state)
     assert "Written by AI. It is &lt;old&gt;." in shown
     lab.dropped()
     lab.bench.new()
     shown = serve.case_page(lab.bench.view_case(2), "/f/t", "t", seen=state)
     assert "Written by AI" not in shown
+    page = serve.flow_page(lab.inst.state(), "/f/t")
+    assert page.count("<span class='chip'>AI</span>") == 1  # 닫힌 건에만
 
 
 # ── 폴더가 있는 목표 ──
@@ -447,33 +505,99 @@ def test_a_folder_that_is_gone_stops_it(work, tmp_path_factory) -> None:
     assert w.stuck() == f"There is no folder at {folder}"
 
 
-def test_a_copied_result_is_the_next_start(work, tmp_path_factory) -> None:
-    """앞 일의 결과 글에서 시작한다 — 지운 글이면 그 앞의 것."""
-    folder = tmp_path_factory.mktemp("plain").resolve()
-    w = work(_flow(MINE, folder=str(folder), how="copy"))
-    (w.lab.dir / "state" / "started").unlink()
+def _copies(folder: Path) -> dict:
+    return _flow(MINE, folder=str(folder), how="copy")
+
+
+@pytest.fixture
+def plain(tmp_path_factory) -> Path:
+    folder = tmp_path_factory.mktemp("out").resolve() / "notes"
+    folder.mkdir()
+    (folder / "a.txt").write_text("first")
+    return folder
+
+
+def test_a_folder_is_copied_once_and_results_go_on(work, plain) -> None:
+    """첫 일은 폴더의 사본에서, 그다음은 앞 일의 결과 글에서 — 지운 글이면 그 앞의 것."""
+    w = work(_copies(plain))
 
     def accepted(n: int, text: str) -> str:
-        post = w.board.post({"a.txt": text})
-        file = w.lab.note(w.lab.tmp / "h", "# Next")
-        w.lab.ok("goal", "why", "copy", post, str(folder), file, step="human")
-        (w.lab.dir / "state" / "started").touch()
         w.lab.woken("write/A")
+        room = w.lab.room("write/A")
+        (w.board.ws(room) / "a.txt").write_text(text)
         w.lab.send("write", n)
-        kept = w.lab.room("write/A")
         w.lab.human(n, "accept")
-        (w.lab.dir / "state" / "started").unlink()
-        w.lab.lap()
-        return kept
+        return room
 
-    first = accepted(1, "one")
-    second = accepted(2, "two")
-    w.lab.inst.switch(True)
+    source = w.task()["files"]["source"]
+    assert w.board.plain() == {source: "notes"}
+    assert w.board.files(source) == {"a.txt": "first"}
+    assert str(plain) in w.runs()[0]["args"][-1]
+    assert w.runs()[0]["files"]["files.txt"] == "a.txt  5\n"
+    one = accepted(1, "one!")
     case = w.task()
-    assert case["files"]["source"] == second
-    assert w.runs()[-1]["files"]["files.txt"] == "a.txt  3\n"
-    assert str(w.board.ws(second)) in w.runs()[-1]["args"][-1]
-    assert w.lab.view()["last_folder"] == {"path": str(folder), "shared": False}
+    assert case["n"] == 2 and case["files"]["source"] == one
+    assert str(w.board.ws(one)) in w.runs()[1]["args"][-1]
+    assert w.runs()[1]["files"]["files.txt"] == "a.txt  4\n"
+    assert w.lab.view()["last_folder"] == {"path": str(plain), "shared": False}
+    two = accepted(2, "two")
+    assert w.task()["files"]["source"] == two
     w.lab.human(3, "drop", note="No.")
-    w.board.store.delete(second)
-    assert w.task()["files"]["source"] == first
+    w.board.store.delete(two)
+    assert w.task()["files"]["source"] == one
+    assert (plain / "a.txt").read_text() == "first"
+    assert set(w.board.plain()) == {source, one}
+
+
+def test_another_folder_is_copied_anew(work, plain, tmp_path_factory) -> None:
+    w = work(_copies(plain))
+    w.task()
+    w.lab.woken("write/A")
+    w.lab.send("write", 1)
+    (w.lab.dir / "state" / "started").unlink()
+    w.lab.human(1, "accept")
+    w.lab.lap()
+    other = tmp_path_factory.mktemp("other").resolve()
+    w.lab.write_flow(_copies(other))
+    w.lab.inst.switch(True)
+    source = w.task()["files"]["source"]
+    assert w.board.plain()[source] == other.name
+
+
+def test_a_failed_copy_stops_it(work, plain, monkeypatch) -> None:
+    def broken(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(clone, "clone_paths", broken)
+    w = work(_copies(plain))
+    goal = w.lab.inst.goal
+    w.lab.until(lambda: goal.marks()["problem"] and not goal.server, "not stuck")
+    assert goal.marks()["problem"] == "could not copy the folder: disk full"
+    assert w.board.plain() == {} and w.lab.view()["open"] == 0
+
+
+@pytest.mark.parametrize("how", ["stop", "person"])
+def test_a_copy_without_a_task_is_removed(work, plain, monkeypatch, how) -> None:
+    """복사하는 동안 Stop 했거나 사람이 일을 넣었다."""
+    begun, go, real = threading.Event(), threading.Event(), clone.clone_paths
+
+    def slow(*a, **k):
+        begun.set()
+        assert go.wait(10)
+        return real(*a, **k)
+
+    monkeypatch.setattr(clone, "clone_paths", slow)
+    w = work(_copies(plain))
+    inst = w.lab.inst
+    inst.switch(True)
+    before = inst.goal.marks()
+    w.lab.lap()
+    assert begun.wait(10)
+    if how == "stop":
+        inst.goal.halt.set()
+    else:
+        w.lab.new("# Mine")
+    go.set()
+    inst.goal.thread.join(timeout=10)
+    assert w.board.plain() == {} and inst.goal.marks() == before
+    assert w.lab.view()["open"] == (how == "person")

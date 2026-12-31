@@ -833,9 +833,11 @@ def cmd_view(_args) -> None:
     """The flow at a glance as JSON — the instance draws its screen and /api/state from it."""
     cases = LEDGER.cases(closed=True)
     open_ = [c for c in cases if c["state"] != CLOSED]
+    by_goal = LEDGER.goal_cases()
 
     def brief(c: dict) -> dict:
-        return {"n": c["n"], "title": c["title"], "state": c["state"]}
+        ai = {"ai": True} if c["n"] in by_goal else {}  # 목표의 모델이 만든 건
+        return {"n": c["n"], "title": c["title"], "state": c["state"], **ai}
 
     def open_brief(c: dict, step: dict) -> dict:
         # 의견 칩은 열린 건에만 — 닫힌 건(done)은 쌓이기만 하니 그 사건을 읽지 않는다

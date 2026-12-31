@@ -432,8 +432,13 @@ class Instance:
         cases = [c for col in view["steps"] for c in col["cases"]]
         picks = [f"#{c['n']} {c['state']}" for c in cases if c.get("pick")]
         yours = view["need_you"] - len(picks)
+        done = self.dispatch(view)
+        # 목표가 끝났으면 흐름도 멈춘다 — 밀린 정리와 감사가 끝난 뒤에
+        if self.goal.over() and not any(j.server or j.wants() for j in self.jobs):
+            self.switch(False)
+            return "Stopped"
         said = [
-            *self.dispatch(view),
+            *done,
             *([TIDYING] if self.tidy.server else []),
             *([AUDITING] if self.audit.server else []),
             *([WRITING] if self.goal.server else []),
@@ -741,6 +746,11 @@ def your_turn_chip(case: dict, step: dict) -> str:
     return ""
 
 
+def ai_chip(case: dict) -> str:
+    """목표의 모델이 만든 건의 작은 칩 — 흐름 화면의 건 옆."""
+    return " <span class='chip'>AI</span>" if case.get("ai") else ""
+
+
 def noted_chip(case: dict) -> str:
     """의견이 달린 건(마지막 사건이 의견)의 작은 칩 — 흐름 화면의 건 옆과 건 화면 머리."""
     return " <span class='chip'>note</span>" if case.get("noted") else ""
@@ -872,6 +882,7 @@ def flow_page(
         return (
             "".join(
                 f"<li><a href='{base}/case/{c['n']}'>#{c['n']} {escape(first(c['title'], 34))}</a>"
+                + ai_chip(c)
                 + noted_chip(c)
                 + your_turn_chip(c, step)
                 + room_link(s["waiting"].get(str(c["n"])), WAITING)
