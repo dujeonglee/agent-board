@@ -69,6 +69,7 @@ from agent_board.flow.dispatch import (
     rooms,
     rooms_among,
 )
+from agent_board.flow.goal import WRITING, Goal
 from agent_board.flow.ledger import Ledger, kind
 from agent_board.flow.look import page
 from agent_board.flow.record import Record
@@ -166,8 +167,9 @@ class Instance:
         self.tidy = Tidy(self.dir, self.wake.set)
         self.dropped = Record(self.dir / "state" / "branches.json")
         self.audit = Audit(name, self.dir, self.wake.set)
-        # 사람의 결정 뒤에 하는 일, 먼저 볼 것부터 — 정리한 문서는 다음 방이 읽고, 감사의 프리셋은 사람이 읽는다
-        self.jobs = (self.tidy, self.audit)
+        self.goal = Goal(self.dir, board_url, self.tidy, self.human, self.wake.set)
+        # 사람의 결정 뒤에 하는 일, 먼저 볼 것부터 — 정리한 문서는 다음 일을 쓰는 모델과 방이 읽고, 감사의 프리셋은 사람이 읽는다
+        self.jobs = (self.tidy, self.audit, self.goal)
         # 요청 출처 규칙 — 보드와 같은 판정, 같은 설정(`AGENT_BOARD_ALLOWED_HOSTS`)
         self.allowed = allowed_hosts(
             names_from_env(os.environ.get(ALLOWED_HOSTS_ENV, ""))
@@ -253,6 +255,7 @@ class Instance:
         audit = self.audit.line() if self.audit.auditor() else ""
         branches = self.dropped.line()
         commit, tidy = self.tidy.committed(), self.tidy.line()
+        goal = self.goal.line(view)
         return {
             **view,
             **seen,
@@ -261,6 +264,7 @@ class Instance:
             **({"commit": commit} if commit else {}),
             **({"tidy": tidy} if tidy else {}),
             **({"audit": audit} if audit else {}),
+            **({"goal": goal} if goal else {}),
             "need_you": view["need_you"] + len({*seen["waiting"], *seen["ended"]}),
             "sentence": self.sentence,
         }
@@ -370,6 +374,7 @@ class Instance:
         started = self.dir / "state" / "started"
         if on:
             self.wiki_note = self.tidy.make()  # 첫 바퀴가 방을 깨우기 전에
+            self.goal.begin()
             started.parent.mkdir(parents=True, exist_ok=True)
             started.touch()
             self.stop_note = ""
@@ -407,7 +412,7 @@ class Instance:
         self.stop_note = "; ".join(self.stop_rooms())
 
     def end_jobs(self) -> None:
-        """도는 정리와 감사를 끝낸다 — 둘 다에 먼저 알리고 기다린다(하나씩 하면 기다리는 때가 더해진다)."""
+        """도는 정리·감사·목표를 끝낸다 — 모두에 먼저 알리고 기다린다(하나씩 하면 기다리는 때가 더해진다)."""
         for job in self.jobs:
             job.halt.set()
         for job in self.jobs:
@@ -421,6 +426,7 @@ class Instance:
         if not view["running"]:
             self.end_jobs()
         self.keep_results(view)
+        self.goal.look(view)
         if not view["running"]:
             return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
         cases = [c for col in view["steps"] for c in col["cases"]]
@@ -430,6 +436,7 @@ class Instance:
             *self.dispatch(view),
             *([TIDYING] if self.tidy.server else []),
             *([AUDITING] if self.audit.server else []),
+            *([WRITING] if self.goal.server else []),
             *([f"Waiting for your pick: {', '.join(picks)}"] if picks else []),
             *([f"Waiting for you: {yours} task(s)"] if yours else []),
         ]
@@ -543,7 +550,7 @@ class Instance:
         ]
         now_at = (busy or begun or ready)[:1]
         current = now_at[0][:2] if now_at else None
-        # 서버마다 `at_once` 까지 — 정리와 감사도 저마다 하나다. 방보다 먼저 본다: 뒤에 보면 일이 이어지는 동안 방이 늘 그 서버를 먼저 잡는다
+        # 서버마다 `at_once` 까지 — 정리와 감사와 목표도 저마다 하나다. 방보다 먼저 본다: 뒤에 보면 일이 이어지는 동안 방이 늘 그 서버를 먼저 잡는다
         servers = Counter(models[s][e]["endpoint"] for _n, s, e in busy)
         for job in self.jobs:
             server = "" if job.server else job.wants()
@@ -824,10 +831,10 @@ def flow_page(
             if saved is not None and not s["running"]
             else ""
         )
-        # 도는 정리와 감사는 바퀴의 문장이 말한다
+        # 도는 정리와 감사와 목표는 바퀴의 문장이 말한다
         + "".join(
             f"<p class='sentence mute'>{escape(s[k])}</p>"
-            for k in ("wiki", "branches", "commit", "tidy", "audit")
+            for k in ("goal", "wiki", "branches", "commit", "tidy", "audit")
             if s.get(k) and s[k] not in s["sentence"]
         )
     )
@@ -970,7 +977,7 @@ def case_page(
         f"{files_lines(c, name, seen['steps'], posts)}"
         f"{changes_lines(n, name, base, seen, posts)}"
         f"{repo_lines(c)}"
-        f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
+        f"<section><h2>Task</h2>{by_goal(c)}<pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
         decision = "<section><p class='mute'>This task is done.</p></section>"
@@ -1024,6 +1031,13 @@ def case_page(
         + f"<section><h2>Written so far</h2>{written}</section>"
     )
     return page(f"Task {n}", crumbs(name, base, n), body, REFRESH)
+
+
+def by_goal(c: dict) -> str:
+    """목표의 모델이 만든 건 — 누가 썼고 왜 이 일인가."""
+    if "goal" not in c:
+        return ""
+    return f"<p class='mute'>Written by AI. {escape(c['goal'])}</p>"
 
 
 def startable(posts: list[dict]) -> list[dict]:
