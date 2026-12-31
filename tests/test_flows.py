@@ -95,7 +95,8 @@ def test_the_folders_are_the_list(tmp_path, bench):
     assert row["name"] == "t" and row["url"] == "/f/t/" and row["problem"] is None
     assert (row["running"], row["open"], row["need_you"]) == (False, 0, 0)
     assert row["steps"] == ["write", "review", "check", "you"]
-    assert row["sentence"] == "Stopped"
+    # 막 뜬 인스턴스는 첫 바퀴를 돌기 전일 수 있다
+    assert row["sentence"] in ("Starting", "Stopped")
     _kill(_pid(bench))
     osdep.remove_tree(bench.dir)
     assert c.get("/api/flows").json() == []
