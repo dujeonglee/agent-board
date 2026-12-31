@@ -1,19 +1,22 @@
 """이 컴퓨터의 git 저장소 — 읽기는 git 을 실행하지 않고 파일로만 한다(보드·엔진·흐름 화면이 함께 쓴다). 못 읽으면 None.
-git 을 실행하는 것은 닫힌 건의 빈 브랜치를 지울 때뿐이다(:func:`drop_empty`).
+git 을 실행하는 것은 둘뿐이다: 닫힌 건의 빈 브랜치를 지울 때(:func:`drop_empty`)와 커밋 하나의 파일을 다른 폴더에 풀 때(:func:`unpack`).
 
 읽는 것은 둘이다: 지금 checkout 한 브랜치와 커밋(:func:`head`), 어떤 브랜치가 있는가와 그 커밋(:func:`commit_of`).
 커밋이 하나도 없는 저장소와 ref 를 `reftable` 형식으로 두는 저장소는 읽지 못한다."""
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import subprocess
+import tempfile
 from pathlib import Path
 
 HASH = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # SHA-1, SHA-256
 HEADS = "refs/heads/"
 GIT_S = 30  # git 명령 하나의 시간 상한
+UNPACK_S = 120  # 커밋을 푸는 명령의 상한 — 저장소가 크면 오래 걸린다
 
 
 def _hash(text: str) -> str | None:
@@ -71,22 +74,38 @@ def drop_empty(folder: Path, branches: list[str], start: str) -> None:
         _run(folder, "branch", "-D", *empty)
 
 
-def _run(folder: Path, *args: str) -> str:
-    """git 명령 하나 → 그 출력. `.git` 을 못 박는다 — git 이 스스로 찾으면 위쪽 폴더의 저장소를 고칠 수 있다."""
+def unpack(folder: Path, commit: str, out: Path) -> None:
+    """``commit`` 의 파일을 빈 폴더 ``out`` 에 푼다. 못 하면 ``OSError`` 와 까닭.
+
+    임시 인덱스를 써서 저장소에는 아무것도 적지 않는다 — worktree 는 저장소에 기록을 남기고, `git archive` 는 `export-ignore` 인
+    파일을 빠뜨린다."""
+    with tempfile.TemporaryDirectory() as tmp:
+        index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        for step in (("read-tree", commit), ("checkout-index", "-a")):
+            _run(folder, f"--work-tree={out}", *step, seconds=UNPACK_S, env=index)
+
+
+def _run(
+    folder: Path, *args: str, seconds: int = 0, env: dict[str, str] | None = None
+) -> str:
+    """git 명령 하나 → 그 출력. `.git` 을 못 박는다 — git 이 스스로 찾으면 위쪽 폴더의 저장소를 고칠 수 있다.
+    ``seconds`` 는 시간 상한, 없으면 :data:`GIT_S`."""
+    seconds = seconds or GIT_S
     try:
         out = subprocess.run(
             ["git", f"--git-dir={folder / '.git'}", *args],
             cwd=folder,
+            env={**os.environ, **(env or {})},
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=GIT_S,
+            timeout=seconds,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        raise OSError(f"git did not finish in {GIT_S} seconds") from None
+        raise OSError(f"git did not finish in {seconds} seconds") from None
     if out.returncode:
         raise OSError(" ".join(out.stderr.split()))
     return out.stdout
