@@ -79,8 +79,8 @@
   모델이 여럿인 단계와 감사에서만 뜻이 있다. 세는 범위는 아래 "바퀴".
 - `wiki`(없어도 된다, v1.77.0)는 이 흐름의 모든 방이 읽고 메모를 남기는 wiki 의 이름(소문자·숫자·`-`, 40자까지). `tidy` 는 건이 닫힐 때 그
   wiki 를 정리하는가 — `false` 면 하지 않고, 없으면 한다. 아래 "wiki".
-- `goal`(없어도 된다, v1.80.0)은 사람이 적은 목표 — `{"text": …, "endpoint": …, "model": …, "tasks": 10, "folder": "/my/project", "how": "share"}`.
-  열린 건이 없으면 그 모델이 다음 일을 만든다. `tasks` 는 Start 한 번에 만들 일의 수(1 이상의 정수, 없으면 10), `folder` 는 첫 일이 시작할 폴더(없으면
+- `goal`(없어도 된다, v1.80.0)은 사람이 적은 목표 — `{"text": …, "endpoint": …, "model": …, "thinking": "off", "tasks": 10, "folder": "/my/project", "how": "share"}`.
+  열린 건이 없으면 그 모델이 다음 일을 만들고, 목표가 끝나면 흐름이 멈춘다. `tasks` 는 Start 한 번에 만들 일의 수(1 이상의 정수, 없으면 10), `folder` 는 첫 일이 시작할 폴더(없으면
   빈 방), `how` 는 그것을 쓰는 법(`copy`·`share`, 폴더가 있을 때만)이다. 아래 "목표".
 - `to` 는 다른 단계 이름의 목록. 비면 바로 아래 단계 하나, 마지막 단계의 `to` 는 되돌릴 곳이고 비면 없다.
 - **마지막 단계가 건을 닫는다**(v1.79.0). 사람이면 화면의 `Accept`, 모델이면 그 방의 `flow accept FILE` 이다. 건을 닫는 모델은 하나다
@@ -419,25 +419,29 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 
 ### 목표 (v1.80.0)
 
-**목표(`goal`)가 있고 Start 상태인 흐름은 열린 건이 없으면 목표의 모델이 다음 일을 만든다.** 건이 하나도 없을 때도 같다 — 목표만 적고 Start 하면 돈다.
+**목표(`goal`)가 있고 Start 상태인 흐름은 열린 건이 없으면 목표의 모델이 다음 일을 만든다.** 건이 하나도 없을 때도 같다 — 목표만 적고 Start 하면 돈다. 목표가 끝나면 흐름이 스스로 멈춘다(Stopped).
 목표가 없는 흐름은 전과 같다.
 
 - 시작하는 자리: 목표가 만든 건 가운데 결과를 남기고 닫힌 가장 최근 것의 결과다. 없으면 목표의 폴더다. 함께 쓰기(`share`)의 결과는 그 건의 결과 브랜치의
   커밋, 복사(`copy`)의 결과는 Accept 로 남은 글이다. Drop 한 건, 커밋이 없거나 결과 브랜치·글을 지운 건은 결과가 없어 그 앞의 것을 본다. 지금의 목표와 같은
   폴더를 같은 법으로 쓴 건만 본다. 사람이 넣은 건의 결과는 보지 않는다. 폴더가 없는 목표의 일은 언제나 빈 방에서 시작한다.
+- 복사의 첫 일은 모델의 답이 온 뒤 흐름이 목표의 폴더를 보통 글(제목은 폴더의 이름, 서버·모델은 목표의 것)로 복사하고 그 글에서 시작한다 — 사람이 새 일 칸에서 폴더를 고른
+  것과 같다. 일을 만들지 못했으면(Stop, 사람이 넣은 일) 그 글을 지운다.
 - 함께 쓰기는 사람의 브랜치를 다시 보지 않는다: 첫 일 뒤에 사람이 한 커밋은 다음 일에 들어가지 않는다. 결과는 브랜치로 남고, 합치는 것은 사람이다.
-- 묻는 법: 아래 "옆 실행" 한 번 — 30 턴, 600 초, 사고 없이. 읽을 것은 `goal.md`(목표의 글), `tasks.md`(모든 건의 제목과 어떻게 닫혔는가), `cases/<n>.md`
+- 묻는 법: 아래 "옆 실행" 한 번 — 30 턴, 600 초. 읽을 것은 `goal.md`(목표의 글), `tasks.md`(모든 건의 제목과 어떻게 닫혔는가), `cases/<n>.md`
   (가장 최근 세 건의 전문), `summary.md`(전체 기록의 수)이고, 폴더가 있으면 `files.txt`(파일마다 경로와 크기 한 줄)다. 질의는 시작하는 자리의 폴더와
   wiki 폴더를 경로로 말한다. 함께 쓰기면 보드가 그 커밋의 파일을 임시 폴더에 풀고(120 초까지, 저장소에는 아무것도 적지 않는다) 끝나면 지운다.
 - 답은 `answer.json` — `{"task", "why"}`(다음 일)이거나 `{"done": true, "why"}`(목표에 닿았거나, 더 할 일이 없다)다.
-- 때: wiki 정리가 돌면 그 뒤다. 방 하나처럼 그 서버의 자리 하나(`at_once`)를 쓴다. 묻는 동안 사람이 일을 넣었으면 그 답은 버리고, 그 건이 닫힌 뒤
+- 때: 닫힌 건의 뒤처리(결과 글, wiki 커밋)와 도는 wiki 정리가 끝난 뒤다. 방 하나처럼 그 서버의 자리 하나(`at_once`)를 쓴다. 묻는 동안 사람이 일을 넣었으면 그 답은 버리고, 그 건이 닫힌 뒤
   새 기록으로 다시 묻는다.
-- 멈추는 때는 넷이다: 답이 `done` 이다, 이번 Start 뒤로 `tasks` 건을 만들었다, 다음 일을 얻지 못했다(답의 모양이 틀렸거나, 답이 없거나, 폴더를 쓸 수 없다 — 같은 기록으로
-  다시 묻지 않는다), 사람이 Stop 했다(도중의 물음은 아무것도 적지 않는다). 앞의 셋은 배차를 끄지 않는다 — 사람이 넣은 일은 돈다. Start 가 모두 지우고 다시 한다.
-- `state/goal.json` `{from, done, problem}`: `from` 은 Start 때까지 목표가 만든 건의 수(이번에 만든 수는 장부에서 센다), `done`·`problem` 은 끝났거나 멈춘 까닭.
+- 끝나는 때는 셋이다: 답이 `done` 이다, 이번 Start 뒤로 `tasks` 건을 만들었다, 다음 일을 얻지 못했다(답의 모양이 틀렸거나, 답이 없거나, 폴더를 쓸 수 없다 — 같은 기록으로
+  다시 묻지 않는다). 끝났고, 열린 건이 없고, 정리와 감사가 돌지도 밀려 있지도 않으면 바퀴가 배차를 끈다 — 사람의 Stop 과 같은 스위치다. 그사이 사람이 넣은 건은
+  마저 돈다. Start 가 센 것과 까닭을 지우고 다시 묻는다. 사람의 Stop 은 도는 물음도 끝내고, 그 물음은 아무것도 적지 않는다.
+- 멈춘 흐름에 사람이 넣은 일은 Start 를 눌러야 돈다. 그 일이 닫히면 목표가 다시 묻는다.
+- `state/goal.json` `{from, done, problem}`: `from` 은 Start 때까지 목표가 만든 건의 수(이번에 만든 수는 장부에서 센다), `done`·`problem` 은 끝난 까닭.
 - 화면: 흐름 화면 맨 위의 한 줄이자 `/api/state` 의 `goal` — `Goal: writing the next task…`, `Goal: 3 of 10 tasks made since Start.`, `Goal reached: <까닭>`,
-  `Goal: 10 tasks made. Press Stop, then Start to go on.`, `Goal: no next task — <까닭>. Press Stop, then Start to ask again.`(멈춰 있으면 `Press Start …`).
-  건 화면은 목표가 만든 일의 글 위에 `Written by AI. <까닭>` 을 보인다. 방이 읽는 `flow show` 에는 없다.
+  `Goal: 10 tasks made. Press Start to go on.`, `Goal: no next task — <까닭>. Press Start to ask again.` 멈춘 뒤에도 보이고 Start 가 지운다.
+  목표가 만든 건은 흐름 화면의 건 옆에 칩 `AI`(`/api/state` 의 건마다 `ai`), 건 화면의 Task 위에 `Written by AI. <까닭>` 이 있다. 방이 읽는 `flow show` 에는 없다.
 
 ### 옆 실행
 
@@ -509,7 +513,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
   묻고(`Discard the draft`·`Keep editing`), 버리면 곧바로 시작 화면이다(보드 목록의 `Discard` 와 같은 요청).
 
 - 단계 카드: 번호, 이름, Model|You, ↑ ↓ ✕, `Server · model`(새 방 폼과 같은 출처 — 서버마다 방언이 정해진 모델),
-  `Thinking`, `+ Add model`, `Tools off: …` 와 `Edit…`(펼치면 묶음마다 체크박스, 체크 = 켜짐 — 이름과 묶음은 agent-cli 의 노브 표에서 온다. 표에 없으면 눌리지 않고 까닭을 말한다. 새 단계는 `ask` 를 끈 채로 시작한다), 프롬프트, `Sends the task to` 체크. 맨 아래에 흐름의 `Goal`(글이 비면 정의에 열쇠가 없고 나머지 칸이 꺼져 있다. `Model that writes the next task`, `Tasks per Start`, `Folder` — 적으면 보드의 판정(`/api/folder`) 한 줄이 뜨고, git 저장소면 복사와 함께 쓰기를 고른다), `Wiki`(비우면 없다. 적으면 `Tidy it when a task closes` 가 켜진 채로 열린다)와 `Auditor`(첫 항목 `No auditor` 가 기본 — 고르지 않으면 정의에 열쇠가 없다)와 `Thinking`, `Rooms at once`(`at_once` — 모델 줄과 감사와 목표가 쓰는 서버마다 숫자 하나, 1 이면 정의에 없다). 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·✕ 와 `Angle`(머지일 때만)이 붙고
+  `Thinking`, `+ Add model`, `Tools off: …` 와 `Edit…`(펼치면 묶음마다 체크박스, 체크 = 켜짐 — 이름과 묶음은 agent-cli 의 노브 표에서 온다. 표에 없으면 눌리지 않고 까닭을 말한다. 새 단계는 `ask` 를 끈 채로 시작한다), 프롬프트, `Sends the task to` 체크. `Name` 바로 아래에 흐름의 `Goal`(글이 비면 정의에 열쇠가 없고 나머지 칸이 잠긴다. 모델, `Thinking`, `Tasks per Start`, `Its tasks start from` — 적으면 보드의 판정(`/api/folder`) 한 줄이 뜨고, git 저장소면 복사와 함께 쓰기를 고른다). 맨 아래에 흐름의 `Wiki`(비우면 없다. 적으면 `Tidy it when a task closes` 가 켜진 채로 열린다)와 `Auditor`(첫 항목 `No auditor` 가 기본 — 고르지 않으면 정의에 열쇠가 없다)와 `Thinking`, `Rooms at once`(`at_once` — 모델 줄과 감사와 목표가 쓰는 서버마다 숫자 하나, 1 이면 정의에 없다). 모델이 둘 이상이면 줄마다 이름(`A`·`B`…)·✕ 와 `Angle`(머지일 때만)이 붙고
   `Ends by: Merge | Vote` 가 보인다. `Vote` 면 `Rounds` 칸과 `Each round runs every model twice.` 더한 줄은 위 줄의 서버·모델·사고를 물려받는다. 마지막 카드에는 `Model|You` 대신 체크 `You close the task` 가 있다. 켜져 있으면(시작값) 그 카드는 `You · last` 로 언제나 끝이고, 끄면 그 카드가 없어져 마지막 모델 단계가 `closes the task` 가 된다. 다시 켜면 `decide` 카드가 끝에 붙는다. 새 단계는 위 단계의
   첫 줄의 서버·모델·사고를 물려받는다(첫 단계는 기본 서버의 기본 모델).
 - `Create flow`: 검사가 None 일 때만. 흐름 폴더와 `shared/` 를 만들고 정의(`writer` 를 뺀 것)를 `flow.json` 으로 쓰고 `.draft` 를 지운다.
@@ -562,9 +566,9 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
   건을 옮길 글이 더 오지 않는다. 앞선 방문에서 생긴 뺀 자리의 방은 Start 뒤의 바퀴가 지운다.
   끝내는 법도 같다(`… Change how it ends when it has moved on.`) — 이미 낸 결과와 표는 그 끝내는 법으로 읽힌다.
 - 화면 `/f/<이름>/modify`(보드가 그린다 — 서버·모델 목록과 저장이 보드의 것이다): 단계마다 이름·갈 곳(읽기만), 모델 단계는
-  `Server · model`·`Thinking`·`Tools off`(새 흐름 화면과 같은 조각)·프롬프트, 사람 단계는 `Nothing to change.`, 맨 아래 `Rules`, `Goal`, `Wiki`, `Auditor`, `Rooms at once`.
+  `Server · model`·`Thinking`·`Tools off`(새 흐름 화면과 같은 조각)·프롬프트, 사람 단계는 `Nothing to change.`, 맨 위 `Goal`, 맨 아래 `Rules`, `Wiki`, `Auditor`, `Rooms at once`.
   `Review changes` 는 화면 안에 확인을 띄운다 — 단계마다 바뀌는 것(`server a → b`·`model a → b`·`thinking off → on`·
-  `ends by merge → vote`·`rounds 10 → 4`·`prompt edited`·`tools off ask → ask, edit_file`, `rules edited`, `auditor none → omlx · Qwen4 (thinking on)`, `rooms at once on omlx 1 → 2`, `wiki none → agent-cli`, `tidy when a task closes on → off`, `goal added (omlx · Qwen4, 10 per Start, folder none)`·`goal removed`·`goal text edited`, 모델이 여럿이면 앞에 참가자 — `B server a → b`·`B angle edited`·`model B added`·`model B
+  `ends by merge → vote`·`rounds 10 → 4`·`prompt edited`·`tools off ask → ask, edit_file`, `rules edited`, `auditor none → omlx · Qwen4 (thinking on)`, `rooms at once on omlx 1 → 2`, `wiki none → agent-cli`, `tidy when a task closes on → off`, `goal added (omlx · Qwen4 (thinking off), 10 per Start, starts from an empty room)`·`goal removed`·`goal text edited`, 모델이 여럿이면 앞에 참가자 — `B server a → b`·`B angle edited`·`model B added`·`model B
   removed`)과 다시 뜰 방(`#<건> <단계>`, 모델이 여럿이면 끝에 참가자). 확인은 아무것도 쓰지 않는다(`POST /api/flows/<이름>/preview`
   → `{problem, restart}`). `Save` 뒤에는 멈춘 흐름 화면으로 돌아와 `Saved. N room(s) will restart with the new settings.
   Press Start to go on.` 을 보인다 — 저장이 흐름을 다시 돌리지 않는다. 거절은 한 문장이고 적던 것은 칸에 남는다.

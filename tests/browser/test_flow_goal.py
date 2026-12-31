@@ -10,8 +10,10 @@ from test_flow_modify import FLOW, _flow, _setup
 from test_flow_modify import _open as _open_modify
 
 TEXT, TASKS = "textarea[data-goal='text']", "input[data-goal='tasks']"
+FOLDER_SAID = "A folder — every room gets a copy of it."
 FOLDER, SAID = "input[data-goal='folder']", "#goal-folder"
-GOAL = {"text": "Every page is true.", "endpoint": "home", "model": "m"}
+HOME = {"endpoint": "home", "model": "m", "thinking": "off"}
+GOAL = {"text": "Every page is true.", **HOME}
 
 
 def test_the_draft_saves_a_goal_only_when_there_is_a_text(board, browser, tmp_path):
@@ -28,14 +30,17 @@ def test_the_draft_saves_a_goal_only_when_there_is_a_text(board, browser, tmp_pa
     page.fill(FOLDER, str(folder))
     want = {**GOAL, "tasks": 3, "folder": str(folder), "how": "copy"}
     assert _wait(lambda: _saved(board)["goal"] == want)
-    assert _wait(lambda: page.inner_text(SAID) == f"1 file in {folder}.")
+    assert _wait(lambda: page.inner_text(SAID) == FOLDER_SAID)
     assert page.locator("#goal-how").is_hidden()  # git 저장소가 아니다
     page.fill(FOLDER, str(folder / "gone"))
     assert _wait(lambda: "There is no folder at" in page.inner_text(SAID))
     page.fill(FOLDER, "")
     assert _wait(lambda: _saved(board)["goal"] == {**GOAL, "tasks": 3})
+    page.check("input[data-goal-think]")
+    assert _wait(lambda: _saved(board)["goal"]["thinking"] == "on")
     page.fill(TEXT, "")
     assert _wait(lambda: "goal" not in _saved(board))
+    assert page.locator("input[data-goal-think]").is_disabled()
     page.fill(TEXT, "Again.")  # 나머지 칸의 값에서 이어 간다
     assert _wait(lambda: _saved(board).get("goal", {}).get("tasks") == 3)
 
@@ -47,12 +52,17 @@ def test_a_repository_can_be_shared(board, browser, tmp_path):
     page.fill(TEXT, GOAL["text"])
     page.fill(FOLDER, str(folder))
     page.wait_for_selector("#goal-how", state="visible", timeout=8000)
+    said = page.inner_text(SAID)  # 커밋이 없는 저장소의 HEAD 는 읽지 못한다
+    assert said == "A git repository."
     page.check("input[data-goal-how][value='share']")
     assert _wait(lambda: _saved(board)["goal"]["how"] == "share")
     page.reload(wait_until="load")
     page.wait_for_selector("#draft .step", timeout=8000)
     assert page.locator("input[data-goal-how][value='share']").is_checked()
     assert page.input_value(FOLDER) == str(folder)
+
+
+ADDED = "goal added (home · m (thinking off), 2 per Start, starts from an empty room)"
 
 
 def test_modify_adds_and_removes_the_goal(board, browser):
@@ -63,7 +73,7 @@ def test_modify_adds_and_removes_the_goal(board, browser):
     page.click("button[data-act='review']")
     page.wait_for_selector("button[data-act='save']", timeout=8000)
     said = page.inner_text("#confirm")
-    assert "goal added (home · m, 2 per Start, folder none)" in said
+    assert ADDED in said
     assert "No room needs to restart." in said
     page.click("button[data-act='save']")
     assert _wait(lambda: _flow(board) == {**FLOW, "goal": {**GOAL, "tasks": 2}})

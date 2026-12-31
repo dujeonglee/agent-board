@@ -300,7 +300,7 @@ v1.33 까지는 보드가 스케줄러였다(DB 테이블 + 워크스페이스 �
 > agent-cli 방과 같은 규칙. ① 요청의 `Host` 이름이 IP 주소·`localhost`·이 컴퓨터의 이름(과 `.local` 꼴)·
 > `AGENT_BOARD_ALLOWED_HOSTS` 의 이름이 아니면 403(모든 메서드 — DNS rebinding 은 공격자의 이름을 거쳐야 한다).
 > ② 상태를 바꾸는 요청(GET·HEAD·OPTIONS 밖)에 `Origin` 이 붙어 있으면 그 `host:port` 가 `Host` 와 같아야 한다
-> (`Origin: null` 은 다르다). `Origin` 이 없는 요청(curl·스크립트·흐름 배차)은 받는다. 거절은 403 과 영어 한 문장.
+> (`Origin: null` 은 다르다). `Origin` 이 없는 요청(curl·스크립트·흐름 배차)은 받는다. 폴더에서 글 만들기(`clone_folder`)는 `Origin` 이 꼭 있어야 하지만, 어느 흐름의 목표가 복사해 쓰는 폴더면 없어도 받는다(v1.80.0). 거절은 403 과 영어 한 문장.
 > 보드의 프록시는 방으로 넘길 때 `Host` 처럼 `Origin` 도 뗀다.
 
 > **한 `data_dir` = 보드 1개.** 같은 data_dir 에서 보드를 두 번 띄우면 둘째는

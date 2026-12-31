@@ -988,7 +988,8 @@ def case_page(
         f"{files_lines(c, name, seen['steps'], posts)}"
         f"{changes_lines(n, name, base, seen, posts)}"
         f"{repo_lines(c)}"
-        f"<section><h2>Task</h2>{by_goal(c)}<pre>{escape(c['body'])}</pre></section>"
+        f"{by_goal(c)}"
+        f"<section><h2>Task</h2><pre>{escape(c['body'])}</pre></section>"
     )
     if c["closed"]:
         decision = "<section><p class='mute'>This task is done.</p></section>"
@@ -1048,7 +1049,7 @@ def by_goal(c: dict) -> str:
     """목표의 모델이 만든 건 — 누가 썼고 왜 이 일인가."""
     if "goal" not in c:
         return ""
-    return f"<p class='mute'>Written by AI. {escape(c['goal'])}</p>"
+    return f"<p class='sentence'>Written by AI. {escape(c['goal'])}</p>"
 
 
 def startable(posts: list[dict]) -> list[dict]:

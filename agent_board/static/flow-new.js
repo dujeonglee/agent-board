@@ -122,6 +122,7 @@
       `<select data-writer style="width:auto;flex:1 1 200px;min-width:0">${options(D.writer)}</select>` +
       `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-writer-think${D.writer.thinking === "on" ? " checked" : ""}>Thinking</span>` +
       "</span></label></div></section>" +
+      goalBox(D) +
       '<section><h2>Picture</h2><div id="pic"></div></section>' +
       '<section><h2>Steps</h2><p class="mute" style="margin:0 0 8px">A task goes through the steps from top to bottom. Each model step gets its own room and reads what the steps before it wrote.</p><div class="steps">';
     D.steps.forEach((s, i) => {
@@ -168,7 +169,6 @@
       "</div></section>" +
       `<section><details${D.rules ? " open" : ""}><summary>Rules for every step (optional)</summary>` +
       `<textarea data-f="rules" placeholder="Added to every step's prompt. For example: answer in Korean; never push to main.">${esc(D.rules)}</textarea></details></section>` +
-      goalBox(D) +
       wikiBox(D) +
       auditorPicker(D, "") +
       atOnceBox(D) +

@@ -30,6 +30,7 @@
       `<div class="bar"><h1>Modify ${esc(NAME)}</h1><span class="chip ${RUNNING ? "run" : "stop"}">${RUNNING ? "Running" : "Stopped"}</span></div>` +
       '<p class="mute" style="margin:0 0 8px">You can change each step\'s models (server, model, thinking, angle), how several models end, the tools that are off, the prompt, the rules, the auditor, the rooms at once, the wiki and the goal. ' +
       "To change the steps themselves, make a new flow.</p>" +
+      goalBox(F) +
       '<section><div class="steps">';
     F.steps.forEach((s, i) => {
       const you = s.by === "human";
@@ -45,7 +46,6 @@
     h +=
       "</div></section>" +
       `<section><h2>Rules</h2><textarea data-f="rules" placeholder="Added to every step's prompt.">${esc(F.rules || "")}</textarea></section>` +
-      goalBox(F) +
       wikiBox(F) +
       auditorPicker(F, NAME) +
       atOnceBox(F) +
@@ -61,7 +61,7 @@
   // merge → vote"·"rounds 10 → 4"; 그리고 "rules edited",
   // "tools off ask → ask, edit_file", "auditor none → 서버 · 모델 (thinking on)", "rooms at once on omlx 1 → 2",
   // "wiki none → agent-cli", "tidy when a task closes on → off", "goal added"·"goal removed"·"goal text edited",
-  // "goal model 서버 · 모델 → 서버 · 모델", "goal tasks per Start 10 → 3", "goal folder none → /my/project (share)"
+  // "goal model 서버 · 모델 (thinking off) → …", "goal tasks per Start 10 → 3", "goal starts from an empty room → /my/project (share)"
   const toolsOff = (s) => [...(s.tools_off || [])].sort().join(", ") || "none";
   function changes() {
     const out = [];
@@ -99,18 +99,18 @@
     const was = ORIG.wiki ? tidy(ORIG) : "on"; // 새로 적은 wiki 는 켜진 채로 시작한다
     if (F.wiki && tidy(F) !== was) out.push(`tidy when a task closes ${was} → ${tidy(F)}`);
     const [g, h] = [F.goal, ORIG.goal];
-    if (g && !h) out.push(`goal added (${g.endpoint} · ${g.model}, ${goalTasks(g)} per Start, folder ${goalFolder(g)})`);
+    if (g && !h) out.push(`goal added (${goalModel(g)}, ${goalTasks(g)} per Start, starts from ${goalFolder(g)})`);
     else if (!g && h) out.push("goal removed");
     else if (g) {
       if (g.text !== h.text) out.push("goal text edited");
-      const model = (x) => `${x.endpoint} · ${x.model}`;
-      if (model(g) !== model(h)) out.push(`goal model ${model(h)} → ${model(g)}`);
+      if (goalModel(g) !== goalModel(h)) out.push(`goal model ${goalModel(h)} → ${goalModel(g)}`);
       if (goalTasks(g) !== goalTasks(h)) out.push(`goal tasks per Start ${goalTasks(h)} → ${goalTasks(g)}`);
-      if (goalFolder(g) !== goalFolder(h)) out.push(`goal folder ${goalFolder(h)} → ${goalFolder(g)}`);
+      if (goalFolder(g) !== goalFolder(h)) out.push(`goal starts from ${goalFolder(h)} → ${goalFolder(g)}`);
     }
     return out;
   }
-  const goalFolder = (g) => (g.folder ? `${g.folder} (${g.how})` : "none");
+  const goalModel = (g) => `${g.endpoint} · ${g.model} (thinking ${g.thinking || "off"})`;
+  const goalFolder = (g) => (g.folder ? `${g.folder} (${g.how})` : "an empty room");
 
   function say(text) {
     document.getElementById("err").textContent = text;

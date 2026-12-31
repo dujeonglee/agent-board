@@ -226,17 +226,16 @@ window.FlowPick = (function () {
     if (!F.goal) kept = null; // 나머지 칸도 처음 값으로 그린다
     if (g.folder) lookSoon(F);
     return (
-      `<section><h2>Goal</h2><textarea data-goal="text" aria-label="Goal" placeholder="No goal — you add every task.">${esc(g.text || "")}</textarea>` +
-      '<div style="display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin-top:6px;font-size:13px">' +
-      '<label style="flex:1 1 260px;min-width:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center">Model that writes the next task' +
-      `<select data-goal-model${off} style="width:auto;flex:1 1 200px;min-width:0">${options(F.goal || DEFAULT)}</select></label>` +
+      `<section><h2>Goal</h2><textarea data-goal="text" aria-label="Goal" placeholder="No goal">${esc(g.text || "")}</textarea>` +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:6px;font-size:13px">' +
+      `<select data-goal-model${off} aria-label="Model that writes the next task" style="width:auto;flex:1 1 200px;min-width:0">${options(F.goal || DEFAULT)}</select>` +
+      `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-goal-think${off}${g.thinking === "on" ? " checked" : ""}>Thinking</label>` +
       `<label style="display:flex;gap:6px;align-items:center">Tasks per Start<input type="number" data-goal="tasks"${off} min="1" value="${esc(goalTasks(g))}" style="width:64px"></label></div>` +
-      '<label style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font-size:13px">Folder' +
-      `<input type="text" data-goal="folder"${off} placeholder="None — rooms start empty" style="flex:1 1 240px;min-width:0" value="${esc(g.folder || "")}"></label>` +
-      `<div id="goal-how" style="margin-top:6px;font-size:13px"${g.how === "share" ? "" : " hidden"}>${how("copy", "Copy it for every room")} ${how("share", "Rooms share it — each on its own branch")}</div>` +
+      `<label style="display:block;margin-top:6px;font-size:13px">Its tasks start from<input type="text" data-goal="folder"${off} placeholder="An empty room" style="width:100%" value="${esc(g.folder || "")}"></label>` +
       '<div id="goal-folder" class="mute" style="font-size:13px"></div>' +
-      '<p class="mute" style="margin:8px 0 0;font-size:13px">When no task is open, this model reads the records and writes the next task. The first task starts from the folder, ' +
-      "each later one from the result of the last one accepted. It stops when the goal is reached or after this many tasks.</p></section>"
+      `<div id="goal-how" style="margin-top:6px;font-size:13px"${g.how === "share" ? "" : " hidden"}>${how("copy", "Copy it for every room")} ${how("share", "Rooms share it — each on its own branch")}</div>` +
+      '<p class="mute" style="margin:8px 0 0;font-size:13px">With a goal, this flow writes its own tasks: when no task is open, the model reads the records and what the rooms see, and adds the next task — ' +
+      "until it finds the goal reached or has made this many tasks since Start; then the flow stops. Each task starts from the result of the last accepted one.</p></section>"
     );
   }
 
@@ -264,20 +263,25 @@ window.FlowPick = (function () {
       document.getElementById("goal-how").hidden = !share && !(got && got.repo);
       if (got && share && !got.repo) why = "That folder is not a git repository, so rooms cannot share it.";
       line.className = why ? "err" : "mute";
-      line.textContent = why || (got ? `${got.files.toLocaleString("en-US")} ${got.files === 1 ? "file" : "files"} in ${got.path}${got.repo ? ", a git repository" : ""}.` : "");
+      line.textContent = why || (got ? folderSaid(got.repo) : "");
     }, 400);
   }
 
-  // 그 칸(input·change 의 대상 ``t``)이면 고침을 F 에 옮긴다 → 그 칸이었는가. 다시 그리지 않는다 — 적던 칸의 커서를 빼앗지 않게
+  function folderSaid(repo) {
+    if (!repo) return "A folder — every room gets a copy of it.";
+    return repo.branch ? `A git repository on ${repo.branch}.` : "A git repository.";
+  }
+
+  // 그 칸(input·change 의 대상 ``t``)이면 고침을 F 에 옮긴다 → 그 칸이었는가. 글자 칸(`data-goal`)은 다시 그리지 않는다 — 커서를 빼앗지 않게
   function editGoal(F, t) {
     const key = t.dataset.goal;
     if (key === "text") {
-      if (t.value.trim()) F.goal = { ...(F.goal || kept || DEFAULT), text: t.value };
+      if (t.value.trim()) F.goal = { ...(F.goal || kept || { ...DEFAULT, thinking: "off" }), text: t.value };
       else if (F.goal) {
         kept = F.goal;
         delete F.goal;
       }
-      document.querySelectorAll("[data-goal-model],[data-goal=tasks],[data-goal=folder]").forEach((el) => {
+      document.querySelectorAll("[data-goal-model],[data-goal-think],[data-goal=tasks],[data-goal=folder]").forEach((el) => {
         el.disabled = !F.goal;
       });
     } else if (key === "tasks") {
@@ -288,6 +292,8 @@ window.FlowPick = (function () {
     } else if (t.dataset.goalModel !== undefined) {
       const c = pickList(F.goal)[+t.value];
       if (c) Object.assign(F.goal, { endpoint: c.endpoint, model: c.model });
+    } else if (t.dataset.goalThink !== undefined) {
+      F.goal.thinking = t.checked ? "on" : "off";
     } else if (t.dataset.goalHow !== undefined) {
       if (F.goal && F.goal.folder) F.goal.how = t.value;
       lookSoon(F);

@@ -660,7 +660,7 @@ def create_app(
         return await flows.rows()
 
     def _need_origin(request: Request) -> None:
-        """사람만 하는 요청(초안의 Create·Discard, Delete flow, 폴더에서 글 만들기) — 브라우저의 요청이어야 한다(`Origin` 이 꼭 있다)."""
+        """사람만 하는 요청(초안의 Create·Discard, Delete flow, 폴더에서 글 만들기 — 목표가 복사하는 폴더는 빼고) — 브라우저의 요청이어야 한다(`Origin` 이 꼭 있다)."""
         why = refusal(
             request.method,
             request.headers.get("host"),

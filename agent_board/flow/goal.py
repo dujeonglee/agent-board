@@ -231,9 +231,8 @@ class Goal(After):
             if self.copied(post):
                 made = self.make(task, why, "copy", post, begin.folder)
         finally:
-            if (
-                not made
-            ):  # 이 글로 시작할 일이 없다. 복사가 실패한 글은 보드가 벌써 지웠다
+            if not made:
+                # 이 글로 시작할 일이 없다. 복사가 실패한 글은 보드가 벌써 지웠다
                 with suppress(Refused):
                     self.ask_board("DELETE", f"{path}/{post}")
         return ""
