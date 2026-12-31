@@ -275,6 +275,20 @@ def test_it_waits_for_the_wiki_tidy(make, wiki_root) -> None:
     assert run["args"][0] == "run" and str(wiki_root / "shop") in run["args"][-1]
 
 
+def test_a_tidy_beside_a_running_question(make, wiki_root) -> None:
+    """목표가 묻는 동안 사람이 일을 넣고 버렸다 — 같은 서버다."""
+    lab = make({**_flow(endpoint="local"), "wiki": "shop"})
+    (wiki_root / "shop").mkdir(parents=True)
+    lab.lap()
+    (wiki_root / "shop" / "wiki.json").write_text(json.dumps(WITH))
+    lab.started(1)
+    lab.bench.new()
+    lab.dropped()
+    lab.lap()
+    assert lab.inst.goal.server == "local"
+    assert lab.inst.tidy.server == "local"
+
+
 # ── 무엇을 읽는가 ──
 
 
