@@ -213,7 +213,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
    **모달을 닫은 뒤 실패**하면 카드는 롤백으로 사라지고 사유는 토스트 `Clone failed: <사유>`
    (모달이 그 글을 보여 주는 중이면 모달에만). 실패를 10분 넘겨 404 로만 보게 되면 범위 밖.
 - **작업 폴더는 언제나 보드가 정한다**(post_id 파생) → 쓰는 쪽의 임의 경로/traversal 위험 0, 공유 충돌 0. 사람이 적는 경로는 둘 —
-  `clone_folder`(v1.71.0)는 읽어서 복사할 뿐이고, 흐름의 새 일이 함께 쓸 저장소(v1.75.0, [FLOW.md](FLOW.md))에는 방들이 `flow/…` 브랜치로 커밋한다(보드는 닫힌 건의 빈 브랜치만 지운다). 판정은 `clone.folder_at`(크기를 묻는 `GET /api/folder` 와 같다), 복사는
+  `clone_folder`(v1.71.0)는 읽어서 복사할 뿐이고, 흐름의 새 일이 함께 쓸 저장소(v1.75.0, [FLOW.md](FLOW.md))에는 방들이 `flow/…` 브랜치로 커밋한다(보드는 닫힌 건의 빈 브랜치만 지우고, 목표의 모델에게 보일 커밋은 저장소에 흔적 없이 임시 폴더에 푼다). 판정은 `clone.folder_at`(크기를 묻는 `GET /api/folder` 와 같다), 복사는
   `clone_files` 와 같은 작업이다. 보드에는 로그인이 없으므로 보드에 닿는 사람은 보드가 읽을 수 있는 폴더를 복사할 수 있다.
 - **DIRECTIVE.md 는 보드가 기록하지 않음** — 세션별 지시는 agent-cli 세션 내 Directives
   드로어 또는 전역 `~/.agent-cli/DIRECTIVE.md` 로 관리(중복·열등한 폼 입력 제거, v1.6.0).

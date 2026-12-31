@@ -102,3 +102,28 @@ def test_the_path_in_a_command() -> None:
 def test_the_path_in_a_command_on_windows(monkeypatch) -> None:
     monkeypatch.setattr(repo, "Path", PureWindowsPath)
     assert repo.git(r"C:\Users\you\cart") == "git -C C:/Users/you/cart"
+
+
+def test_a_commit_is_unpacked_without_a_trace(project: Path, tmp_path: Path) -> None:
+    (project / "sub").mkdir()
+    (project / "sub" / "b").write_text("two")
+    (project / ".gitattributes").write_text("a export-ignore\n")
+    git(project, "add", ".")
+    first = commit(project, "a", "one")
+    commit(project, "a", "later")
+    (project / "a").write_text("not committed")
+
+    def held() -> dict[str, bytes]:
+        found = (project / ".git").rglob("*")
+        return {str(p): p.read_bytes() for p in found if p.is_file()}
+
+    before, out = held(), tmp_path / "out"
+    out.mkdir()
+    repo.unpack(project, first, out)
+    assert (out / "a").read_text() == "one"
+    assert (out / "sub" / "b").read_text() == "two"
+    assert not (out / ".git").exists()
+    assert held() == before
+    assert (project / "a").read_text() == "not committed"
+    with pytest.raises(OSError):
+        repo.unpack(project, "0" * 40, out)

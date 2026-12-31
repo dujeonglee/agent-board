@@ -6,11 +6,11 @@
   const $root = document.getElementById("draft");
   // 초안 — flow.json 의 모양 그대로 {name, rules, steps: [{name, by, models: [{endpoint, model, thinking,
   // angle}], ends, rounds, tools_off, prompt, to}]} 에
-  // 고르면 auditor(감사 모델 {endpoint, model, thinking}), 1 이 아닌 서버가 있으면 at_once({서버: 수}), 적었으면 wiki(이름)와 껐으면 tidy(false), 그리고
+  // 고르면 auditor(감사 모델 {endpoint, model, thinking}), 1 이 아닌 서버가 있으면 at_once({서버: 수}), 적었으면 wiki(이름)와 껐으면 tidy(false), goal(목표), 그리고
   // 초안에만 있는 writer(프롬프트를 쓰는 모델 {endpoint, model, thinking}) 하나 — Create 가 흐름에 옮기지 않는다
   let D = null;
   // 서버·모델 고르기는 흐름 고치기 화면과 함께 쓴다(flow-pick.js) — 기본 서버·모델은 FlowPick.def()
-  const { esc, pickList, options, picker, edit, tools, wikiBox, editWiki, auditorPicker, editAuditor, atOnceBox, editAtOnce } = window.FlowPick;
+  const { esc, pickList, options, picker, edit, tools, wikiBox, editWiki, auditorPicker, editAuditor, atOnceBox, editAtOnce, goalBox, editGoal } = window.FlowPick;
   let saved = { check: null, picture: "" };
   const prev = new Map(); // 단계 객체 → Write 전의 글(Undo 한 번), 저장하지 않는다
   const writing = new Set(); // 프롬프트를 쓰는 중인 단계 객체
@@ -29,6 +29,7 @@
       at_once: D.at_once,
       wiki: D.wiki,
       tidy: D.tidy,
+      goal: D.goal,
       steps: D.steps.map((s) =>
         s.by === "human"
           ? { name: s.name, by: "human", to: s.to }
@@ -121,6 +122,7 @@
       `<select data-writer style="width:auto;flex:1 1 200px;min-width:0">${options(D.writer)}</select>` +
       `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-writer-think${D.writer.thinking === "on" ? " checked" : ""}>Thinking</span>` +
       "</span></label></div></section>" +
+      goalBox(D) +
       '<section><h2>Picture</h2><div id="pic"></div></section>' +
       '<section><h2>Steps</h2><p class="mute" style="margin:0 0 8px">A task goes through the steps from top to bottom. Each model step gets its own room and reads what the steps before it wrote.</p><div class="steps">';
     D.steps.forEach((s, i) => {
@@ -212,7 +214,7 @@
     const t = e.target;
     if (t.dataset.angle !== undefined || t.dataset.rounds !== undefined) {
       edit(D.steps, t);
-    } else if (editAtOnce(D, t) || editWiki(D, t)) {
+    } else if (editAtOnce(D, t) || editWiki(D, t) || (t.dataset.goal && editGoal(D, t))) {
       // 아래에서 저장한다
     } else if (t.dataset.f) {
       D[t.dataset.f] = t.value;
@@ -247,7 +249,7 @@
       if (t.checked) D.steps.push(youStep());
       else D.steps.pop();
       fixBacks();
-    } else if (editAuditor(D, t)) {
+    } else if (editAuditor(D, t) || (!t.dataset.goal && editGoal(D, t))) {
       // 아래에서 다시 그리고 저장한다
     } else if (t.dataset.writer !== undefined) {
       const c = pickList(D.writer)[+t.value];

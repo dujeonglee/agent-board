@@ -1,12 +1,12 @@
 // 흐름 고치기 화면 (v1.61.0) — 멈춘 흐름의 flow.json 을 그 자리에서. 고칠 수 있는 것은 모델 단계의 모델 줄(서버·모델·
-// 사고·관점, 더하고 빼기)·끝내는 법·꺼 두는 도구·프롬프트와 흐름의 rules·감사 모델(auditor)·at_once·wiki(와 tidy) 뿐이고, 단계의 이름·갈 곳은 읽기만 한다(구조 칸이 없다 — 저장도 구조가 다르면 거절한다).
+// 사고·관점, 더하고 빼기)·끝내는 법·꺼 두는 도구·프롬프트와 흐름의 rules·감사 모델(auditor)·at_once·wiki(와 tidy)·목표(goal) 뿐이고, 단계의 이름·갈 곳은 읽기만 한다(구조 칸이 없다 — 저장도 구조가 다르면 거절한다).
 // Review changes → 저장 전 확인(바뀌는 것, 다시 뜰 방 — POST /api/flows/<이름>/preview, 쓰지 않는다) → Save
 // (POST /f/<이름>/modify) → 멈춘 흐름 화면. 거절은 한 문장으로, 적던 내용은 칸에 남는다.
 (function () {
   "use strict";
   const $root = document.getElementById("modify");
   const NAME = $root.dataset.flow;
-  const { esc, picker, edit, entrant, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce } = window.FlowPick;
+  const { esc, picker, edit, entrant, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, goalBox, editGoal, goalTasks } = window.FlowPick;
   let ORIG = null; // 불러온 정의 — 바뀐 것을 보이는 데만 쓴다
   let F = null; // 고치는 정의
   let RUNNING = false;
@@ -28,8 +28,9 @@
   function render() {
     let h =
       `<div class="bar"><h1>Modify ${esc(NAME)}</h1><span class="chip ${RUNNING ? "run" : "stop"}">${RUNNING ? "Running" : "Stopped"}</span></div>` +
-      '<p class="mute" style="margin:0 0 8px">You can change each step\'s models (server, model, thinking, angle), how several models end, the tools that are off, the prompt, the rules, the auditor, the rooms at once and the wiki. ' +
+      '<p class="mute" style="margin:0 0 8px">You can change each step\'s models (server, model, thinking, angle), how several models end, the tools that are off, the prompt, the rules, the auditor, the rooms at once, the wiki and the goal. ' +
       "To change the steps themselves, make a new flow.</p>" +
+      goalBox(F) +
       '<section><div class="steps">';
     F.steps.forEach((s, i) => {
       const you = s.by === "human";
@@ -59,7 +60,8 @@
   // 앞에 달고, 더하거나 뺀 줄은 "model C added"·"model C removed", 끝내는 법은 "ends by
   // merge → vote"·"rounds 10 → 4"; 그리고 "rules edited",
   // "tools off ask → ask, edit_file", "auditor none → 서버 · 모델 (thinking on)", "rooms at once on omlx 1 → 2",
-  // "wiki none → agent-cli", "tidy when a task closes on → off"
+  // "wiki none → agent-cli", "tidy when a task closes on → off", "goal added"·"goal removed"·"goal text edited",
+  // "goal model 서버 · 모델 (thinking off) → …", "goal tasks per Start 10 → 3", "goal starts from an empty room → /my/project (share)"
   const toolsOff = (s) => [...(s.tools_off || [])].sort().join(", ") || "none";
   function changes() {
     const out = [];
@@ -96,8 +98,19 @@
     const tidy = (x) => (tidies(x) ? "on" : "off");
     const was = ORIG.wiki ? tidy(ORIG) : "on"; // 새로 적은 wiki 는 켜진 채로 시작한다
     if (F.wiki && tidy(F) !== was) out.push(`tidy when a task closes ${was} → ${tidy(F)}`);
+    const [g, h] = [F.goal, ORIG.goal];
+    if (g && !h) out.push(`goal added (${goalModel(g)}, ${goalTasks(g)} per Start, starts from ${goalFolder(g)})`);
+    else if (!g && h) out.push("goal removed");
+    else if (g) {
+      if (g.text !== h.text) out.push("goal text edited");
+      if (goalModel(g) !== goalModel(h)) out.push(`goal model ${goalModel(h)} → ${goalModel(g)}`);
+      if (goalTasks(g) !== goalTasks(h)) out.push(`goal tasks per Start ${goalTasks(h)} → ${goalTasks(g)}`);
+      if (goalFolder(g) !== goalFolder(h)) out.push(`goal starts from ${goalFolder(h)} → ${goalFolder(g)}`);
+    }
     return out;
   }
+  const goalModel = (g) => `${g.endpoint} · ${g.model} (thinking ${g.thinking || "off"})`;
+  const goalFolder = (g) => (g.folder ? `${g.folder} (${g.how})` : "an empty room");
 
   function say(text) {
     document.getElementById("err").textContent = text;
@@ -164,7 +177,7 @@
   // ── 고침 ── 적던 것이 바뀌면 열린 확인은 낡았다 — 닫는다
   document.addEventListener("input", (e) => {
     const t = e.target;
-    if (editAtOnce(F, t) || editWiki(F, t)) return hideConfirm();
+    if (editAtOnce(F, t) || editWiki(F, t) || (t.dataset.goal && editGoal(F, t))) return hideConfirm();
     if (t.dataset.angle !== undefined || t.dataset.rounds !== undefined) edit(F.steps, t);
     else if (t.dataset.k) F.steps[+t.dataset.s][t.dataset.k] = t.value;
     else if (t.dataset.f) F[t.dataset.f] = t.value;
@@ -173,7 +186,7 @@
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
-    if (editAuditor(F, t)) return render(); // 확인도 함께 닫힌다
+    if (editAuditor(F, t) || (!t.dataset.goal && editGoal(F, t))) return render(); // 확인도 함께 닫힌다
     if (!t.dataset.pick && !t.dataset.think && !t.dataset.tool && t.dataset.ends === undefined) return;
     edit(F.steps, t);
     if (!t.dataset.think) return render(); // 서버가 바뀌면 `Rooms at once` 의 줄도 바뀐다

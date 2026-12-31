@@ -3,7 +3,7 @@
 규칙 하나: **흐름은 멈춰 있을 때만 고칠 수 있고, 저장은 그 흐름의 모든 방을 새 정의에 맞춘다.**
 
 - 고칠 수 있는 것: 모델 단계의 ``models``(줄마다 서버·모델·사고·관점, 줄을 더하고 뺄 수 있다)·``ends``·``rounds``·``prompt`` 와 흐름의
-  ``rules``·``auditor``·``at_once``·``wiki``·``tidy``. 단계의 수·순서·``name``·``by``·``to`` 와 흐름의 ``name`` 은 받은 정의에서 지금 것과 다르면 거절한다(화면에 칸이 없어도 여기서 지킨다).
+  ``rules``·``auditor``·``at_once``·``wiki``·``tidy``·``goal``. 단계의 수·순서·``name``·``by``·``to`` 와 흐름의 ``name`` 은 받은 정의에서 지금 것과 다르면 거절한다(화면에 칸이 없어도 여기서 지킨다).
   저장하는 것은 지금의 정의에 고칠 수 있는 칸만 옮긴 것이다 — 그 밖의 열쇠는 그대로 남는다.
 - 판정: 멈춰 있나(배차 스위치 ``state/started`` 가 없나 — 엔진의 ``view`` 가 보는 같은 파일) → 구조 → 정의의 판정
   (``definition.problem``) → 건이 있는 단계의 모델 수와 끝내는 법이 그대로인가 → 모델 단계마다 서버·모델이 실제로 있나(방을 만들 때의 판정 ``model_problem`` — 부르는 쪽이 넘긴다).
@@ -30,6 +30,7 @@ from agent_board.config import Config
 from agent_board.flow.definition import (
     AUDITOR,
     FLOW_FILE,
+    GOAL,
     HERE,
     MODEL,
     TOOLS_OFF,
@@ -51,7 +52,7 @@ EDITABLE = (
 RUNNING = "The flow is running. Stop it to save these changes."
 FIXED = (
     "Only the models (server, model, thinking, angle), how several models end, the tools "
-    "that are off, prompts, rules, the auditor, the rooms at once and the wiki can change here. "
+    "that are off, prompts, rules, the auditor, the rooms at once, the wiki and the goal can change here. "
     "To change the steps, make a new flow."
 )
 
@@ -168,6 +169,10 @@ def check(
         said = model_message(flow[AUDITOR]["endpoint"], flow[AUDITOR]["model"])
         if said:
             raise ModifyProblem(f"Auditor: {said}")
+    if GOAL in flow:
+        said = model_message(flow[GOAL]["endpoint"], flow[GOAL]["model"])
+        if said:
+            raise ModifyProblem(f"Goal: {said}")
     return flow
 
 

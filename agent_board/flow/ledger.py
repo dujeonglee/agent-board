@@ -8,6 +8,7 @@
   NULL 이면 없다, `''` 이면 바꿀 방이 아직 남았다). 지금의 폴더는 적지 않는다 — 사건에서 계산한다(`rounds.files_at`).
 - `repos`: 저장소를 함께 쓰는 건에만 한 줄 — 저장소의 경로, 넣을 때의 브랜치(없었으면 `''`)와 커밋(`start`). 방의 브랜치 이름은
   적지 않는다 — 사건에서 계산한다(`rounds.branch`). 한 건은 `files` 와 `repos` 가운데 많아야 하나에 있다.
+- `goals`: 목표의 모델이 만든 건에만 한 줄 — 왜 이 일인가(`why`). 사건으로 적지 않는다 — 사건은 단계의 방문을 세는 데 쓰인다.
 
 여러 프로세스(방의 `flow`, 인스턴스, 사람)가 같은 파일을 쓴다. 쓰기는 한 트랜잭션(`at`)에서 "지금 상태가 기대한
 것인지" 를 보고 사건(`add`)과 상태를 함께 적는다.
@@ -56,6 +57,10 @@ CREATE TABLE IF NOT EXISTS repos (
 CREATE TABLE IF NOT EXISTS folders (
   case_n INTEGER PRIMARY KEY REFERENCES cases(n),
   path TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS goals (
+  case_n INTEGER PRIMARY KEY REFERENCES cases(n),
+  why TEXT NOT NULL
 );
 """
 
@@ -133,6 +138,32 @@ class Ledger:
     def copied_from(self, n: int, path: str) -> None:
         """새 건의 글이 사람이 적은 폴더 ``path`` 의 사본이다 — :meth:`new_case` 와 같은 트랜잭션에서."""
         self.db.execute("INSERT INTO folders (case_n, path) VALUES (?, ?)", (n, path))
+
+    def folder(self, n: int) -> str | None:
+        """폴더의 사본인 글에서 시작한 건이면 그 폴더."""
+        row = self.db.execute("SELECT path FROM folders WHERE case_n = ?", (n,))
+        return next((r[0] for r in row), None)
+
+    def by_goal(self, n: int, why: str) -> None:
+        """새 건을 목표의 모델이 만들었다 — :meth:`new_case` 와 같은 트랜잭션에서."""
+        self.db.execute("INSERT INTO goals (case_n, why) VALUES (?, ?)", (n, why))
+
+    def goal_why(self, n: int) -> str | None:
+        """목표의 모델이 만든 건이면 그 까닭."""
+        row = self.db.execute("SELECT why FROM goals WHERE case_n = ?", (n,))
+        return next((r[0] for r in row), None)
+
+    def goal_cases(self) -> set[int]:
+        """목표의 모델이 만든 건들."""
+        return {r[0] for r in self.db.execute("SELECT case_n FROM goals")}
+
+    def goal_accepted(self) -> list[int]:
+        """목표의 모델이 만들고 Accept 로 닫힌 건들 — 가장 최근에 닫힌 것부터."""
+        rows = self.db.execute(
+            "SELECT e.case_n FROM events e JOIN goals g ON g.case_n = e.case_n "
+            "WHERE e.name = e.from_state || ' accept' ORDER BY e.id DESC"
+        )
+        return [r[0] for r in rows]
 
     def last_folder(self) -> dict | None:
         """가장 최근에 만든 건이 폴더에서 시작했으면 ``{path, shared}`` — ``shared`` 는 복사하지 않고 함께 쓰는가."""

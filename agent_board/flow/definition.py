@@ -20,7 +20,11 @@
 흐름의 `wiki`(이름, 없어도 된다)는 모든 방이 읽고 메모를 남기는 wiki 다 — 방의 노브 `wiki`. `tidy` 가 `false` 가 아니면 건이
 닫힐 때 그 wiki 를 정리한다(`tidy`).
 
-프리셋(초안의 시작값)은 같은 모양에서 `name`·`auditor`·`at_once`·`wiki`·`tidy` 와 모델 줄의 서버·모델을 뺀 것이다 — :func:`as_preset`,
+흐름의 `goal`(없어도 된다)은 사람이 적은 목표다 — `text`, 다음 일을 쓰는 모델 `endpoint`·`model`·`thinking`, Start 한 번에 만들 일의 수
+`tasks`(1 이상의 정수, 없으면 10), 첫 일이 시작할 폴더 `folder`(없으면 빈 방)와 그것을 쓰는 법 `how`(`copy` 또는 `share`).
+열린 일이 없으면 그 모델이 다음 일을 만들고, 끝나면 흐름이 멈춘다(`flow.goal`).
+
+프리셋(초안의 시작값)은 같은 모양에서 `name`·`auditor`·`at_once`·`wiki`·`tidy`·`goal` 과 모델 줄의 서버·모델을 뺀 것이다 — :func:`as_preset`,
 :func:`preset_problem`. 보드(`presets`)와 감사가 함께 쓴다.
 
 규칙 하나: 단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다 — `to` 가 비면 바로 아래 단계 하나. 마지막 단계는
@@ -34,7 +38,7 @@ from collections.abc import Callable
 from html import escape
 from string import ascii_uppercase
 
-from agent_board.flow_env import NAME
+from agent_board.flow_env import NAME, SHARE
 
 FLOW_FILE = "flow.json"  # 흐름의 폴더에 이 파일이 있으면 흐름이다
 MODEL, HUMAN, CLOSED = "model", "human", "closed"  # 단계를 누가 하는가 / 닫힌 건의 상태
@@ -48,11 +52,14 @@ NEW_STEP_OFF = ("ask",)
 AT_ONCE = "at_once"  # 정의의 열쇠 — 서버 이름 → 이 흐름의 방이 거기서 동시에 몇 개까지
 WIKI = "wiki"  # 정의의 열쇠이자 방의 노브 — 이 흐름의 모든 방이 읽고 메모를 남기는 wiki
 TIDY = "tidy"  # 정의의 열쇠 — 건이 닫힐 때 그 wiki 를 정리하는가, 없으면 한다
+GOAL = "goal"  # 정의의 열쇠 — 목표
+COPY = "copy"  # 목표의 폴더를 쓰는 법(`how`) — 방마다 사본, 아니면 `SHARE`
+GOAL_TASKS = 10  # Start 한 번에 목표가 만드는 일의 수의 기본값
 AUDIT_SUFFIX = "-audit"  # 감사가 쓰는 프리셋의 이름 = 흐름의 이름 + 이것
 #: 판정 때 모델 줄에 채우는 서버·모델 — 프리셋에는 없다(컴퓨터마다 다르다). 고르면 초안이 보드 기본값으로 채운다
 _FILLED = {"endpoint": "preset", "model": "preset"}
 #: 흐름의 열쇠 가운데 이 컴퓨터의 것 — 프리셋에 담지 않는다
-HERE = (AUDITOR, AT_ONCE, WIKI, TIDY)
+HERE = (AUDITOR, AT_ONCE, WIKI, TIDY, GOAL)
 RESERVED = (HUMAN, CLOSED)  # 단계 이름으로 쓸 수 없다 — 사람의 이름이자 닫힌 상태
 
 
@@ -76,6 +83,10 @@ def problem(flow) -> str | None:
         return "The wiki name uses lowercase letters, digits and hyphens."
     if not isinstance(flow.get(TIDY, True), bool):
         return "The flow's tidy is true or false."
+    if GOAL in flow:
+        why = _goal_problem(flow[GOAL])
+        if why:
+            return why
     if AUDITOR in flow:
         auditor = flow[AUDITOR]
         if not _has_model(auditor):
@@ -136,6 +147,21 @@ def problem(flow) -> str | None:
 
 def _has_model(line) -> bool:
     return isinstance(line, dict) and bool(line.get("endpoint") and line.get("model"))
+
+
+def _goal_problem(goal) -> str | None:
+    if not isinstance(goal, dict) or not str(goal.get("text") or "").strip():
+        return "The goal needs a text."
+    if not _has_model(goal):
+        return "The goal needs a server and a model."
+    if type(goal_tasks(goal)) is not int or goal_tasks(goal) < 1:
+        return "The goal's tasks per Start is a whole number from 1."
+    folder = goal.get("folder", "")
+    if not isinstance(folder, str):
+        return "The goal's folder is a path."
+    if folder and goal.get("how") not in (COPY, SHARE):
+        return f"The goal's folder is used by {COPY} or {SHARE}."
+    return None
 
 
 def _models_problem(step: dict) -> str | None:
@@ -202,8 +228,13 @@ def tools_off(step: dict) -> str:
 
 
 def at_once(flow: dict, server: str) -> int:
-    """``server`` 에서 이 흐름의 방(과 감사·정리)이 동시에 몇 개까지 일하는가 — 적지 않았으면 하나."""
+    """``server`` 에서 이 흐름의 방(과 감사·정리·목표)이 동시에 몇 개까지 일하는가 — 적지 않았으면 하나."""
     return flow.get(AT_ONCE, {}).get(server, 1)
+
+
+def goal_tasks(goal: dict) -> int:
+    """Start 한 번에 목표가 만드는 일의 수 — 적지 않았으면 :data:`GOAL_TASKS`."""
+    return goal.get("tasks", GOAL_TASKS)
 
 
 def limit(step: dict) -> int:

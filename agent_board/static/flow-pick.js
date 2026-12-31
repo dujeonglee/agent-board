@@ -1,6 +1,6 @@
 // 흐름의 모델 단계가 쓰는 모델 줄(`models`)의 칸 — 새 흐름 화면(flow-new.js)과 흐름 고치기 화면(flow-modify.js)이 함께 쓴다.
 // 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·빼기와 끝내는 법(`ends` — 머지면 줄마다 관점 `angle`, 투표면 바퀴의 상한 `rounds`)이
-// 붙는다. 그 단계의 방에서 꺼 두는 도구(`tools_off`), 흐름의 감사 모델(`auditor`), 서버마다 동시에 일하는 방의 수(`at_once`), 방들이 읽고 메모를 남기는 `wiki` 의 칸도 여기 있다.
+// 붙는다. 그 단계의 방에서 꺼 두는 도구(`tools_off`), 흐름의 감사 모델(`auditor`), 서버마다 동시에 일하는 방의 수(`at_once`), 방들이 읽고 메모를 남기는 `wiki`, 다음 일을 스스로 만드는 목표(`goal`)의 칸도 여기 있다.
 // 고를 수 있는 것은 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처 /api/endpoints·/api/models), 기본은 보드의 기본
 // 서버의 기본 모델(새 일 폼 flow-task.js 도 폴더로 만드는 글에 그것을 쓴다).
 window.FlowPick = (function () {
@@ -214,17 +214,112 @@ window.FlowPick = (function () {
     return true;
   }
 
-  // 흐름 F 의 방과 감사가 쓰는 서버마다 `at_once` — 1 이면 정의에 없고, 하나도 없으면 열쇠가 없다
+  // 흐름 F 의 목표 — 글이 비면 정의에 열쇠가 없다. 나머지 칸은 글을 적은 뒤에 켜진다
+  const GOAL_TASKS = 10; // definition.GOAL_TASKS
+  const goalTasks = (g) => g.tasks ?? GOAL_TASKS;
+  let kept = null; // 글을 지운 목표 — 다시 적으면 화면에 남아 있는 나머지 칸의 값에서 이어 간다
+  function goalBox(F) {
+    const g = F.goal || {};
+    const off = F.goal ? "" : " disabled";
+    const how = (value, label) =>
+      `<label><input type="radio" name="goal-how" data-goal-how value="${value}"${(g.how || "copy") === value ? " checked" : ""}> ${label}</label>`;
+    if (!F.goal) kept = null; // 나머지 칸도 처음 값으로 그린다
+    if (g.folder) lookSoon(F);
+    return (
+      `<section><h2>Goal</h2><textarea data-goal="text" aria-label="Goal" placeholder="No goal">${esc(g.text || "")}</textarea>` +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:6px;font-size:13px">' +
+      `<select data-goal-model${off} aria-label="Model that writes the next task" style="width:auto;flex:1 1 200px;min-width:0">${options(F.goal || DEFAULT)}</select>` +
+      `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-goal-think${off}${g.thinking === "on" ? " checked" : ""}>Thinking</label>` +
+      `<label style="display:flex;gap:6px;align-items:center">Tasks per Start<input type="number" data-goal="tasks"${off} min="1" value="${esc(goalTasks(g))}" style="width:64px"></label></div>` +
+      `<label style="display:block;margin-top:6px;font-size:13px">Its tasks start from<input type="text" data-goal="folder"${off} placeholder="An empty room" style="width:100%" value="${esc(g.folder || "")}"></label>` +
+      '<div id="goal-folder" class="mute" style="font-size:13px"></div>' +
+      `<div id="goal-how" style="margin-top:6px;font-size:13px"${g.how === "share" ? "" : " hidden"}>${how("copy", "Copy it for every room")} ${how("share", "Rooms share it — each on its own branch")}</div>` +
+      '<p class="mute" style="margin:8px 0 0;font-size:13px">With a goal, this flow writes its own tasks: when no task is open, the model reads the records and what the rooms see, and adds the next task — ' +
+      "until it finds the goal reached or has made this many tasks since Start; then the flow stops. Each task starts from the result of the last accepted one.</p></section>"
+    );
+  }
+
+  // 적은 폴더를 보드가 어떻게 보는가의 한 줄 — 새 일 칸과 같은 판정(/api/folder). git 저장소면 함께 쓰기를 고를 수 있다
+  let looking = null;
+  function lookSoon(F) {
+    clearTimeout(looking);
+    looking = setTimeout(async () => {
+      const path = (F.goal || {}).folder;
+      let got = null;
+      let why = "";
+      if (path) {
+        try {
+          const r = await fetch("/api/folder?path=" + encodeURIComponent(path));
+          const b = await r.json();
+          if (r.ok) got = b;
+          else why = String(b.detail || "HTTP " + r.status);
+        } catch (e) {
+          why = String(e);
+        }
+      }
+      const line = document.getElementById("goal-folder");
+      if (!line || path !== (F.goal || {}).folder) return; // 그 사이 더 적었거나 화면이 바뀌었다
+      const share = path && F.goal.how === "share";
+      document.getElementById("goal-how").hidden = !share && !(got && got.repo);
+      if (got && share && !got.repo) why = "That folder is not a git repository, so rooms cannot share it.";
+      line.className = why ? "err" : "mute";
+      line.textContent = why || (got ? folderSaid(got.repo) : "");
+    }, 400);
+  }
+
+  function folderSaid(repo) {
+    if (!repo) return "A folder — every room gets a copy of it.";
+    return repo.branch ? `A git repository on ${repo.branch}.` : "A git repository.";
+  }
+
+  // 그 칸(input·change 의 대상 ``t``)이면 고침을 F 에 옮긴다 → 그 칸이었는가. 글자 칸(`data-goal`)은 다시 그리지 않는다 — 커서를 빼앗지 않게
+  function editGoal(F, t) {
+    const key = t.dataset.goal;
+    if (key === "text") {
+      if (t.value.trim()) F.goal = { ...(F.goal || kept || { ...DEFAULT, thinking: "off" }), text: t.value };
+      else if (F.goal) {
+        kept = F.goal;
+        delete F.goal;
+      }
+      document.querySelectorAll("[data-goal-model],[data-goal-think],[data-goal=tasks],[data-goal=folder]").forEach((el) => {
+        el.disabled = !F.goal;
+      });
+    } else if (key === "tasks") {
+      F.goal.tasks = Number(t.value);
+    } else if (key === "folder") {
+      setFolder(F.goal, t.value.trim());
+      lookSoon(F);
+    } else if (t.dataset.goalModel !== undefined) {
+      const c = pickList(F.goal)[+t.value];
+      if (c) Object.assign(F.goal, { endpoint: c.endpoint, model: c.model });
+    } else if (t.dataset.goalThink !== undefined) {
+      F.goal.thinking = t.checked ? "on" : "off";
+    } else if (t.dataset.goalHow !== undefined) {
+      if (F.goal && F.goal.folder) F.goal.how = t.value;
+      lookSoon(F);
+    } else return false;
+    return true;
+  }
+  // 폴더가 있을 때만 `folder` 와 `how` 가 있다
+  function setFolder(g, folder) {
+    if (folder) Object.assign(g, { folder, how: g.how || "copy" });
+    else {
+      delete g.folder;
+      delete g.how;
+    }
+  }
+
+  // 흐름 F 의 방과 감사와 목표가 쓰는 서버마다 `at_once` — 1 이면 정의에 없고, 하나도 없으면 열쇠가 없다
   const atOnce = (F, server) => (F.at_once || {})[server] ?? 1;
   function atOnceBox(F) {
     const lines = F.steps.filter((s) => s.by !== "human").flatMap((s) => s.models);
-    const servers = new Set([...lines, F.auditor].map((m) => m && m.endpoint).filter(Boolean));
+    const servers = new Set([...lines, F.auditor, F.goal].map((m) => m && m.endpoint).filter(Boolean));
     const row = (sv) =>
       `<label style="display:flex;gap:6px;align-items:center;font-size:13px">${esc(sv)}` +
       `<input type="number" data-at-once="${esc(sv)}" aria-label="Rooms at once on ${esc(sv)}" min="1" value="${esc(atOnce(F, sv))}" style="width:56px"></label>`;
     return (
       `<section><h2>Rooms at once</h2><div style="display:flex;flex-wrap:wrap;gap:6px 16px">${[...servers].map(row).join("")}</div>` +
-      '<p class="mute" style="margin:8px 0 0;font-size:13px">How many rooms of this flow may work on a server at the same time. The auditor and the wiki tidy count as one each. ' +
+      '<p class="mute" style="margin:8px 0 0;font-size:13px">How many rooms of this flow may work on a server at the same time. The auditor, the wiki tidy and the model of the goal count as one each. ' +
       "This matters when a step has several models or the flow has an auditor; the flow still does one task at a time. " +
       "Raise it only if the server can run that many models at once.</p></section>"
     );
@@ -241,5 +336,5 @@ window.FlowPick = (function () {
     return true;
   }
 
-  return { esc, load, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, pickList, options, picker, edit, entrant, def: () => DEFAULT };
+  return { esc, load, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, goalBox, editGoal, goalTasks, pickList, options, picker, edit, entrant, def: () => DEFAULT };
 })();

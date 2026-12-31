@@ -212,6 +212,19 @@ def test_two_places_hold_the_tidy_and_the_audit(lab) -> None:
 # ── 멈춤 ──
 
 
+@pytest.mark.parametrize("places,together", [(1, False), (2, True)])
+def test_a_tidy_beside_a_running_audit(lab, places, together) -> None:
+    """감사가 도는 중에 건이 닫혔다 — 같은 서버다."""
+    lab = lab(_wiki(with_auditor(endpoint="local"), at_once={"local": places}))
+    n = lab.decided()
+    assert "Auditing…" in lab.lap()
+    lab.started(1)
+    lab.bench.human(n, "drop", note="Not needed.")
+    lab.lap()
+    assert lab.inst.audit.server == "local"
+    assert bool(lab.inst.tidy.server) == together
+
+
 def test_stop_ends_the_tidy_and_start_does_it_again(lab) -> None:
     lab = lab(_wiki(FLOW))
     lab.dropped()
