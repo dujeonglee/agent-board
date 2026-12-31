@@ -53,6 +53,9 @@ from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
 from agent_board.flow import bundle
 from agent_board.flow.definition import (
+    COPY,
+    FLOW_FILE,
+    GOAL,
     MODEL,
     TOOLS_OFF,
     WIKI,
@@ -1299,13 +1302,31 @@ def create_app(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
 
+    own = [config.data_dir, config.workspaces_root]  # 글로 복사할 수 없는 폴더들
+
     async def _folder(text: str) -> Path:
         """사람이 적은 폴더 — 못 쓰면 409 와 그 문장. 크기를 물을 때와 글을 만들 때 같은 판정이다."""
-        own = [config.data_dir, config.workspaces_root]
         try:
             return await asyncio.to_thread(clone_mod.folder_at, text, own)
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
+
+    def _goal_copies(text: str) -> bool:
+        """어느 흐름의 목표가 복사해 쓰는 폴더인가 (v1.80.0) — 사람이 Create·Modify 로 적은 것이라, 그 흐름의 인스턴스가
+        브라우저 없이 글로 만들 수 있다. 적힌 글자가 아니라 판정이 돌려준 경로로 견준다."""
+        try:
+            folder = clone_mod.folder_at(text, own)
+        except ValueError:
+            return False
+        for name in flows.names():
+            goal = (json_file.read(flows.folder(name) / FLOW_FILE) or {}).get(GOAL)
+            if goal and goal.get("folder") and goal.get("how") == COPY:
+                try:
+                    if clone_mod.folder_at(goal["folder"], own) == folder:
+                        return True
+                except ValueError:
+                    continue
+        return False
 
     async def _counted(folder: Path) -> dict:
         """대화만 뺀 그 폴더의 ``{files, bytes}`` — 복사할 것과 같은 수."""
@@ -1353,7 +1374,8 @@ def create_app(
                 raise HTTPException(
                     status_code=400, detail="clone_folder takes no clone_from"
                 )
-            _need_origin(request)
+            if not await asyncio.to_thread(_goal_copies, body.clone_folder):
+                _need_origin(request)
             folder = await _folder(body.clone_folder)
         spec = await asyncio.get_event_loop().run_in_executor(
             None, knobs_spec.load, config.agent_cli_bin
