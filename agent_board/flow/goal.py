@@ -134,9 +134,9 @@ class Goal(After):
         self.idle = view["open"] == 0
 
     def wants(self) -> str:
-        """다음 일을 만들 때면 목표의 모델의 서버, 아니면 "". wiki 정리가 돌거나 밀려 있으면 그 뒤에 한다."""
+        """다음 일을 만들 때면 목표의 모델의 서버, 아니면 "". wiki 정리가 돌면 그 뒤에 한다."""
         aim = self.aim()
-        if aim is None or not self.idle or self.tidy.server or self.tidy.wants():
+        if aim is None or not self.idle or self.tidy.server:
             return ""
         marks = self.marks()
         if marks["done"] or marks["problem"] or self.made() >= goal_tasks(aim):

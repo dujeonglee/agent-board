@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -416,6 +417,21 @@ def test_a_persons_task_is_not_a_result(work, project) -> None:  # noqa: F811
     w.lab.human(1, "accept")
     w.lab.inst.switch(True)
     assert w.task()["repo"]["start"] == head
+
+
+def test_another_folder_starts_anew(work, project, tmp_path_factory) -> None:  # noqa: F811
+    """목표의 폴더를 바꾸면 옛 폴더의 결과에서 시작하지 않는다 — 같은 이름의 브랜치가 거기 있어도."""
+    w = work(_shared(project))
+    start = w.task()["repo"]["start"]
+    _works(project, "1-write-A", start, "b.txt")
+    w.lab.send("write", 1)
+    (w.lab.dir / "state" / "started").unlink()
+    w.lab.human(1, "accept")
+    other = tmp_path_factory.mktemp("copy") / "other"
+    shutil.copytree(project, other)
+    w.lab.write_flow(_shared(other))
+    w.lab.inst.switch(True)
+    assert w.task()["repo"]["start"] == start
 
 
 def test_a_folder_that_is_no_repository_stops_it(work, tmp_path_factory) -> None:
