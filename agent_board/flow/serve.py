@@ -557,11 +557,12 @@ class Instance:
         current = now_at[0][:2] if now_at else None
         # 서버마다 `at_once` 까지 — 정리와 감사와 목표도 저마다 하나다. 방보다 먼저 본다: 뒤에 보면 일이 이어지는 동안 방이 늘 그 서버를 먼저 잡는다
         servers = Counter(models[s][e]["endpoint"] for _n, s, e in busy)
+        servers.update(job.server for job in self.jobs if job.server)
         for job in self.jobs:
             server = "" if job.server else job.wants()
             if server and servers[server] < at_once(view, server):
+                servers[server] += 1
                 job.start()
-            servers[job.server] += 1
         said = []
         for key in ready:
             server = models[key[1]][key[2]]["endpoint"]
