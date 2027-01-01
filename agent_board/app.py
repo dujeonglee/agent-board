@@ -989,8 +989,6 @@ def create_app(
                 text = await asyncio.to_thread(
                     flow_modify.step_text, config, name, *who
                 )
-                # 글에서 복사해 온 방의 것이 링크일 수 있다 — 그 너머에 쓰지 않는다
-                (ws / "STEP.md").unlink(missing_ok=True)
                 (ws / "STEP.md").write_text(text, encoding="utf-8", newline="\n")
             if flow_modify.differs(
                 post_endpoint(config, post), post.knobs, fixed, step, line
