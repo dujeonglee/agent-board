@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from test_app import FakeKeepalive, FakeOrch, _registry
 from test_flow_engine import FLOW
 
-from agent_board import drafts
+from agent_board import writer
 from agent_board.app import create_app
 from agent_board.config import Config
 from agent_board.instances import pid_alive
@@ -169,26 +169,24 @@ def test_the_draft_screen_is_the_flow_look_with_its_script(client):
 # ── 프롬프트 작성 ──
 
 
-def draft_with(
-    client, text: str = "Review the change; send it back if the test is missing."
-):
+WRITER = {"endpoint": "local", "model": "m2", "thinking": "on"}
+
+
+def asking(
+    target=1, text: str = "Review the change; send it back if the test is missing."
+) -> dict:
+    """써 주기의 요청 — 고치는 중인 정의, 쓸 글, 쓰는 모델."""
     f = flow(name="t")
     f["steps"][1]["prompt"] = text  # review: 갈 곳 둘(write, check)
-    f["writer"] = {
-        "endpoint": "local",
-        "model": "m2",
-        "thinking": "on",
-    }  # 프롬프트를 쓰는 모델
-    client.put("/api/draft", json=f)
+    return {"flow": f, "target": target, "writer": WRITER}
 
 
 def test_write_prompt_runs_agent_cli_once_in_an_empty_folder(
     client, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("FAKE_ANSWER", "You review the change.\n")
-    draft_with(client)
-    r = client.post("/api/draft/write-prompt", json={"step": 1})
-    assert (r.status_code, r.json()) == (200, {"prompt": "You review the change."})
+    r = client.post("/api/write-text", json=asking())
+    assert (r.status_code, r.json()) == (200, {"text": "You review the change."})
     log = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))
     args = log["args"]
     assert args[:11] == [
@@ -206,19 +204,15 @@ def test_write_prompt_runs_agent_cli_once_in_an_empty_folder(
     ]
     assert "--auto-approve" not in args
     assert not Path(log["cwd"]).exists()  # 돌린 임시 폴더는 지워졌다
-    # 초안 파일은 그대로 — 화면이 칸에 넣고 보통의 저장으로 저장한다
-    saved = json.loads(
-        (tmp_path / "flows" / ".draft" / "flow.json").read_text(encoding="utf-8")
-    )
-    assert saved["steps"][1]["prompt"].startswith("Review the change")
+    # 아무것도 저장하지 않는다 — 화면이 칸에 넣고 보통의 저장으로 저장한다
+    assert not (tmp_path / "flows" / ".draft").exists()
 
 
 def test_the_query_gives_the_flow_and_the_exact_command_shapes(
     client, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("FAKE_ANSWER", "x")
-    draft_with(client, "Check the patch")
-    client.post("/api/draft/write-prompt", json={"step": 1})
+    client.post("/api/write-text", json=asking(text="Check the patch"))
     query = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"][-1]
     assert query.startswith("Write the prompt to the file `prompt.md`")
     assert "The flow: t\n" in query
@@ -245,10 +239,7 @@ def test_the_query_gives_the_flow_and_the_exact_command_shapes(
 
 def test_a_step_with_one_place_gets_the_short_send(client, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_ANSWER", "x")
-    f = flow(name="t")
-    f["writer"] = {"endpoint": "local", "model": "m", "thinking": "off"}
-    client.put("/api/draft", json=f)
-    client.post("/api/draft/write-prompt", json={"step": 0})
+    client.post("/api/write-text", json=asking(0))
     query = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"][-1]
     assert "`flow send FILE` sends the task on." in query and "<step>" not in query
     assert "when to send it there" not in query
@@ -256,8 +247,7 @@ def test_a_step_with_one_place_gets_the_short_send(client, tmp_path, monkeypatch
 
 def test_no_answer_leaves_the_text_and_says_why(client, monkeypatch):
     monkeypatch.delenv("FAKE_ANSWER", raising=False)
-    draft_with(client)
-    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    r = client.post("/api/write-text", json=asking())
     assert r.status_code == 409
     assert (
         r.json()["detail"] == "The model gave no prompt: there is no answer "
@@ -267,9 +257,8 @@ def test_no_answer_leaves_the_text_and_says_why(client, monkeypatch):
 
 def test_a_slow_answer_is_cut_at_the_limit(client, monkeypatch):
     monkeypatch.setenv("FAKE_SLEEP", "5")
-    monkeypatch.setattr(drafts, "WRITE_S", 1)
-    draft_with(client)
-    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    monkeypatch.setattr(writer, "WRITE_S", 1)
+    r = client.post("/api/write-text", json=asking())
     assert (r.status_code, r.json()["detail"]) == (
         409,
         "The model gave no prompt: it did not finish in 1 seconds.",
@@ -278,8 +267,7 @@ def test_a_slow_answer_is_cut_at_the_limit(client, monkeypatch):
 
 def test_an_agent_cli_that_is_not_there(client, tmp_path):
     (tmp_path / "fake-agent-cli").unlink()
-    draft_with(client)
-    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    r = client.post("/api/write-text", json=asking())
     assert r.status_code == 409
     said = r.json()["detail"]
     assert said.startswith("The model gave no prompt: agent-cli could not start: ")
@@ -288,8 +276,7 @@ def test_an_agent_cli_that_is_not_there(client, tmp_path):
 def test_the_run_may_not_approve_itself(client, tmp_path, monkeypatch):
     """보드의 환경이 자동 승인을 켜 두었어도 끈다."""
     monkeypatch.setenv("FAKE_ANSWER", "x")
-    draft_with(client)
-    client.post("/api/draft/write-prompt", json={"step": 1})
+    client.post("/api/write-text", json=asking())
     args = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"]
     assert args[-2] == "--no-auto-approve"
 
@@ -309,7 +296,6 @@ def test_a_board_that_ends_while_a_prompt_is_written(client, tmp_path, monkeypat
         "time.sleep(3)\n(here / 'done').touch()\n",
         encoding="utf-8",
     )
-    draft_with(client)
     app = client.app
 
     async def board() -> tuple[bool, list]:
@@ -318,15 +304,15 @@ def test_a_board_that_ends_while_a_prompt_is_written(client, tmp_path, monkeypat
             http = httpx.AsyncClient(
                 transport=httpx.ASGITransport(app), base_url=BOARD_URL
             )
-            asking = asyncio.create_task(
-                http.post("/api/draft/write-prompt", json={"step": 1}, timeout=30)
+            request = asyncio.create_task(
+                http.post("/api/write-text", json=asking(), timeout=30)
             )
             end = time.time() + 10
             while not (tmp_path / "pid").exists():
                 assert time.time() < end, "no run started"
                 await asyncio.sleep(0.02)
         left = pid_alive(int((tmp_path / "pid").read_text())), list(temp.iterdir())
-        await asking
+        await request
         return left
 
     assert asyncio.run(board()) == (False, [])
@@ -336,26 +322,23 @@ def test_a_board_that_ends_while_a_prompt_is_written(client, tmp_path, monkeypat
 @pytest.mark.parametrize(
     "step,said",
     [
-        (9, "There is no such step in the draft."),
+        (9, "There is no such step."),
         (2, "Only a model step has a prompt."),
     ],
 )
 def test_write_prompt_refuses_what_it_cannot_write(client, step, said):
-    draft_with(client)
-    r = client.post("/api/draft/write-prompt", json={"step": step})
+    r = client.post("/api/write-text", json=asking(step))
     assert (r.status_code, r.json()["detail"]) == (409, said)
 
 
 def test_write_prompt_needs_text_first(client):
-    draft_with(client, " ")
-    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    r = client.post("/api/write-text", json=asking(text=" "))
     assert r.json()["detail"] == "Write what the step should do first."
 
 
 def test_the_prompt_writer_may_only_write_files(client, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_ANSWER", "x")
-    draft_with(client)
-    client.post("/api/draft/write-prompt", json={"step": 1})
+    client.post("/api/write-text", json=asking())
     args = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"]
     off = args[args.index("--tools-off") + 1]
     assert off == "read_file,edit_file,shell,ask"
@@ -363,8 +346,7 @@ def test_the_prompt_writer_may_only_write_files(client, tmp_path, monkeypatch):
 
 def test_an_empty_prompt_file_is_no_prompt(client, monkeypatch):
     monkeypatch.setenv("FAKE_ANSWER", " \n")
-    draft_with(client)
-    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    r = client.post("/api/write-text", json=asking())
     said = "The model gave no prompt: the answer is empty."
     assert (r.status_code, r.json()["detail"]) == (409, said)
 
@@ -373,18 +355,66 @@ def test_the_prompt_writer_writes_the_prompt_not_the_steps_model(
     client, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("FAKE_ANSWER", "x")
-    f = flow(name="t")
-    f["writer"] = {"endpoint": "w", "model": "wm", "thinking": "off"}
-    client.put("/api/draft", json=f)
-    client.post("/api/draft/write-prompt", json={"step": 1})
+    who = {"endpoint": "w", "model": "wm", "thinking": "off"}
+    client.post("/api/write-text", json={**asking(), "writer": who})
     args = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"]
     assert args[1:7] == ["--endpoint", "w", "--model", "wm", "--thinking", "off"]
 
 
 def test_without_a_prompt_writer_it_says_so(client):
-    client.put("/api/draft", json=flow(name="t"))
-    r = client.post("/api/draft/write-prompt", json={"step": 1})
+    who = {"endpoint": "", "model": "", "thinking": "off"}
+    r = client.post("/api/write-text", json={**asking(), "writer": who})
     assert r.json()["detail"] == "Choose the prompt writer's server and model first."
+
+
+def asking_goal(text: str = "Every page is true.", **goal) -> dict:
+    asked = asking("goal")
+    asked["flow"]["goal"] = {"text": text, "endpoint": "g", "model": "gm", **goal}
+    return asked
+
+
+@pytest.fixture
+def writes_a_goal(client, tmp_path):
+    """가짜 agent-cli 가 답을 `goal.md` 에 쓴다."""
+    fake = tmp_path / "fake-agent-cli"
+    fake.write_text(fake.read_text(encoding="utf-8").replace("prompt.md", "goal.md"))
+
+
+def test_the_goal_is_written_the_same_way(client, tmp_path, monkeypatch, writes_a_goal):
+    monkeypatch.setenv("FAKE_ANSWER", "The state to reach.\n")
+    asked = asking_goal(folder="/my/project")
+    asked["flow"]["wiki"] = "shop"
+    r = client.post("/api/write-text", json=asked)
+    assert (r.status_code, r.json()) == (200, {"text": "The state to reach."})
+    args = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"]
+    assert args[1:7] == ["--endpoint", "local", "--model", "m2", "--thinking", "on"]
+    query = args[-1]
+    assert query.startswith("Write the goal to the file `goal.md`")
+    assert "The flow: t\n" in query
+    assert "2. review, done by a model, sends the task to write, check" in query
+    assert "Its tasks start from: the folder /my/project\nIts wiki: shop\n" in query
+    assert "own words:\nEvery page is true.\n" in query and "$" not in query
+
+
+def test_a_goal_without_a_folder_and_a_wiki(
+    client, tmp_path, monkeypatch, writes_a_goal
+):
+    monkeypatch.setenv("FAKE_ANSWER", "x")
+    client.post("/api/write-text", json=asking_goal())
+    query = json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))["args"][-1]
+    assert "Its tasks start from: an empty room\nIts wiki: (none)\n" in query
+
+
+def test_a_goal_that_cannot_be_written(client, monkeypatch, writes_a_goal):
+    def said(asked: dict) -> str:
+        r = client.post("/api/write-text", json=asked)
+        assert r.status_code == 409
+        return r.json()["detail"]
+
+    first = "Write the goal in a line or two first."
+    assert said(asking_goal(" ")) == said(asking("goal")) == first
+    monkeypatch.setenv("FAKE_ANSWER", " \n")
+    assert said(asking_goal()) == "The model gave no goal: the answer is empty."
 
 
 def test_the_prompt_writer_is_not_part_of_the_flow(client, tmp_path):

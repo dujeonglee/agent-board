@@ -349,13 +349,13 @@
     render();
     let got = null;
     try {
-      const r = await fetch("/api/draft/write-prompt", {
+      const r = await fetch("/api/write-text", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ step: i }),
+        body: JSON.stringify({ flow: body(), target: i, writer: D.writer }),
       });
       const b = await r.json().catch(() => ({}));
-      if (r.ok) got = b.prompt;
+      if (r.ok) got = b.text;
       else said.set(s, String(b.detail || "HTTP " + r.status));
     } catch (err) {
       said.set(s, String(err));

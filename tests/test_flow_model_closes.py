@@ -13,7 +13,7 @@ from test_flow_merge import Rooms
 from test_flow_repo import _branch, project, refused, share  # noqa: F401
 from test_repo import commit
 
-from agent_board import drafts, wikis
+from agent_board import wikis, writer
 from agent_board.flow import serve
 from agent_board.flow.definition import closes, problem
 
@@ -212,11 +212,11 @@ def test_where_the_last_step_leads(tmp_path, flow, said) -> None:
 
 
 def test_the_prompt_writer_is_told_that_the_step_closes() -> None:
-    said = drafts.query(_flow(), 1)
+    said = writer.step_query(_flow(), 1)
     assert "2. check, done by a model, sends the task to nothing: it closes the task" in said  # fmt: skip
     assert "- `flow accept FILE` closes the task. FILE is a text file" in said
     assert "send it back" not in said
-    said = drafts.query(_flow("write"), 1)
+    said = writer.step_query(_flow("write"), 1)
     assert "It sends the task to: write, or closes it\n" in said
     assert "`flow send FILE` sends it back to: write. FILE is" in said
     assert "- when to close the task, and when to send it back to: write.\n" in said

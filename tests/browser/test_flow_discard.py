@@ -80,14 +80,14 @@ def test_a_save_on_its_way_does_not_come_back(board, browser):
 def test_a_prompt_being_written_does_not_come_back(board, browser):
     page = _open(board, browser)
     held = []
-    page.route("**/api/draft/write-prompt", lambda route: held.append(route))
+    page.route("**/api/write-text", lambda route: held.append(route))
     page.fill("textarea[data-s='0'][data-k='prompt']", "write it")
     page.click("button[data-gen='0']")
     page.wait_for_selector("text=Writing…")
     assert _wait(lambda: page.wait_for_timeout(50) or held)
     _discard(page)
     page.wait_for_selector("button[data-act='blank']", timeout=8000)
-    held[0].fulfill(json={"prompt": "A full prompt."})
+    held[0].fulfill(json={"text": "A full prompt."})
     _gone(board, page)
 
 

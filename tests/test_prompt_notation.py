@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 import agent_board.flow
-from agent_board import drafts
+from agent_board import writer
 from agent_board.flow import audit
 from agent_board.flow.dispatch import WAKE, WAKE_AGAIN
 
@@ -60,8 +60,10 @@ def _texts() -> Iterator[tuple[str, str]]:
         for step in preset["steps"]:
             if "prompt" in step:
                 yield f"{path.name} {step['name']}", step["prompt"]
-    yield "draft query, one place", drafts.query(FLOW, 0)
-    yield "draft query, several places", drafts.query(FLOW, 1)
+    yield "draft query, one place", writer.step_query(FLOW, 0)
+    yield "draft query, several places", writer.step_query(FLOW, 1)
+    goal = {"text": "Every page is true.", "folder": "/my/project"}
+    yield "goal query", writer.goal_query({**FLOW, "goal": goal})
     yield "audit query, first", audit.query(False)
     yield "audit query, again", audit.query(True)
     yield "wake", WAKE
