@@ -98,6 +98,7 @@ DEFAULT_PORT = 0xCAFE
 # 다시 붙으므로 기다릴 까닭이 없다. 5초는 보통의 API 요청(밀리초)과 로컬 업로드가 끝나기에 넉넉하고,
 # 재시작을 기다리는 사람에게는 짧다.
 SHUTDOWN_GRACE_S = 5
+LEFT_S = 0.2  # 쓰는 동안 화면이 요청을 끊었는지 보는 간격
 
 
 def pick_board_port(host: str, preferred: int) -> int:
@@ -276,6 +277,13 @@ class NewPost(BaseModel):
     endpoint: str | None = None
     # 흐름의 방이면 그 소속 — 흐름 인스턴스가 방을 만들 때 준다. 일반 글은 없다.
     flow: FlowRef | None = None
+
+
+class WriteFlow(BaseModel):
+    """흐름 쓰기 — 흐름이 할 일을 적은 글, 쓰는 모델."""
+
+    text: str
+    writer: dict
 
 
 class WriteText(BaseModel):
@@ -634,7 +642,7 @@ def create_app(
                 await router.aclose()  # release the router's httpx client
             await flows.aclose()  # 인스턴스는 남는다 — 방처럼 보드가 내려가도 돈다
 
-    # 써 주기(`writer.write`)와 wiki 정리(`side_run.tidy`)의 스레드들과, 보드가 끝난다는 표시
+    # 써 주기와 흐름 쓰기(`writer`), wiki 정리(`side_run.tidy`)의 스레드들과, 보드가 끝난다는 표시
     writers, closing = ThreadPoolExecutor(), threading.Event()
     flows = Flows(config)
     app = FastAPI(title="agent-board", lifespan=lifespan)
@@ -721,6 +729,24 @@ def create_app(
         except drafts.DraftProblem as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
         return {"url": f"/f/{name}/"}
+
+    @app.post("/api/write-flow")
+    async def write_flow(body: WriteFlow, request: Request):
+        """사람의 글로 흐름을 짜거나 프리셋을 고른다 → ``{preset, flow}``(`writer.write_flow`). 못 하면 409 와 그 문장.
+        화면이 요청을 끊거나(Stop, 떠난 화면) 보드가 끝나면 그 런을 끝낸다. 아무것도 저장하지 않는다 — 화면이 초안에 넣는다."""
+        stop = threading.Event()
+        job = asyncio.get_running_loop().run_in_executor(
+            writers, writer.write_flow, config, body.text, body.writer, stop
+        )
+        try:
+            while not (await asyncio.wait({job}, timeout=LEFT_S))[0]:
+                if closing.is_set() or await request.is_disconnected():
+                    stop.set()
+            return job.result()
+        except writer.WriterProblem as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+        finally:
+            stop.set()
 
     @app.post("/api/write-text")
     async def write_text(body: WriteText):
