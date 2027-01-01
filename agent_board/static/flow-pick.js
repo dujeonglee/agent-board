@@ -214,6 +214,106 @@ window.FlowPick = (function () {
     return true;
   }
 
+  // ── 써 주기 ── 사람이 한두 줄로 적은 글을 `Prompt writer` 가 다 쓴 글로(POST /api/write-text). 모델 단계의 프롬프트와 목표에 있다.
+  // 쓰는 모델은 흐름의 것이 아니다 — 새 흐름 화면은 초안에, 고치기 화면은 그 화면에만 둔다
+  function writerPicker(w) {
+    return (
+      '<label>Prompt writer<span style="display:flex;gap:6px;align-items:center">' +
+      `<select data-writer style="width:auto;flex:1 1 200px;min-width:0">${options(w)}</select>` +
+      `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-writer-think${w.thinking === "on" ? " checked" : ""}>Thinking</span>` +
+      "</span></label>"
+    );
+  }
+
+  // 그 줄의 칸(change 의 대상 ``t``)이면 고침을 w 에 옮긴다 → 그 칸이었는가
+  function editWriter(w, t) {
+    if (t.dataset.writer !== undefined) {
+      const c = pickList(w)[+t.value];
+      if (c) Object.assign(w, { endpoint: c.endpoint, model: c.model });
+    } else if (t.dataset.writerThink !== undefined) {
+      w.thinking = t.checked ? "on" : "off";
+    } else return false;
+    return true;
+  }
+
+  // 글마다의 기억 — 열쇠는 단계 객체, 목표면 정의(목표 객체는 글을 고칠 때마다 새것이다). 저장하지 않는다
+  const before = new Map(); // 쓰기 전의 글(Undo 한 번)
+  const writing = new Set();
+  const failed = new Map(); // 쓰지 못한 까닭의 한 문장
+  // 정의 F 의 글 하나 — target 은 모델 단계의 번호, 또는 "goal"
+  function textAt(F, target) {
+    if (target === "goal") return { key: F, get: () => (F.goal || {}).text || "", put: (text) => setGoalText(F, text) };
+    const s = F.steps[target];
+    return { key: s, get: () => s.prompt || "", put: (text) => (s.prompt = text) };
+  }
+
+  // 글 칸 아래의 버튼과 한 문장
+  function writeBox(F, target) {
+    const { key, get } = textAt(F, target);
+    const [what, whose] = target === "goal" ? ["goal", "the goal"] : ["prompt", "what the step should do"];
+    const busy = writing.has(key);
+    return (
+      '<div class="btns">' +
+      (busy
+        ? "<button disabled>Writing…</button>"
+        : `<button data-gen="${target}"${get().trim() ? "" : " disabled"}>Write the ${what} from this</button>`) +
+      (before.has(key) && !busy ? `<button data-undo="${target}">Undo</button>` : "") +
+      (failed.has(key)
+        ? `<span class="err">${esc(failed.get(key))}</span>`
+        : `<span class="mute" style="font-size:12px">Write ${whose} in a line or two; the prompt writer turns it into a full ${what} you can edit.</span>`) +
+      "</div>"
+    );
+  }
+
+  // 글 칸에 적었다 — 빈 글이면 버튼이 꺼진다
+  function typed(target, text) {
+    const button = document.querySelector(`[data-gen="${target}"]`);
+    if (button) button.disabled = !text.trim();
+  }
+
+  // 누른 것 ``t`` 가 써 주기나 Undo 면 한다 → 그 버튼이었는가. ``draw(changed)`` 는 화면을 다시 그린다 — 글이 바뀌었으면 참이다.
+  // ``still()`` 이 거짓이면 그 사이 정의를 버렸다: 답도 버린다
+  function clickWrite(F, t, writer, still, draw) {
+    const value = t.dataset.gen ?? t.dataset.undo;
+    if (value === undefined) return false;
+    const target = value === "goal" ? value : +value;
+    if (t.dataset.gen !== undefined) write(F, target, writer, still, draw);
+    else {
+      const { key, put } = textAt(F, target);
+      put(before.get(key));
+      before.delete(key);
+      draw(true);
+    }
+    return true;
+  }
+
+  async function write(F, target, writer, still, draw) {
+    const { key, get, put } = textAt(F, target);
+    writing.add(key);
+    failed.delete(key);
+    draw(false);
+    let got = null;
+    try {
+      const r = await fetch("/api/write-text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flow: F, target, writer }),
+      });
+      const b = await r.json().catch(() => ({}));
+      if (r.ok) got = b.text;
+      else failed.set(key, String(b.detail || "HTTP " + r.status));
+    } catch (e) {
+      failed.set(key, String(e));
+    }
+    writing.delete(key);
+    if (!still() || !(key === F || F.steps.includes(key))) return; // 단계를 지웠어도 버린다
+    if (got !== null) {
+      before.set(key, get());
+      put(got);
+    }
+    draw(got !== null);
+  }
+
   // 흐름 F 의 목표 — 글이 비면 정의에 열쇠가 없다. 나머지 칸은 글을 적은 뒤에 켜진다
   const GOAL_TASKS = 10; // definition.GOAL_TASKS
   const goalTasks = (g) => g.tasks ?? GOAL_TASKS;
@@ -225,6 +325,7 @@ window.FlowPick = (function () {
     if (g.folder) lookSoon(F);
     return (
       `<section><h2>Goal</h2><textarea data-goal="text" aria-label="Goal" placeholder="No goal">${esc(g.text || "")}</textarea>` +
+      writeBox(F, "goal") +
       '<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:6px;font-size:13px">' +
       `<select data-goal-model${off} aria-label="Model that writes the next task" style="width:auto;flex:1 1 200px;min-width:0">${options(F.goal || DEFAULT)}</select>` +
       `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-goal-think${off}${g.thinking === "on" ? " checked" : ""}>Thinking</label>` +
@@ -267,15 +368,20 @@ window.FlowPick = (function () {
     return `${what} The flow works in its own copy of what is committed; this folder is not changed.`;
   }
 
+  function setGoalText(F, text) {
+    if (text.trim()) F.goal = { ...(F.goal || kept || { ...DEFAULT, thinking: "off" }), text };
+    else if (F.goal) {
+      kept = F.goal;
+      delete F.goal;
+    }
+  }
+
   // 그 칸(input·change 의 대상 ``t``)이면 고침을 F 에 옮긴다 → 그 칸이었는가. 글자 칸(`data-goal`)은 다시 그리지 않는다 — 커서를 빼앗지 않게
   function editGoal(F, t) {
     const key = t.dataset.goal;
     if (key === "text") {
-      if (t.value.trim()) F.goal = { ...(F.goal || kept || { ...DEFAULT, thinking: "off" }), text: t.value };
-      else if (F.goal) {
-        kept = F.goal;
-        delete F.goal;
-      }
+      setGoalText(F, t.value);
+      typed("goal", t.value);
       document.querySelectorAll("[data-goal-model],[data-goal-think],[data-goal=tasks],[data-goal=folder]").forEach((el) => {
         el.disabled = !F.goal;
       });
@@ -322,5 +428,5 @@ window.FlowPick = (function () {
     return true;
   }
 
-  return { esc, load, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, goalBox, editGoal, goalTasks, pickList, options, picker, edit, entrant, def: () => DEFAULT };
+  return { esc, load, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, goalBox, editGoal, goalTasks, writerPicker, editWriter, writeBox, typed, clickWrite, pickList, options, picker, edit, entrant, def: () => DEFAULT };
 })();

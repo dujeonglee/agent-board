@@ -69,13 +69,13 @@ input[type=text], select[name=from] { font:inherit; color:var(--fg); background:
 details { border-top:1px solid var(--line); padding:5px 0; }
 details summary { cursor:pointer; font-size:13px; }
 /* 흐름 화면의 목표 — 접히면 처음 세 줄, 펼치면 전부. 글은 한 번만 싣는다 */
-.goal { border:0; border-left:3px solid var(--line); padding:2px 0 2px 10px; margin-top:8px; }
-.goal summary { list-style:none; }
+.goal { border:1px solid var(--line); border-radius:6px; background:var(--card); padding:6px 9px; margin-top:8px; }
+.goal summary { list-style:none; display:flex; flex-direction:column; gap:2px; }
 .goal summary::-webkit-details-marker { display:none; }
 .goal .clip { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
   white-space:pre-wrap; overflow-wrap:anywhere; }
 .goal[open] .clip { -webkit-line-clamp:none; }
-.goal .more { color:var(--accent); }
+.goal .more { color:var(--accent); font-size:12px; }
 .goal .more span:last-child, .goal[open] .more span:first-child { display:none; }
 .goal[open] .more span:last-child { display:inline; }
 button:disabled { opacity:.45; cursor:default; border-color:var(--line); }

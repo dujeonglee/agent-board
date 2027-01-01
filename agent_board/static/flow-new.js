@@ -10,11 +10,8 @@
   // 초안에만 있는 writer(프롬프트를 쓰는 모델 {endpoint, model, thinking}) 하나 — Create 가 흐름에 옮기지 않는다
   let D = null;
   // 서버·모델 고르기는 흐름 고치기 화면과 함께 쓴다(flow-pick.js) — 기본 서버·모델은 FlowPick.def()
-  const { esc, pickList, options, picker, edit, tools, wikiBox, editWiki, auditorPicker, editAuditor, atOnceBox, editAtOnce, goalBox, editGoal } = window.FlowPick;
+  const { esc, picker, edit, tools, wikiBox, editWiki, auditorPicker, editAuditor, atOnceBox, editAtOnce, goalBox, editGoal, writerPicker, editWriter, writeBox, typed, clickWrite } = window.FlowPick;
   let saved = { check: null, picture: "" };
-  const prev = new Map(); // 단계 객체 → Write 전의 글(Undo 한 번), 저장하지 않는다
-  const writing = new Set(); // 프롬프트를 쓰는 중인 단계 객체
-  const said = new Map(); // 단계 객체 → 작성 실패의 한 문장
 
   // ── 저장 ──
   let timer = null;
@@ -118,10 +115,8 @@
     let h =
       '<div class="bar"><h1>New flow</h1></div>' +
       `<section><div class="fields"><label>Name<input type="text" data-f="name" value="${esc(D.name)}" placeholder="write-up"></label>` +
-      '<label>Prompt writer<span style="display:flex;gap:6px;align-items:center">' +
-      `<select data-writer style="width:auto;flex:1 1 200px;min-width:0">${options(D.writer)}</select>` +
-      `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-writer-think${D.writer.thinking === "on" ? " checked" : ""}>Thinking</span>` +
-      "</span></label></div></section>" +
+      writerPicker(D.writer) +
+      "</div></section>" +
       goalBox(D) +
       '<section><h2>Picture</h2><div id="pic"></div></section>' +
       '<section><h2>Steps</h2><p class="mute" style="margin:0 0 8px">A task goes through the steps from top to bottom. Each model step gets its own room and reads what the steps before it wrote.</p><div class="steps">';
@@ -150,15 +145,7 @@
                 : "You read what the steps wrote and send the task on with a button."
             }</div>`
           : `<textarea data-s="${i}" data-k="prompt" placeholder="What this step does, in your own words. You can tell it to clone a repository, write and run scripts, search the web — anything a room can do.">${esc(s.prompt)}</textarea>` +
-            '<div class="btns">' +
-            (writing.has(s)
-              ? "<button disabled>Writing…</button>"
-              : `<button data-gen="${i}"${s.prompt.trim() ? "" : " disabled"}>Write the prompt from this</button>`) +
-            (prev.has(s) && !writing.has(s) ? `<button data-undo="${i}">Undo</button>` : "") +
-            (said.has(s)
-              ? `<span class="err">${esc(said.get(s))}</span>`
-              : '<span class="mute" style="font-size:12px">Write what the step should do in a line or two; the prompt writer turns it into a full prompt you can edit.</span>') +
-            "</div>") +
+            writeBox(D, i)) +
         `<div data-dests="${i}">${dests(i)}</div>` +
         (closes(i) ? '<div class="mute" style="font-size:13px">You can still drop a task on its page.</div>' : "") +
         "</div>";
@@ -222,10 +209,7 @@
       const s = D.steps[+t.dataset.s];
       const old = s.name;
       s[t.dataset.k] = t.value;
-      if (t.dataset.k === "prompt") {
-        const gb = t.parentNode.querySelector("[data-gen]");
-        if (gb) gb.disabled = !t.value.trim();
-      }
+      if (t.dataset.k === "prompt") typed(t.dataset.s, t.value);
       if (t.dataset.k === "name") {
         D.steps.forEach((x) => {
           const j = x.to.indexOf(old);
@@ -249,13 +233,8 @@
       if (t.checked) D.steps.push(youStep());
       else D.steps.pop();
       fixBacks();
-    } else if (editAuditor(D, t) || (!t.dataset.goal && editGoal(D, t))) {
+    } else if (editWriter(D.writer, t) || editAuditor(D, t) || (!t.dataset.goal && editGoal(D, t))) {
       // 아래에서 다시 그리고 저장한다
-    } else if (t.dataset.writer !== undefined) {
-      const c = pickList(D.writer)[+t.value];
-      if (c) D.writer = { ...D.writer, endpoint: c.endpoint, model: c.model };
-    } else if (t.dataset.writerThink !== undefined) {
-      D.writer.thinking = t.checked ? "on" : "off";
     } else if (t.dataset.k === "name") {
       // 이름이 바뀌면 갈 곳 체크만 다시 그린다 — 전체를 다시 그리면 사용자가 옮겨 간 칸의 커서를 빼앗는다
       fixBacks();
@@ -287,6 +266,8 @@
       }
       return showPresets();
     }
+    const draft = D;
+    if (clickWrite(D, t, D.writer, () => D === draft, drawn)) return;
     if (t.dataset.step) {
       edit(D.steps, t);
     } else if (t.dataset.who) {
@@ -310,13 +291,6 @@
         inherit(0);
       }
       fixBacks();
-    } else if (t.dataset.gen) {
-      await writePrompt(D.steps[+t.dataset.gen]);
-      return;
-    } else if (t.dataset.undo) {
-      const s = D.steps[+t.dataset.undo];
-      s.prompt = prev.get(s);
-      prev.delete(s);
     } else if (a === "add") {
       newStep(end() + 1);
     } else if (a === "board") {
@@ -340,34 +314,9 @@
     saveSoon();
   });
 
-  // 단계의 글 → 그 단계의 서버·모델이 쓴 프롬프트. 저장된 초안을 보내므로 먼저 저장을 끝낸다
-  async function writePrompt(s) {
-    await flush();
-    const i = D.steps.indexOf(s);
-    writing.add(s);
-    said.delete(s);
+  function drawn(changed) {
     render();
-    let got = null;
-    try {
-      const r = await fetch("/api/write-text", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ flow: body(), target: i, writer: D.writer }),
-      });
-      const b = await r.json().catch(() => ({}));
-      if (r.ok) got = b.text;
-      else said.set(s, String(b.detail || "HTTP " + r.status));
-    } catch (err) {
-      said.set(s, String(err));
-    }
-    writing.delete(s);
-    if (!D || !D.steps.includes(s)) return; // 그 사이 초안을 버렸다 — 다시 저장하면 되살아난다
-    if (got != null) {
-      prev.set(s, s.prompt);
-      s.prompt = got;
-      saveSoon();
-    }
-    render();
+    if (changed) saveSoon();
   }
 
   async function create() {
