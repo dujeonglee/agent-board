@@ -31,6 +31,11 @@ PRESETS_DIR = ".presets"  # 사용자의 흐름 프리셋 — `<뿌리>/.presets
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
 
+def rooms_prefix(flow: str) -> str:
+    """이 흐름의 방의 브랜치는 모두 이것으로 시작한다."""
+    return f"flow/{flow}-"
+
+
 def write_command(bin_dir: Path) -> Path:
     """`flow` 실행 파일 하나만 든 폴더 — 보드를 돌리는 파이썬으로 `-m agent_board.flow` 를 그대로 부른다."""
     bin_dir.mkdir(parents=True, exist_ok=True)

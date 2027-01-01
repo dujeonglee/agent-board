@@ -13,7 +13,7 @@ from agent_board import repo
 from agent_board.clone import folder_at
 from agent_board.config import Config
 from agent_board.flow.definition import GOAL
-from agent_board.flow.rounds import rooms_prefix
+from agent_board.flow_env import rooms_prefix
 
 NO_COMMIT = "The board could not find that repository's current commit. It may have no commits yet."
 # 방의 이름이면 가져오기가 사본에 있는 그 방의 커밋을 덮어쓴다

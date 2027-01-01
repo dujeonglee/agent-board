@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from agent_board.flow.definition import HUMAN, VOTE, entrants, from_party, limit
 from agent_board.flow.ledger import Ledger, kind, picked
+from agent_board.flow_env import rooms_prefix
 
 NOTE, PART, BALLOT = "note", "part", "vote"  # 건을 움직이지 않는 사건의 종류
 
@@ -134,11 +135,6 @@ def started_at(
     :func:`files_at` 과 다르다(그것은 뒤 단계의 방이다)."""
     born = births(order, step, events)[-1]
     return files_at(order, [e for e in events if e["id"] <= born])
-
-
-def rooms_prefix(flow: str) -> str:
-    """이 흐름의 방의 브랜치는 모두 이것으로 시작한다."""
-    return f"flow/{flow}-"
 
 
 def branch(flow: str, n: int, step: str, entrant: str, nth: int = 1) -> str:
