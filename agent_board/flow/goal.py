@@ -149,7 +149,7 @@ class Goal(After):
         self.idle = view["open"] == 0
 
     def quiet(self) -> bool:
-        """열린 일이 없고, 닫힌 일의 뒤처리(결과 글·wiki 커밋)를 이번 바퀴가 했는가. 바퀴의 ``view`` 뒤에 생긴 일이나 닫힌 일이 있으면
+        """열린 일이 없고, 닫힌 일의 뒤처리(방과 빈 브랜치·wiki 커밋)를 이번 바퀴가 했는가. 바퀴의 ``view`` 뒤에 생긴 일이나 닫힌 일이 있으면
         아직이다 — 다음 바퀴가 본다."""
         if not self.idle:
             return False

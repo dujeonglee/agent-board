@@ -8,7 +8,7 @@ import pytest
 from test_flow_engine import FLOW as BY_YOU
 from test_flow_engine import Bench
 from test_flow_files import FLOW as SEVERAL
-from test_flow_files import Log, start
+from test_flow_files import Log
 from test_flow_merge import Rooms
 from test_flow_repo import _branch, project, share  # noqa: F401
 from test_repo import commit
@@ -157,10 +157,6 @@ def test_what_the_last_room_leaves(bench: Rooms, project) -> None:  # noqa: F811
 
     assert last(bench.new()) == (
         "- Other than that, only what you send with `flow send` passes between steps."
-    )
-    assert last(start(bench)) == (
-        "- When you close the task, this folder as you leave it is its result; "
-        "a step you send it back to keeps its own folder."
     )
     n = share(bench, project)
     _branch(project, f"{n}-write-A")

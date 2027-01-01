@@ -205,10 +205,6 @@ def bench(tmp_path: Path) -> Rooms:
     return Rooms(tmp_path, FLOW)
 
 
-def start(bench: Rooms, post: str = "p0", text: str = "# Fix it") -> int:
-    return int(bench.ok("new", post, bench.note(bench.tmp / "h", text), step="human"))
-
-
 def part(bench: Rooms, who: str, n: int, *to: str) -> str:
     return bench.as_(who, n, "send", *to, bench.note(bench.tmp / "r" / who, "x"))
 
