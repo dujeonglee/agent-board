@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path, PureWindowsPath
 
 import pytest
@@ -127,3 +129,23 @@ def test_a_commit_is_unpacked_without_a_trace(project: Path, tmp_path: Path) -> 
     assert (project / "a").read_text() == "not committed"
     with pytest.raises(OSError):
         repo.unpack(project, "0" * 40, out)
+
+
+def test_a_running_git_can_be_stopped(project: Path) -> None:
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    begun = time.monotonic()
+    with pytest.raises(OSError, match="git was stopped"):
+        sleep = ["-c", "alias.rest=!sleep 20", "rest"]
+        repo.run(project, *sleep, stop=stop)
+    assert time.monotonic() - begun < 5
+
+
+def test_a_long_input_and_a_long_output(project: Path) -> None:
+    """파이프의 크기를 넘는 입력과 출력."""
+    name = commit(project, "a")
+    given = f"{name}\n".encode() * 20_000
+    assert (
+        repo.run(project, "cat-file", "--batch-check", given=given).count(name)
+        == 20_000
+    )
