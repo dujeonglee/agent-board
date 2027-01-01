@@ -1,18 +1,16 @@
-"""이 컴퓨터의 폴더에서 글 만들기(v1.71.0) — 폴더의 판정과 크기(`GET /api/folder`), 복사(`POST /api/posts` 의 `clone_folder`)."""
+"""이 컴퓨터의 폴더의 판정(`GET /api/folder`, v1.71.0) — 흐름의 일과 목표가 시작할 폴더."""
 
 from __future__ import annotations
 
 import os
-import time
 from pathlib import Path
 
 import pytest
-from test_app import BOARD_URL, _client
+from test_app import _client
 from test_repo import made
 
-from agent_board import clone, osdep
+from agent_board import osdep
 
-ORIGIN = {"Origin": BOARD_URL}  # 브라우저의 요청 — 사람만 하는 쓰기에는 꼭 있어야 한다
 GIT = "That folder is a git worktree or submodule. Choose the repository's own folder."
 
 
@@ -33,27 +31,10 @@ def project(tmp_path) -> Path:
 
 
 def _said(c, path: str) -> str:
-    """그 폴더의 거절 — 크기를 물을 때와 만들 때 같은 문장이고, 글은 생기지 않는다."""
-    size = c.get("/api/folder", params={"path": path})
-    made = _make(c, path)
-    assert (size.status_code, made.status_code) == (409, 409), (size.text, made.text)
-    assert size.json() == made.json()
-    assert c.get("/api/posts").json() == []
-    return size.json()["detail"]
-
-
-def _make(c, path: str, headers=ORIGIN, **more):
-    body = {"topic": "project", "knobs": {"model": "m"}, "clone_folder": path, **more}
-    return c.post("/api/posts", json=body, headers=headers)
-
-
-def _job(c, post_id: str) -> dict:
-    """복사가 끝날 때까지 기다린다 → 그 작업."""
-    end = time.time() + 10
-    while (job := c.get(f"/api/posts/{post_id}/clone").json())["state"] == "running":
-        assert time.time() < end
-        time.sleep(0.02)
-    return job
+    """그 폴더의 거절."""
+    got = c.get("/api/folder", params={"path": path})
+    assert got.status_code == 409, got.text
+    return got.json()["detail"]
 
 
 # ── 판정 ──
@@ -113,7 +94,7 @@ def test_a_folder_that_cannot_be_read(board, project) -> None:
     assert said == "Could not read the folder: Permission denied."
 
 
-# ── 크기와 복사 ──
+# ── 저장소 ──
 
 
 def test_a_repository_says_its_branch_and_commit(board, project) -> None:
@@ -142,26 +123,3 @@ def test_a_repository_without_a_commit(board, tmp_path) -> None:
     got = board[2].get("/api/folder", params={"path": str(folder)})
     said = "The board could not find that repository's current commit. It may have no commits yet."
     assert (got.status_code, got.json()) == (409, {"detail": said})
-
-
-def test_only_a_browser_makes_a_post_from_a_folder(board, project) -> None:
-    _cfg, store, c = board
-    assert _make(c, str(project), headers=None).status_code == 403
-    source = store.create_post(topic="other").post_id
-    r = _make(c, str(project), clone_from=source)
-    assert r.status_code == 400
-    assert [p.post_id for p in store.list_posts()] == [source]
-
-
-def test_a_failed_copy_leaves_no_post(board, project, monkeypatch) -> None:
-    cfg, store, c = board
-
-    def broken(src, dst, *a, **k):
-        (dst / "half").write_text("x")
-        raise OSError("disk full")
-
-    monkeypatch.setattr(clone, "clone_paths", broken)
-    post_id = _make(c, str(project)).json()["post_id"]
-    job = _job(c, post_id)
-    assert (job["state"], job["error"]) == ("failed", "disk full")
-    assert store.list_posts() == [] and not cfg.workspace_for(post_id).exists()

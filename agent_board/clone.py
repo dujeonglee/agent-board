@@ -6,7 +6,7 @@
 - :func:`list_tree` — 원본 워크스페이스 한 레벨 디렉토리 목록(프런트 트리
   피커용). board 가 workspaces_root 하위 fs 를 직접 읽는다 (인스턴스가
   떠 있지 않아도 동작).
-- :func:`folder_at` — 사람이 적은 이 컴퓨터의 폴더의 판정 (v1.71.0). 복사는 글의 폴더와 같은 규칙이다.
+- :func:`folder_at` — 사람이 적은 이 컴퓨터의 폴더의 판정 (v1.71.0). 흐름이 일을 시작할 폴더를 고를 때 쓴다(`GET /api/folder`).
 - :func:`clone_paths` — 선택된 rel 경로들을 dst 로 복사. `.agent-cli/
   sessions/<sid>/` 가 포함되면 **세션 remap**: 새 sid 로 rename +
   session.jsonl `_meta`(session_id·workspace) 재작성 + stale 사이드카
@@ -174,20 +174,15 @@ def _dir_size(d: Path) -> int:
     return total
 
 
-def work_paths(workspace: Path) -> list[str]:
-    """작업 폴더에서 대화(`.agent-cli`)만 뺀 전부 — 맨 위의 이름들. 폴더가 없으면 OSError."""
-    return sorted(p.name for p in workspace.iterdir() if p.name != ".agent-cli")
-
-
 def _within(a: Path, b: Path) -> bool:
     """``a`` 가 ``b`` 이거나 그 안인가 — 글자가 아니라 같은 폴더인가로 본다(대소문자를 가리지 않는 파일 시스템)."""
     return any(p.samefile(b) for p in (a, *a.parents))
 
 
 def folder_at(text: str, own: list[Path]) -> Path:
-    """사람이 적은 폴더 → 복사할 폴더(v1.71.0). 못 쓰면 ``ValueError`` 와 사람이 읽는 한 문장.
+    """사람이 적은 폴더 → 그 폴더(v1.71.0). 못 쓰면 ``ValueError`` 와 사람이 읽는 한 문장.
 
-    ``own`` 은 보드 자신의 자료 폴더들 — 그 안이면 보드를 복사하게 되고, 그것을 품으면 사본이 자기 안으로 끝없이 들어간다."""
+    ``own`` 은 보드 자신의 자료 폴더들 — 그 안이면 보드를 가져오게 되고, 그것을 품으면 사본이 자기 안으로 끝없이 들어간다."""
     try:
         folder = Path(text.strip()).expanduser()
     except RuntimeError:  # 없는 사용자의 `~이름`
