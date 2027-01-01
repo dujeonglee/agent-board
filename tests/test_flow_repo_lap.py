@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import copy
 import html
 import re
 import shutil
@@ -11,8 +12,17 @@ import shutil
 import pytest
 from fastapi.testclient import TestClient
 from test_app import BOARD_URL
-from test_flow_files_lap import _close, lab, screen  # noqa: F401
-from test_flow_repo import Room, _branch, project, section, share, vote  # noqa: F401
+from test_flow_files import FLOW
+from test_flow_files_lap import _close, _lab, _modify, lab, screen  # noqa: F401
+from test_flow_repo import (  # noqa: F401
+    Room,
+    _branch,
+    part,
+    project,
+    section,
+    share,
+    vote,
+)
 from test_repo import commit, git
 
 from agent_board.flow import serve
@@ -86,6 +96,87 @@ def test_a_modified_flow_does_not_move_where_a_room_started(lab, n) -> None:  # 
     r = c.post("/f/t/modify", json=flow, headers={"Origin": BOARD_URL})
     assert r.status_code == 200, r.text
     assert room.read_text() == f"{was}\n## Rules for every step\n\nX.\n"
+
+
+def step_md(lab, who: str) -> str:  # noqa: F811
+    return (lab.board.ws(lab.room(who)) / "STEP.md").read_text()
+
+
+def test_rounds_of_a_vote_wake_the_same_rooms(lab, n) -> None:  # noqa: F811
+    lab.read(n)
+    lab.design(n, "AB")
+    before = ids(lab)
+    lab.woken("design/A", "design/B")
+    assert ids(lab) == before
+
+
+def test_a_task_that_moves_during_the_lap_is_taken_by_the_next(
+    lab,  # noqa: F811
+    n,
+    monkeypatch,
+) -> None:
+    """바퀴가 `view` 를 읽은 뒤에 건이 다음 단계로 갔다 — 옛 지금의 브랜치로 방을 만들지 않는다."""
+    lab.read(n)
+    lab.woken("design/A", "design/B")
+    real = serve.command
+
+    def vote_first(name, *args, **kw):
+        if args == ("todo",):
+            monkeypatch.setattr(serve, "command", real)
+            vote(lab, n, "BB")
+        return real(name, *args, **kw)
+
+    monkeypatch.setattr(serve, "command", vote_first)
+    lab.lap()
+    assert lab.state(n) == "build" and ids(lab, "build") == []
+    lab.woken("build/A")
+    assert "-b flow/t-1-build-A flow/t-1-design-B\n" in step_md(lab, "build/A")
+
+
+def test_the_branch_now_stays_when_its_model_is_removed(lab, n) -> None:  # noqa: F811
+    lab.read(n)
+    lab.design(n)  # B 의 결과가 간다
+    flow = copy.deepcopy(FLOW)
+    design = flow["steps"][1]
+    design["models"] = design["models"][:1]
+    del design["ends"], design["rounds"]
+    _modify(lab, flow)
+    lab.inst.switch(True)
+    lab.woken("build/A")
+    assert "-b flow/t-1-build-A flow/t-1-design-B\n" in step_md(lab, "build/A")
+
+
+def test_a_step_entered_again_after_a_merge(
+    tmp_path,
+    monkeypatch,
+    lab,  # noqa: F811
+    project,  # noqa: F811
+) -> None:
+    """build 가 보낸 뒤 머지를 거쳐 다시 build 로 — 새 방은 옛 방의 브랜치에서 갈라진다."""
+    flow = copy.deepcopy(FLOW)
+    del flow["steps"][1]
+    flow["steps"][1]["to"] = ["read", "you"]
+    flow["steps"][2]["to"] = ["read"]
+    here = tmp_path / "other"
+    here.mkdir()
+    two = _lab(here, monkeypatch, flow)
+    try:
+        n = share(two, project)
+        for step in ("read-A", "read-B", "build-A", "build-A-2"):
+            _branch(project, f"{n}-{step}")
+        two.read(n)
+        two.build(n)
+        (old,) = ids(two, "build")
+        two.human(n, "send", "read", note="again")
+        two.read(n)
+        two.woken("build/A")
+        assert ids(two, "build")[0] == old and len(ids(two, "build")) == 2
+        assert "-b flow/t-1-build-A-2 flow/t-1-build-A\n" in step_md(two, "build/A")
+        part(two, "build/A", n, "you")
+        two.lap()
+        assert len(ids(two, "build")) == 1
+    finally:
+        two.board.close()
 
 
 # ── 새 일의 폼 ──
