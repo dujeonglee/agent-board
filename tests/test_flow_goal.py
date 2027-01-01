@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import copy
+import html
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -504,6 +506,32 @@ def test_another_folder_starts_anew(work, project, tmp_path_factory) -> None:  #
     w.lab.write_flow(_shared(other))
     w.lab.inst.switch(True)
     assert w.task()["repo"]["start"] == start
+
+
+def _shown(case: dict) -> tuple[list[str], list[str]]:
+    """일 화면의 저장소 줄들과 사람이 할 명령들."""
+    said = html.unescape(serve.repo_lines(case))
+    lines = re.findall(r"<div>(.*?)</div>", said)
+    return lines, re.findall(r"<pre>(.*?)</pre>", said, re.DOTALL)
+
+
+def test_what_the_screens_say_of_the_folder(work, project) -> None:  # noqa: F811
+    """목표의 일 뒤의 새 일 칸의 시작값과, 일 화면의 줄과 명령."""
+    w = work(_shared(project))
+    case = w.task()
+    start = case["repo"]["start"]
+    first = (
+        f"Repository: {project} · started from main ({start[:7]}) · nothing is copied"
+    )
+    assert _shown(case)[0][0] == first
+    assert w.lab.view()["last_folder"] == {"path": str(project), "shared": True}
+    _works(project, "1-write-A", start, "b.txt")
+    w.lab.send("write", 1)
+    w.lab.human(1, "accept")
+    (take, clear) = _shown(w.lab.view_case(1))[1]
+    git_ = f"git -C '{project}'"
+    assert take.splitlines()[1:] == [f"{git_} merge flow/t-1-write-A"]
+    assert "worktree prune" in clear
 
 
 def test_a_folder_that_is_no_repository_stops_it(work, tmp_path_factory) -> None:
