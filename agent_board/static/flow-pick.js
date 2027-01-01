@@ -2,7 +2,7 @@
 // 줄마다 서버·모델·사고, 줄이 둘 이상이면 참가자 이름(자리 순서 A·B…)·빼기와 끝내는 법(`ends` — 머지면 줄마다 관점 `angle`, 투표면 바퀴의 상한 `rounds`)이
 // 붙는다. 그 단계의 방에서 꺼 두는 도구(`tools_off`), 흐름의 감사 모델(`auditor`), 서버마다 동시에 일하는 방의 수(`at_once`), 방들이 읽고 메모를 남기는 `wiki`, 다음 일을 스스로 만드는 목표(`goal`)의 칸도 여기 있다.
 // 고를 수 있는 것은 서버마다 방언이 정해진 모델(새 방 폼과 같은 출처 /api/endpoints·/api/models), 기본은 보드의 기본
-// 서버의 기본 모델(새 일 폼 flow-task.js 도 폴더로 만드는 글에 그것을 쓴다).
+// 서버의 기본 모델. 폴더를 적는 칸(`folderField`)은 새 일 폼(flow-task.js)도 쓴다.
 window.FlowPick = (function () {
   "use strict";
   const CHOICES = []; // [{endpoint, model}]
@@ -322,7 +322,7 @@ window.FlowPick = (function () {
     const g = F.goal || {};
     const off = F.goal ? "" : " disabled";
     if (!F.goal) kept = null; // 나머지 칸도 처음 값으로 그린다
-    if (g.folder) lookSoon(F);
+    if (g.folder) setTimeout(() => goalFolder.look(g.branch)); // 그린 뒤에
     return (
       `<section><h2>Goal</h2><textarea data-goal="text" aria-label="Goal" placeholder="No goal">${esc(g.text || "")}</textarea>` +
       writeBox(F, "goal") +
@@ -330,43 +330,88 @@ window.FlowPick = (function () {
       `<select data-goal-model${off} aria-label="Model that writes the next task" style="width:auto;flex:1 1 200px;min-width:0">${options(F.goal || DEFAULT)}</select>` +
       `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-goal-think${off}${g.thinking === "on" ? " checked" : ""}>Thinking</label>` +
       `<label style="display:flex;gap:6px;align-items:center">Tasks per Start<input type="number" data-goal="tasks"${off} min="1" value="${esc(goalTasks(g))}" style="width:64px"></label></div>` +
-      `<label style="display:block;margin-top:6px;font-size:13px">Its tasks start from<input type="text" data-goal="folder"${off} placeholder="An empty room" style="width:100%" value="${esc(g.folder || "")}"></label>` +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:end;margin-top:6px;font-size:13px">' +
+      `<label style="flex:1 1 240px">Its tasks start from<input type="text" data-goal="folder"${off} placeholder="An empty room" style="width:100%" value="${esc(g.folder || "")}"></label>` +
+      '<label hidden>Branch <select data-goal="branch" name="branch" disabled></select></label></div>' +
       '<div id="goal-folder" class="mute" style="font-size:13px"></div>' +
       '<p class="mute" style="margin:8px 0 0;font-size:13px">With a goal, this flow writes its own tasks: when no task is open, the model reads the records and what the rooms see, and adds the next task — ' +
       "until it finds the goal reached or has made this many tasks since Start; then the flow stops. Each task starts from the result of the last accepted one.</p></section>"
     );
   }
 
-  // 적은 폴더를 보드가 어떻게 보는가의 한 줄 — 새 일 칸과 같은 판정(/api/folder)
-  let looking = null;
-  function lookSoon(F) {
-    clearTimeout(looking);
-    looking = setTimeout(async () => {
-      const path = (F.goal || {}).folder;
-      let got = null;
-      let why = "";
-      if (path) {
-        try {
-          const r = await fetch("/api/folder?path=" + encodeURIComponent(path));
-          const b = await r.json();
-          if (r.ok) got = b;
-          else why = String(b.detail || "HTTP " + r.status);
-        } catch (e) {
-          why = String(e);
-        }
-      }
-      const line = document.getElementById("goal-folder");
-      if (!line || path !== (F.goal || {}).folder) return; // 그 사이 더 적었거나 화면이 바뀌었다
-      line.className = why ? "err" : "mute";
-      line.textContent = why || (got ? folderSaid(got.repo) : "");
-    }, 400);
-  }
+  // 폴더를 적는 칸 — 새 일 칸과 목표의 칸이 함께 쓴다. `at` 은 선택자 셋: 경로 칸 `path`, git 저장소일 때만 보이는 브랜치 칸 `branch`(`<label>` 안),
+  // 그 아래 한 줄 `line`. `empty` 는 아무것도 적지 않았을 때의 줄(HTML). 폴더의 판정은 보드의 것이다(/api/folder)
+  function folderField(at, empty = "") {
+    const el = (what) => document.querySelector(at[what]);
+    let turn = 0; // 물을 때마다 오른다 — 늦게 온 답을 버린다
+    let asked = Promise.resolve(); // 마지막으로 물은 것이 답한 때
+    let got = null;
 
-  function folderSaid(repo) {
-    if (!repo) return "A folder. The flow works in its own copy of its files, kept in git; this folder is not changed.";
-    const what = repo.branch ? `A git repository on ${repo.branch}.` : "A git repository.";
-    return `${what} The flow works in its own copy of what is committed; this folder is not changed.`;
+    // 한 줄 — `bad` 면 빨강이고, 폴더의 잘못이면 경로 칸의 테두리도
+    function say(text, bad = false, folder = bad) {
+      el("line").className = bad ? "err" : "mute";
+      el("line").textContent = text;
+      el("path").classList.toggle("bad", folder);
+    }
+
+    // 브랜치 칸 — 고를 것이 없으면 감춘다
+    function fill(rows) {
+      const pick = el("branch");
+      pick.parentElement.hidden = pick.disabled = !rows.length;
+      pick.innerHTML = rows.map(([value, text, chosen]) => `<option value="${esc(value)}"${chosen ? " selected" : ""}>${esc(text)}</option>`).join("") || "<option></option>";
+    }
+
+    // 본 폴더와 고른 브랜치의 한 줄
+    function said() {
+      if (!got.repo) return say("A folder. The flow works in its own copy of its files, kept in git; this folder is not changed.");
+      const branch = el("branch").value;
+      if (branch && !got.repo.branches.includes(branch)) return say(`The branch ${branch} is not in ${got.path} now. Choose another.`, true);
+      const from = branch ? `on ${branch}` : `at ${got.repo.commit.slice(0, 7)}`;
+      say(`A git repository. The flow works in its own copy of what is committed ${from}; this folder is not changed.`);
+    }
+
+    async function ask(path) {
+      try {
+        const r = await fetch("/api/folder?path=" + encodeURIComponent(path));
+        const b = await r.json();
+        return r.ok ? b : String(b.detail || "HTTP " + r.status);
+      } catch (e) {
+        return String(e);
+      }
+    }
+
+    // 적힌 폴더를 `wait` 뒤에 묻고 그린다. `want` 는 고를 브랜치, 없으면 지금 checkout 한 것 — 없어진 이름도 남긴다(몰래 바꾸지 않는다)
+    async function draw(want, wait, mine) {
+      const path = el("path").value.trim();
+      if (wait || !path) fill([]);
+      say("");
+      if (!path) {
+        el("line").innerHTML = empty;
+        return;
+      }
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      if (mine !== turn) return;
+      const found = await ask(path);
+      if (mine !== turn || !el("line")) return;
+      if (typeof found === "string") {
+        fill([]);
+        return say(found, true);
+      }
+      got = found;
+      const repo = found.repo;
+      const chosen = repo ? want || repo.branch : "";
+      const rows = repo ? repo.branches.map((b) => [b, b === repo.branch ? `${b} (checked out)` : b, b === chosen]) : [];
+      if (repo && !repo.branch) rows.unshift(["", `${repo.commit.slice(0, 7)} (checked out)`, !chosen]);
+      if (chosen && !repo.branches.includes(chosen)) rows.unshift([chosen, `${chosen} (not there now)`, true]);
+      fill(rows);
+      said();
+      if (chosen !== want) el("branch").dispatchEvent(new Event("input", { bubbles: true })); // 보이는 것이 적히는 것이다
+    }
+    const look = (want = "", wait = 0) => (asked = draw(want, wait, ++turn));
+
+    return { say, said, look, answered: () => asked };
   }
+  const goalFolder = folderField({ path: "[data-goal=folder]", branch: "[data-goal=branch]", line: "#goal-folder" });
 
   function setGoalText(F, text) {
     if (text.trim()) F.goal = { ...(F.goal || kept || { ...DEFAULT, thinking: "off" }), text };
@@ -382,7 +427,7 @@ window.FlowPick = (function () {
     if (key === "text") {
       setGoalText(F, t.value);
       typed("goal", t.value);
-      document.querySelectorAll("[data-goal-model],[data-goal-think],[data-goal=tasks],[data-goal=folder]").forEach((el) => {
+      document.querySelectorAll("[data-goal-model],[data-goal-think],[data-goal=tasks],[data-goal=folder],[data-goal=branch]").forEach((el) => {
         el.disabled = !F.goal;
       });
     } else if (key === "tasks") {
@@ -391,7 +436,13 @@ window.FlowPick = (function () {
       const folder = t.value.trim();
       if (folder) F.goal.folder = folder;
       else delete F.goal.folder;
-      lookSoon(F);
+      delete F.goal.branch; // 앞 폴더의 것이다
+      goalFolder.look("", 400);
+    } else if (key === "branch") {
+      const goal = F.goal || kept; // 묻는 동안 글을 지웠을 수 있다
+      if (t.value) goal.branch = t.value;
+      else delete goal.branch;
+      goalFolder.said();
     } else if (t.dataset.goalModel !== undefined) {
       const c = pickList(F.goal)[+t.value];
       if (c) Object.assign(F.goal, { endpoint: c.endpoint, model: c.model });
@@ -428,5 +479,5 @@ window.FlowPick = (function () {
     return true;
   }
 
-  return { esc, load, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, goalBox, editGoal, goalTasks, writerPicker, editWriter, writeBox, typed, clickWrite, pickList, options, picker, edit, entrant, def: () => DEFAULT };
+  return { esc, load, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, goalBox, editGoal, goalTasks, folderField, writerPicker, editWriter, writeBox, typed, clickWrite, pickList, options, picker, edit, entrant, def: () => DEFAULT };
 })();

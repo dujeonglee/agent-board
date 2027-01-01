@@ -5,7 +5,7 @@
 저장의 답에 검사의 한 문장과 그림이 온다 — 판정은 여기 하나(``check``)다. 폴더 이름이 이름 규칙에 맞지 않아
 흐름의 목록에는 나오지 않는다.
 
-- ``check``: 정의의 판정(``definition.problem``) → 없으면 같은 이름의 흐름(폴더). 검사 줄·초안 줄·Create 가 함께 쓴다.
+- ``check``: 정의의 판정(``definition.problem``) → 같은 이름의 흐름(폴더) → 목표의 폴더와 브랜치(``folders.goal_problem``). 검사 줄·초안 줄·Create 가 함께 쓴다.
 - ``create``: 검사가 None 일 때만, 흐름의 폴더와 공용 폴더(``shared/``)를 만들고 ``flow.json`` 을 옮기고 ``.draft`` 폴더를 지운다.
 """
 
@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agent_board import osdep
+from agent_board import folders, osdep
 from agent_board.config import Config
 from agent_board.flow.definition import FLOW_FILE, problem
 from agent_board.flow_env import SHARED_DIR
@@ -56,11 +56,13 @@ def save(config: Config, flow: dict) -> None:
 
 
 def check(config: Config, flow: dict) -> str | None:
-    """빠진 것 한 문장(없으면 None) — 정의의 판정, 그다음 같은 이름의 흐름(어떤 폴더든 있으면)."""
+    """빠진 것 한 문장(없으면 None) — 정의의 판정, 같은 이름의 흐름(어떤 폴더든 있으면), 목표가 시작할 폴더와 브랜치."""
     why = problem(flow)
-    if why is None and (config.flows_root / flow["name"]).exists():
-        why = f"A flow named {flow['name']} already exists."
-    return why
+    if why:
+        return why
+    if (config.flows_root / flow["name"]).exists():
+        return f"A flow named {flow['name']} already exists."
+    return folders.goal_problem(config, flow)
 
 
 def discard(config: Config) -> None:

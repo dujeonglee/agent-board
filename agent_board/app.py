@@ -36,13 +36,13 @@ from agent_board import (
     admin,
     drafts,
     flow_modify,
+    folders,
     instances,
     json_file,
     knobs_spec,
     models_registry,
     osdep,
     presets,
-    repo,
     session_schedules,
     sessions,
     side_run,
@@ -55,14 +55,12 @@ from agent_board.config import Config
 from agent_board.flow import bundle
 from agent_board.flow.definition import (
     MODEL,
-    TOOLS_OFF,
     WIKI,
     entrants,
     picture,
     room_title,
 )
 from agent_board.flow.look import page
-from agent_board.flow_env import SHARE
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
     KeepAliveManager,
@@ -143,6 +141,8 @@ def gateway_banner(config: Config) -> str:
         return f"caddy (admin {config.caddy_admin})"
     return "board-proxy (in-process reverse proxy — default)"
 
+
+# `/api/folder` 의 거절 — 커밋이 없으면 일이 시작할 곳이 없다
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
@@ -250,7 +250,7 @@ def build_log_config(log_file: str | Path) -> dict:
 class FlowRef(BaseModel):
     """흐름의 방의 소속(실험 기능) — 흐름 이름·단계·참가자(그 단계의 몇째 모델인가, `A`·`B`…)·건 번호.
 
-    ``since`` 는 글에서 시작했거나 저장소를 함께 쓰는 건의 방에만 있다 — 건이 그 단계에 마지막으로 앞으로 들어온 사건(`flow.rounds.since`)."""
+    ``since`` 는 폴더에서 시작한 건의 방에만 있다 — 건이 그 단계에 마지막으로 앞으로 들어온 사건(`flow.rounds.since`)."""
 
     name: str
     step: str
@@ -271,19 +271,11 @@ class NewPost(BaseModel):
     # (fresh). `.agent-cli/sessions/<sid>` 가 포함되면 대화까지 이어받음.
     clone_from: str | None = None
     clone_paths: list[str] = []
-    # ``clone_from`` 의 작업 폴더에서 대화(`.agent-cli`)만 빼고 전부 (v1.67.0) — ``clone_paths`` 대신.
-    clone_files: bool = False
-    # 이 컴퓨터의 폴더에서 (v1.71.0) — 대화만 빼고 전부. 사람만(`Origin` 필수), 위의 셋과 함께 쓰지 않는다.
-    clone_folder: str | None = None
     # 모델 서버 (v1.48.0) — config.json 의 서버 이름. 비우면 지금의 기본 서버를 글에 박는다
     # (방은 이름을 기억하므로, 나중에 기본을 바꿔도 이 방은 그대로). 복제는 원본의 서버를 보낸다.
     endpoint: str | None = None
     # 흐름의 방이면 그 소속 — 흐름 인스턴스가 방을 만들 때 준다. 일반 글은 없다.
     flow: FlowRef | None = None
-
-
-class Release(BaseModel):
-    topic: str  # 보통 글이 된 방의 제목
 
 
 class WriteText(BaseModel):
@@ -703,13 +695,14 @@ def create_app(
     @app.get("/api/draft")
     async def draft_get():
         """``{flow, check, picture}`` — 초안이 없으면 셋 다 null(화면이 빈 것을 만들어 저장한다)."""
-        return _draft_view(await asyncio.to_thread(drafts.load, config))
+        flow = await asyncio.to_thread(drafts.load, config)
+        return await asyncio.to_thread(_draft_view, flow)
 
     @app.put("/api/draft")
     async def draft_put(flow: dict):
         """통째로 저장 → ``{check, picture}``."""
         await asyncio.to_thread(drafts.save, config, flow)
-        view = _draft_view(flow)
+        view = await asyncio.to_thread(_draft_view, flow)
         return {"check": view["check"], "picture": view["picture"]}
 
     @app.delete("/api/draft")
@@ -996,8 +989,6 @@ def create_app(
                 text = await asyncio.to_thread(
                     flow_modify.step_text, config, name, *who
                 )
-                # 글에서 복사해 온 방의 것이 링크일 수 있다 — 그 너머에 쓰지 않는다
-                (ws / "STEP.md").unlink(missing_ok=True)
                 (ws / "STEP.md").write_text(text, encoding="utf-8", newline="\n")
             if flow_modify.differs(
                 post_endpoint(config, post), post.knobs, fixed, step, line
@@ -1020,9 +1011,9 @@ def create_app(
 
     @app.post("/f/{name}/task")
     async def flow_task(name: str, request: Request):
-        """새 일 — 인스턴스로 넘긴다. 적은 저장소에 방들이 커밋하는 일은 사람만 넣는다: `Origin` 은 넘길 때 떼므로 여기서 본다."""
+        """새 일 — 인스턴스로 넘긴다. 이 컴퓨터의 폴더를 적은 일은 사람만 넣는다: `Origin` 은 넘길 때 떼므로 여기서 본다."""
         await request.body()  # 읽어 두면 넘길 때 다시 흐른다
-        if (await request.form()).get("how") == SHARE:
+        if any((await request.form()).getlist("path")):
             _need_origin(request)
         return await flow_proxy(name, "task", request)
 
@@ -1305,63 +1296,23 @@ def create_app(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
 
-    own = [config.data_dir, config.workspaces_root]  # 글로 복사할 수 없는 폴더들
-
-    async def _folder(text: str) -> Path:
-        """사람이 적은 폴더 — 못 쓰면 409 와 그 문장. 크기를 물을 때와 글을 만들 때 같은 판정이다."""
+    @app.get("/api/folder")
+    async def folder_verdict(path: str):
+        """이 컴퓨터의 폴더 → ``{path, repo}``(`folders.look`). 못 쓰는 폴더면 409 와 그 문장."""
         try:
-            return await asyncio.to_thread(clone_mod.folder_at, text, own)
+            return await asyncio.to_thread(folders.look, config, path)
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
 
-    async def _counted(folder: Path) -> dict:
-        """대화만 뺀 그 폴더의 ``{files, bytes}`` — 복사할 것과 같은 수."""
-
-        def count() -> tuple[int, int]:
-            return clone_mod.plan_paths(folder, clone_mod.work_paths(folder))
-
-        files, size = await asyncio.to_thread(count)
-        return {"files": files, "bytes": size}
-
-    @app.get("/api/folder")
-    async def folder_size(path: str):
-        """이 컴퓨터의 폴더 (v1.71.0) → ``{name, path, files, bytes, repo}`` — 수는 ``clone_folder`` 가 복사할 것과 같다.
-        ``repo`` 는 git 저장소면 지금의 ``{branch, commit}``(브랜치가 없으면 "", 커밋을 읽지 못하면 null), 아니면 null.
-        못 쓰는 폴더면 409 와 그 문장."""
-        folder = await _folder(path)
-        shared = None
-        if (folder / ".git").is_dir():
-            branch, commit = repo.head(folder) or ("", None)
-            shared = {"branch": branch, "commit": commit}
-        return {
-            "name": folder.name,
-            "path": str(folder),
-            **await _counted(folder),
-            "repo": shared,
-        }
-
     @app.post("/api/posts")
-    async def create_post(body: NewPost, request: Request):
+    async def create_post(body: NewPost):
         # clone 원본 검증 (선택). paths 있는데 원본 없으면 거절.
         if body.clone_paths and not body.clone_from:
             raise HTTPException(
                 status_code=400, detail="clone_paths without clone_from"
             )
-        if body.clone_files and (body.clone_paths or not body.clone_from):
-            raise HTTPException(
-                status_code=400,
-                detail="clone_files needs clone_from and takes no clone_paths",
-            )
         if body.clone_from and store.get(body.clone_from) is None:
             raise HTTPException(status_code=404, detail="clone source not found")
-        folder = None
-        if body.clone_folder is not None:
-            if body.clone_from:
-                raise HTTPException(
-                    status_code=400, detail="clone_folder takes no clone_from"
-                )
-            _need_origin(request)
-            folder = await _folder(body.clone_folder)
         spec = await asyncio.get_event_loop().run_in_executor(
             None, knobs_spec.load, config.agent_cli_bin
         )
@@ -1394,25 +1345,17 @@ def create_app(
             store.delete(post.post_id)  # roll back the row (no orphan)
             raise HTTPException(status_code=500, detail=f"workspace: {e}") from e
 
-        copy = None  # (복사할 폴더, 고른 경로들 — None 이면 대화만 빼고 전부, 그 글의 세션)
-        if folder is not None:
-            copy = (folder, None, None)
-        elif body.clone_from and (body.clone_paths or body.clone_files):
-            copy = (
-                config.workspace_for(body.clone_from),
-                None if body.clone_files else list(body.clone_paths),
-                store.get(body.clone_from).session_id,
-            )
-        if copy:
+        if body.clone_from and body.clone_paths:
             # 복제는 백그라운드 작업 (v1.42.0) — 행·mkdir·작업 시작까지만 하고 바로
             # 돌려준다. 진행은 `GET /api/posts/{id}/clone` (모달·카드가 폴링).
             clones.start(post.post_id)
             # 전용 데몬 스레드 — 이벤트 루프의 기본 실행기에 맡기면 루프가 닫힐 때
             # (요청마다 루프를 여는 테스트 클라이언트) 작업이 끝날 때까지 응답이 묶인다.
-            src, paths, sid = copy
+            src = config.workspace_for(body.clone_from)
+            sid = store.get(body.clone_from).session_id
             threading.Thread(
                 target=_run_clone,
-                args=(post.post_id, src, ws, paths, sid),
+                args=(post.post_id, src, ws, body.clone_paths, sid),
                 name=f"clone-{post.post_id}",
                 daemon=True,
             ).start()
@@ -1420,7 +1363,7 @@ def create_app(
         return _post_view(config, store, post, clones)
 
     def _run_clone(post_id, src_ws, ws, paths, src_sid) -> None:
-        """복제 작업 본체 (실행기 스레드). ``paths`` 가 None 이면 대화만 빼고 전부. 실패(traversal ValueError·OSError)는 작업
+        """복제 작업 본체 (실행기 스레드). 실패(traversal ValueError·OSError)는 작업
         안에서 롤백(ws rmtree + 행 삭제)하고 ``failed`` + 사유로 남긴다 — 종전엔
         POST 가 400 으로 돌려주던 것."""
         # 새 session_id = post 생성 시각 기반(agent-cli 규칙과 동형:
@@ -1435,8 +1378,6 @@ def create_app(
                 store.delete(post_id)
 
         try:
-            if paths is None:
-                paths = clone_mod.work_paths(src_ws)
             files_total, bytes_total = clone_mod.plan_paths(src_ws, paths)
             clones.plan(post_id, files_total, bytes_total)
             sid = clone_mod.clone_paths(
@@ -1473,38 +1414,6 @@ def create_app(
         if snap is None:
             raise HTTPException(status_code=404, detail="no clone job")
         return snap
-
-    @app.get("/api/posts/{post_id}/files")
-    async def post_files(post_id: str):
-        """대화만 뺀 작업 폴더의 ``{files, bytes}`` (v1.67.0) — ``clone_files`` 가 복사할 것과 같은 수."""
-        if store.get(post_id) is None:
-            raise HTTPException(status_code=404, detail="no such post")
-        try:
-            return await _counted(config.workspace_for(post_id))
-        except OSError as e:
-            raise HTTPException(status_code=404, detail=str(e)) from e
-
-    @app.post("/api/posts/{post_id}/release")
-    async def release_post(post_id: str, body: Release):
-        """흐름의 방을 보통 글로 (v1.67.0) — Accept 한 건의 파일이 든 방을 흐름 인스턴스가 바꾼다.
-
-        방을 내린 **뒤에** 소속을 뗀다: 떠 있는 방의 환경에는 `FLOW_*` 가 남아 있고, 방이 보고한 노브는 거울이 저장값에
-        덮어쓴다. 도중에 실패하면 아직 흐름의 방이라 다시 부르면 된다. 엔진이 쓴 `STEP.md` 를 지우고 `auto_approve` 를
-        끄고 도구를 모두 켠다. 파일과 대화는 그대로다."""
-        post = store.get(post_id)
-        if post is None:
-            raise HTTPException(status_code=404, detail="no such post")
-        if not post.flow:
-            raise HTTPException(status_code=409, detail="not a room of a flow")
-        ws = config.workspace_for(post_id)
-        await asyncio.to_thread(
-            instances.stop_instance, ws, post.session_id, wait_s=8.0
-        )
-        router.remove_route(post_id)
-        (ws / "STEP.md").unlink(missing_ok=True)
-        knobs = {**store.get(post_id).knobs, "auto_approve": False, TOOLS_OFF: ""}
-        store.release(post_id, body.topic, knobs)
-        return _post_view(config, store, store.get(post_id), clones)
 
     @app.delete("/api/posts/{post_id}")
     async def delete_post(post_id: str):

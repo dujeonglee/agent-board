@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import html
 import json
+import os
 import re
 import shlex
 import shutil
@@ -28,7 +29,7 @@ from test_repo import commit, git
 
 from agent_board import repo
 from agent_board.flow import serve
-from agent_board.flow.goal import Stuck, judge
+from agent_board.flow.goal import Stuck, judge, legible, listing
 
 GOAL = {"text": "Every page is true.", "endpoint": "far", "model": "big"}
 NEXT = {"task": "# Check ports.md\n\nRead it.", "why": "It is the oldest page."}
@@ -504,9 +505,8 @@ def test_a_persons_task_is_not_a_result(work, project) -> None:  # noqa: F811
     w = work(_shared(project))
     (w.lab.dir / "state" / "started").unlink()
     head = git(project, "rev-parse", "HEAD")
-    file = w.lab.note(w.lab.tmp / "h", "# Mine")
-    w.lab.ok("new", "repo", str(project.resolve()), file, step="human")
-    _works(project, "1-write-A", head, "b.txt")
+    assert w.lab.inst.new_task("# Mine", str(project), "") is None
+    _works(Path(w.lab.view_case(1)["repo"]["path"]), "1-write-A", head, "b.txt")
     w.lab.send("write", 1)
     w.lab.human(1, "accept")
     w.lab.inst.switch(True)
@@ -545,7 +545,7 @@ def test_what_the_screens_say_of_the_folder(work, kind, request) -> None:
     copy_, start = case["repo"]["path"], case["repo"]["start"]
     first = f"Repository: {copy_} · the flow's copy of {folder} · started from main ({start[:7]})"
     assert _shown(case)[0][0] == first
-    assert w.lab.view()["last_folder"] == {"path": str(folder), "shared": False}
+    assert w.lab.view()["last_folder"] == {"path": str(folder), "branch": "main"}
     _works(Path(copy_), "1-write-A", start, "b.txt")
     w.lab.send("write", 1)
     assert _shown(w.lab.view_case(1))[1] == []
@@ -556,7 +556,7 @@ def test_what_the_screens_say_of_the_folder(work, kind, request) -> None:
     out.mkdir()
     head, *commands = take.splitlines()
     if kind == "project":
-        assert head == f"# take the result into the branch you are on in {folder}"
+        assert head == f"# take the result into main in {folder}"
         out = folder
     else:
         assert head == "# get the files of the result in a new folder named result"
@@ -566,6 +566,19 @@ def test_what_the_screens_say_of_the_folder(work, kind, request) -> None:
     there = folder if kind == "project" else out / "result"
     assert (there / "a.txt").exists() and (there / "b.txt").exists()
     assert kind == "project" or not (folder / "b.txt").exists()
+
+
+def test_the_result_of_a_later_task_goes_to_the_persons_branch(work, project) -> None:  # noqa: F811
+    """둘째 일은 앞 결과의 브랜치에서 갈라졌지만, 합칠 곳은 사람의 브랜치다."""
+    w = work(_shared(project))
+    _accepted(w, 1, w.task()["repo"], "b.txt")
+    _accepted(w, 2, w.task()["repo"], "c.txt")
+    _lines, (take,) = _shown(w.lab.view_case(2))
+    for command in take.splitlines()[1:]:
+        _program, *args = shlex.split(command)
+        git(w.temp, *args)
+    assert git(project, "branch", "--show-current") == "main"
+    assert (project / "b.txt").exists() and (project / "c.txt").exists()
 
 
 def test_a_folder_that_is_no_repository_becomes_one(work, tmp_path_factory) -> None:
@@ -611,7 +624,7 @@ def test_a_folder_is_copied_once_and_results_go_on(work, plain) -> None:
     case = w.task()
     assert case["n"] == 2 and case["repo"]["start"] == one
     assert w.runs()[1]["files"]["files.txt"] == "a.txt  5\nb.txt  1\n"
-    assert w.lab.view()["last_folder"] == {"path": str(plain), "shared": False}
+    assert w.lab.view()["last_folder"] == {"path": str(plain), "branch": "main"}
     two = _accepted(w, 2, case["repo"], "c.txt")
     assert w.task()["repo"]["start"] == two
     w.lab.human(3, "drop", note="No.")
@@ -636,6 +649,50 @@ def test_without_a_result_it_starts_at_the_folder_as_it_is_now(
     again = w.task()["repo"]
     assert again["path"] == first["path"] and again["start"] != first["start"]
     assert "late.txt" in w.runs()[1]["files"]["files.txt"]
+
+
+def test_another_branch_starts_anew_and_the_first_goes_on(work, project) -> None:  # noqa: F811
+    """목표의 브랜치를 바꾸면 그 브랜치의 지금 모습에서, 되돌리면 그 브랜치의 마지막 결과에서 시작한다."""
+    git(project, "branch", "develop")
+    w = work(_shared(project))
+
+    def aim(branch: str) -> None:
+        (w.lab.dir / "state" / "started").unlink(missing_ok=True)
+        w.lab.write_flow(_flow(MINE, folder=str(project), branch=branch))
+        w.lab.inst.switch(True)
+
+    def at() -> tuple[str, str, str]:
+        here = w.task()["repo"]
+        return here["base"], here["branch"], here["start"]
+
+    one = _accepted(w, 1, w.task()["repo"], "b.txt")
+    assert at() == ("main", "flow/t-1-write-A", one)
+    two = _accepted(w, 2, w.lab.view_case(2)["repo"], "c.txt")
+    aim("develop")
+    there = git(project, "rev-parse", "develop")
+    assert at() == ("develop", "develop", there)
+    three = _accepted(w, 3, w.lab.view_case(3)["repo"], "d.txt")
+    assert at() == ("develop", "flow/t-3-write-A", three)
+    w.lab.human(4, "drop", note="No.")
+    aim("main")
+    assert at() == ("main", "flow/t-2-write-A", two)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="names are text there")
+def test_every_file_of_the_work_is_listed(tmp_path) -> None:
+    """맨 위의 `tmp/` 도 일의 파일이다. UTF-8 이 아닌 이름은 읽을 수 있게 적는다."""
+    (tmp_path / "tmp").mkdir()
+    (tmp_path / "tmp" / "a.txt").write_text("one")
+    (tmp_path / "STEP.md").write_text("x")
+    said = listing(tmp_path, threading.Event())
+    assert said == "STEP.md  1\ntmp/a.txt  3\n"
+    assert legible(b"\xc7\xd1".decode("utf-8", "surrogateescape")) == "??"
+
+
+def test_a_branch_that_is_gone_stops_it(work, project) -> None:  # noqa: F811
+    w = work(_flow(MINE, folder=str(project), branch="develop"))
+    said = f"The branch develop is not in {project.resolve()} now. Choose another"
+    assert w.stuck() == said
 
 
 def test_another_folder_is_copied_anew(work, plain, tmp_path_factory) -> None:

@@ -6,7 +6,8 @@
   ``rules``·``auditor``·``at_once``·``wiki``·``tidy``·``goal``. 단계의 수·순서·``name``·``by``·``to`` 와 흐름의 ``name`` 은 받은 정의에서 지금 것과 다르면 거절한다(화면에 칸이 없어도 여기서 지킨다).
   저장하는 것은 지금의 정의에 고칠 수 있는 칸만 옮긴 것이다 — 그 밖의 열쇠는 그대로 남는다.
 - 판정: 멈춰 있나(배차 스위치 ``state/started`` 가 없나 — 엔진의 ``view`` 가 보는 같은 파일) → 구조 → 정의의 판정
-  (``definition.problem``) → 건이 있는 단계의 모델 수와 끝내는 법이 그대로인가 → 모델 단계마다 서버·모델이 실제로 있나(방을 만들 때의 판정 ``model_problem`` — 부르는 쪽이 넘긴다).
+  (``definition.problem``) → 건이 있는 단계의 모델 수와 끝내는 법이 그대로인가 → 모델 단계마다 서버·모델이 실제로 있나(방을 만들 때의 판정 ``model_problem`` — 부르는 쪽이 넘긴다)
+  → 목표의 폴더와 브랜치를 쓸 수 있나(``folders.goal_problem``).
 - 맞추기(보드가 한다 — 글의 저장값과 방을 내리는 일이 보드의 것이다): 방마다 ``STEP.md`` 를 그 참가자의 지금 글
   (``flow step-text``)로 다시 쓰고, 글에 저장된 서버·모델·사고·꺼 둔 도구·wiki 가 새 정의의 값과 다르면(:func:`differs`) 방을 내린 뒤
   저장값을 바꾼다. 옛 정의와 새 정의를 견주지 않는다 — 무엇이 바뀌었나를 기억하지 않는다. 줄이 빠져 참가자가 없어진 방은
@@ -25,7 +26,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from agent_board import knobs_spec, osdep
+from agent_board import folders, knobs_spec, osdep
 from agent_board.config import Config
 from agent_board.flow.definition import (
     AUDITOR,
@@ -173,6 +174,9 @@ def check(
         said = model_message(flow[GOAL]["endpoint"], flow[GOAL]["model"])
         if said:
             raise ModifyProblem(f"Goal: {said}")
+        said = folders.goal_problem(config, flow)
+        if said:
+            raise ModifyProblem(said)
     return flow
 
 

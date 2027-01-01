@@ -4,10 +4,8 @@
 - `events`: 덧붙이기만 한다 — 고치거나 지우지 않는다. 사건 하나 = 명령 하나(`"<상태> send|accept|drop|note"`),
   누가(`by`: 단계 이름, 모델이 여럿인 단계의 참가자면 `<단계>/<참가자>`, 또는 `human`), 어디서 어디로, 글. 건의 상태는
   사건을 적을 때만 바뀐다. 여럿인 단계는 참가자마다 `"<상태> part"`(투표면 `"<상태> vote <누구에게>"` 도), 끝나면 `"<상태> send"` 하나다.
-- `files`: 글의 작업 폴더에서 시작한 건에만 한 줄 — 고른 글의 id(`source`)와, Accept 뒤 보통 글이 된 방의 id(`result`:
-  NULL 이면 없다, `''` 이면 바꿀 방이 아직 남았다). 지금의 폴더는 적지 않는다 — 사건에서 계산한다(`rounds.files_at`).
-- `repos`: 저장소를 함께 쓰는 건에만 한 줄 — 저장소의 경로, 넣을 때의 브랜치(없었으면 `''`)와 커밋(`start`). 방의 브랜치 이름은
-  적지 않는다 — 사건에서 계산한다(`rounds.branch`). 한 건은 `files` 와 `repos` 가운데 많아야 하나에 있다.
+- `repos`·`folders`: 폴더에서 시작한 건에만 한 줄씩 — 사람이 적은 폴더(`folders.path`)와, 흐름이 가진 그 git 사본의 경로, 방들이 갈라진
+  브랜치(없었으면 `''`)와 커밋(`start`). 방의 브랜치 이름은 적지 않는다 — 사건에서 계산한다(`rounds.branch`).
 - `goals`: 목표의 모델이 만든 건에만 한 줄 — 왜 이 일인가(`why`). 사건으로 적지 않는다 — 사건은 단계의 방문을 세는 데 쓰인다.
 
 여러 프로세스(방의 `flow`, 인스턴스, 사람)가 같은 파일을 쓴다. 쓰기는 한 트랜잭션(`at`)에서 "지금 상태가 기대한
@@ -42,11 +40,6 @@ CREATE TABLE IF NOT EXISTS events (
   from_state TEXT NOT NULL,
   to_state TEXT NOT NULL,
   note TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS files (
-  case_n INTEGER PRIMARY KEY REFERENCES cases(n),
-  source TEXT NOT NULL,
-  result TEXT
 );
 CREATE TABLE IF NOT EXISTS repos (
   case_n INTEGER PRIMARY KEY REFERENCES cases(n),
@@ -116,33 +109,20 @@ class Ledger:
             raise
         self.db.execute("COMMIT")
 
-    def new_case(self, state: str, title: str, body: str, source: str = "") -> int:
-        """새 건 — :meth:`writing` 안에서만. ``source`` 는 고른 글의 id."""
-        n = self.db.execute(
+    def new_case(self, state: str, title: str, body: str) -> int:
+        """새 건 — :meth:`writing` 안에서만."""
+        return self.db.execute(
             "INSERT INTO cases (state, title, body, created_at) VALUES (?, ?, ?, ?)",
             (state, title, body, _now()),
         ).lastrowid
-        if source:
-            self.db.execute(
-                "INSERT INTO files (case_n, source) VALUES (?, ?)", (n, source)
-            )
-        return n
 
-    def share(self, n: int, path: str, branch: str, start: str) -> None:
-        """새 건이 함께 쓸 저장소 — :meth:`new_case` 와 같은 트랜잭션에서."""
+    def start_at(self, n: int, folder: str, path: str, branch: str, start: str) -> None:
+        """새 건이 시작할 곳 — 사람이 적은 ``folder`` 의 사본 ``path`` 의 커밋 ``start``. :meth:`new_case` 와 같은 트랜잭션에서."""
+        self.db.execute("INSERT INTO folders (case_n, path) VALUES (?, ?)", (n, folder))
         self.db.execute(
             "INSERT INTO repos (case_n, path, branch, start) VALUES (?, ?, ?, ?)",
             (n, path, branch, start),
         )
-
-    def copied_from(self, n: int, path: str) -> None:
-        """새 건이 시작한 글이나 저장소가 사람이 적은 폴더 ``path`` 의 사본이다 — :meth:`new_case` 와 같은 트랜잭션에서."""
-        self.db.execute("INSERT INTO folders (case_n, path) VALUES (?, ?)", (n, path))
-
-    def folder(self, n: int) -> str | None:
-        """폴더의 사본에서 시작한 건이면 그 폴더."""
-        row = self.db.execute("SELECT path FROM folders WHERE case_n = ?", (n,))
-        return next((r[0] for r in row), None)
 
     def by_goal(self, n: int, why: str) -> None:
         """새 건을 목표의 모델이 만들었다 — :meth:`new_case` 와 같은 트랜잭션에서."""
@@ -165,38 +145,14 @@ class Ledger:
         )
         return [r[0] for r in rows]
 
-    def last_folder(self) -> dict | None:
-        """가장 최근에 만든 건이 폴더에서 시작했으면 ``{path, shared}`` — ``shared`` 는 복사하지 않고 함께 쓰는가."""
-        row = self.db.execute(
-            "SELECT COALESCE(folders.path, repos.path) AS path, folders.path IS NULL AS shared "
-            "FROM cases LEFT JOIN repos ON repos.case_n = n LEFT JOIN folders ON folders.case_n = n "
-            "ORDER BY n DESC LIMIT 1"
-        ).fetchone()
-        if row is None or row["path"] is None:
-            return None
-        return {"path": row["path"], "shared": bool(row["shared"])}
-
     def repo(self, n: int) -> dict | None:
-        """저장소를 함께 쓰는 건이면 ``{path, branch, start}``."""
+        """폴더에서 시작한 건이면 ``{folder, path, branch, start}`` — 그 폴더, 흐름이 가진 사본, 갈라진 브랜치와 커밋."""
         row = self.db.execute(
-            "SELECT path, branch, start FROM repos WHERE case_n = ?", (n,)
+            "SELECT folders.path AS folder, repos.path, branch, start "
+            "FROM repos JOIN folders USING (case_n) WHERE case_n = ?",
+            (n,),
         ).fetchone()
         return dict(row) if row else None
-
-    def files(self, n: int) -> dict | None:
-        """글에서 시작한 건이면 ``{source, result}``."""
-        row = self.db.execute(
-            "SELECT source, result FROM files WHERE case_n = ?", (n,)
-        ).fetchone()
-        return dict(row) if row else None
-
-    def set_result(self, n: int, result: str | None) -> None:
-        self.db.execute("UPDATE files SET result = ? WHERE case_n = ?", (result, n))
-
-    def unkept(self) -> list[int]:
-        """Accept 했고 그 방을 아직 보통 글로 바꾸지 않은 건들."""
-        rows = self.db.execute("SELECT case_n FROM files WHERE result = '' ORDER BY 1")
-        return [r[0] for r in rows]
 
     def case(self, n: int) -> dict | None:
         row = self.db.execute("SELECT * FROM cases WHERE n = ?", (n,)).fetchone()
@@ -231,9 +187,9 @@ class Ledger:
         return self.db.execute(sql, (CLOSED,)).fetchone()[0]
 
     def shared_closed(self, after: int, upto: int) -> list[int]:
-        """``after`` 뒤, ``upto`` 까지의 사건이 닫은, 저장소를 함께 쓰는 건들."""
+        """``after`` 뒤, ``upto`` 까지의 사건이 닫은, 폴더에서 시작한 건들."""
         sql = (
-            "SELECT events.case_n FROM events JOIN repos ON repos.case_n = events.case_n "
+            "SELECT case_n FROM events JOIN repos USING (case_n) JOIN folders USING (case_n) "
             "WHERE to_state = ? AND id > ? AND id <= ? ORDER BY id"
         )
         return [r[0] for r in self.db.execute(sql, (CLOSED, after, upto))]

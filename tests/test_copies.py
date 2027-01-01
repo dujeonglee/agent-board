@@ -61,6 +61,16 @@ def left(flow: Path) -> list[str]:
     return sorted(p.name for p in (flow / "repos").iterdir())
 
 
+def chosen(monkeypatch, source: Path, branch: str = ""):
+    """`look` 의 답 — 보드의 판정 자리에 진짜 저장소를 읽은 것을 준다."""
+    now = repo.head(source)
+    found = now and {"branch": now[0], "commit": now[1]}
+    found = found and {**found, "branches": repo.branches(source)}
+    answer = {"path": str(source), "repo": found}
+    monkeypatch.setattr(copies, "board", lambda *_: answer)
+    return copies.look("", "t", str(source), branch)
+
+
 # ── git 저장소 ──
 
 
@@ -222,6 +232,75 @@ def test_stop_leaves_nothing(flow, kind, request, tmp_path, monkeypatch) -> None
     assert said == ["git was stopped"] and left(flow) == []
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid.read_text()), 0)
+
+
+def test_a_branch_that_is_not_checked_out(flow, project, monkeypatch) -> None:
+    first = git(project, "rev-parse", "HEAD")
+    git(project, "branch", "feat/x")
+    commit(project, "b.txt")
+    source, now = chosen(monkeypatch, project, "feat/x")
+    copy, branch, start = copies.bring(flow, source, now, GO)
+    assert (branch, start) == ("feat/x", first)
+    # 고르지 않은 브랜치는 사본에 없다
+    assert git(copy, "branch", "--format=%(refname:short)") == "feat/x"
+    source, now = chosen(monkeypatch, project)
+    assert copies.bring(flow, source, now, GO)[1:] == repo.head(project)
+
+
+@pytest.mark.parametrize("name", ["flow", "flow/t-2-build-A"])
+def test_a_name_of_this_flows_rooms_is_refused(project, monkeypatch, name) -> None:
+    git(project, "branch", name)
+    said = f"The branch {name} is a name this flow's rooms need. Choose another branch."
+    with pytest.raises(copies.Refused) as e:
+        chosen(monkeypatch, project, name)
+    assert str(e.value) == said
+    git(project, "checkout", "-q", name)
+    with pytest.raises(copies.Refused, match="is a name this flow's rooms need"):
+        chosen(monkeypatch, project)
+    assert chosen(monkeypatch, project, "main")[1][0] == "main"
+
+
+def test_the_rooms_of_another_flow_are_ordinary_names(project, monkeypatch) -> None:
+    git(project, "branch", "flow/other-1-build-A")
+    now = chosen(monkeypatch, project, "flow/other-1-build-A")[1]
+    assert now[0] == "flow/other-1-build-A"
+
+
+@pytest.mark.parametrize("kind", ["project", "notes"])
+def test_a_branch_that_is_gone(kind, request, monkeypatch) -> None:
+    source = request.getfixturevalue(kind)
+    with pytest.raises(copies.Refused) as e:
+        chosen(monkeypatch, source, "develop")
+    said = f"The branch develop is not in {source} now. Choose another."
+    assert str(e.value) == said
+
+
+@pytest.mark.parametrize("kind", ["project", "notes"])
+def test_two_at_once_make_one_copy(flow, kind, request) -> None:
+    """사람의 일과 목표가 함께 같은 사본을 처음 만든다."""
+    source = request.getfixturevalue(kind)
+    together, made_ = threading.Barrier(2), []
+
+    def work() -> None:
+        together.wait()
+        made_.append(bring(flow, source))
+
+    both = [threading.Thread(target=work) for _ in range(2)]
+    for one in both:
+        one.start()
+    for one in both:
+        one.join(timeout=20)
+    assert len(made_) == 2 and made_[0] == made_[1]
+    assert left(flow) == [made_[0][0].name]
+
+
+def test_waiting_for_another_copy_can_be_stopped(flow, notes) -> None:
+    stop = threading.Event()
+    with copies.LOCK:
+        threading.Timer(0.2, stop.set).start()
+        with pytest.raises(OSError, match="it was stopped"):
+            bring(flow, notes, stop)
+    assert bring(flow, notes)[1] == "main"
 
 
 def test_two_folders_of_one_name(flow, notes, tmp_path) -> None:

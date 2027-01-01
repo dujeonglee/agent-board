@@ -55,7 +55,7 @@ tests/test_flows.py
 tests/test_migrate_short_ids.py
 # v1.61.9: 방·흐름으로 넘기는 연결
 tests/test_proxy_connections.py
-# v1.75.0: 저장소를 함께 쓰는 건 — git 이 있어야 한다
+# v1.75.0: git 사본에서 시작한 건 — git 이 있어야 한다
 tests/test_repo.py
 tests/test_flow_repo.py
 # v1.76.0

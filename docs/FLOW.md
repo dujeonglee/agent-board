@@ -13,23 +13,24 @@
 사람 단계에서는 사람이 버튼으로 보낸다.
 
 규칙은 하나다: **단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다. 곳이 하나면 그곳, 여럿이면 보내는 쪽이
-적는다.** 스크립트·되돌림 상한·열린 건 상한은 없다. 저장소를 함께 쓰는 건에서도 git 은 방이 실행한다 — 보드가 실행하는 것은 닫힌 건의 빈 브랜치를 지우는 일과, 목표의 일이다: 원본 폴더를 흐름의 git 사본에 가져오고, 목표의 모델에게 보일 커밋을 임시 폴더에 푼다.
+적는다.** 스크립트·되돌림 상한·열린 건 상한은 없다. 폴더에서 시작한 건에서도 일하는 git 은 방이 실행한다 — 보드가 실행하는 것은 그 폴더를 흐름의 git 사본에 가져오는 일, 닫힌 건의 빈 브랜치를 지우는 일, 목표의 모델에게 보일 커밋을 임시 폴더에 푸는 일이다.
 
 ## 어디에 무엇이
 
 | 무엇 | 어디 |
 |---|---|
 | 정의 판정·갈 곳·그림 | `agent_board/flow/definition.py` — 부수효과 없음, 보드·엔진·인스턴스가 함께 쓴다 |
-| 엔진(방 안의 `flow`) | `agent_board/flow/flow.py`(명령), `rounds.py`(장부의 사건을 읽는 규칙 — 방문·바퀴·지금 누가 무엇을 낼 차례인가), `ledger.py`(장부, SQLite), `agent_board/repo.py`(git 저장소를 파일로 읽는다 — 보드·인스턴스와 함께 쓴다), `compare.py`(두 폴더의 차이 — 인스턴스의 화면과 함께 쓴다), `common.md`(모든 방의 `STEP.md` 에 붙는 글), `several.md`·`vote.md`(모델이 여럿인 단계의 방에만 더 붙는 글 — 머지·투표) |
+| 엔진(방 안의 `flow`) | `agent_board/flow/flow.py`(명령), `rounds.py`(장부의 사건을 읽는 규칙 — 방문·바퀴·지금 누가 무엇을 낼 차례인가), `ledger.py`(장부, SQLite), `agent_board/repo.py`(git 저장소를 파일로 읽는다 — 보드·인스턴스와 함께 쓴다), `common.md`(모든 방의 `STEP.md` 에 붙는 글), `several.md`·`vote.md`(모델이 여럿인 단계의 방에만 더 붙는 글 — 머지·투표) |
 | 흐름 인스턴스 | `agent_board/flow/serve.py`(바퀴·화면), `dispatch.py`(보드·엔진에 말하는 길), `look.py`(화면의 생김새) |
 | 감사 | `agent_board/flow/audit.py`, 질의 `flow/audit.md` |
-| 목표 | `agent_board/flow/goal.py`, 원본 폴더의 git 사본 `flow/copies.py`, 질의 `flow/goal.md` |
+| 폴더의 git 사본 | `agent_board/flow/copies.py`(가져오기), `agent_board/folders.py`(폴더와 브랜치를 쓸 수 있는가의 판정 — 보드와 함께 쓴다) |
+| 목표 | `agent_board/flow/goal.py`, 질의 `flow/goal.md` |
 | wiki | `agent_board/wikis.py`(폴더 읽기 — 보드와 함께 쓴다), `flow/bundle.py`(닫힌 건의 메모를 사람의 결정과 함께 넘기기), `flow/tidy.py`(커밋과 정리), `flow/after.py`(정리와 감사와 목표가 함께 쓰는 스레드) |
 | 옆 실행 | `agent_board/side_run.py` — 감사와 목표와 프롬프트 자동 작성이 모델에게 한 번 묻는 길, wiki 를 정리하고 커밋하는 길 |
 | 초안 | `agent_board/drafts.py`, 화면 `static/flow-new.js` |
 | 글 자동 작성 | `agent_board/writer.py`, 두 화면이 함께 쓰는 버튼 `static/flow-pick.js`, 질의의 틀 `flow/write_prompt.md`·`flow/write_goal.md` |
 | 흐름 고치기 | `agent_board/flow_modify.py`, 화면 `static/flow-modify.js` — 모델 줄의 칸 `static/flow-pick.js` 는 초안 화면과 함께 쓴다 |
-| 흐름 하나 | `<보드 데이터 폴더>/flows/<이름>/` — `flow.json`(정의), `shared/`(공용 폴더), `repos/`(목표의 폴더의 git 사본 — 원본 경로마다 하나), `state/`(`ledger.db`·`started`·`audit.json`·`tidy.json`·`goal.json`), `serve.json`(인스턴스가 떠 있는 동안) |
+| 흐름 하나 | `<보드 데이터 폴더>/flows/<이름>/` — `flow.json`(정의), `shared/`(공용 폴더), `repos/`(일이 시작한 폴더의 git 사본 — 원본 경로마다 하나), `state/`(`ledger.db`·`started`·`audit.json`·`tidy.json`·`goal.json`), `serve.json`(인스턴스가 떠 있는 동안) |
 | 초안 하나 | `<보드 데이터 폴더>/flows/.draft/flow.json` |
 | 프리셋 | 딸려 오는 것 `agent_board/flow/presets/<이름>.json`, 사용자의 것 `<보드 데이터 폴더>/flows/.presets/<이름>.json` — 읽기·저장·지우기는 `agent_board/presets.py` |
 | 방의 환경 이름 | `agent_board/flow_env.py` |
@@ -80,14 +81,14 @@
   모델이 여럿인 단계와 감사에서만 뜻이 있다. 세는 범위는 아래 "바퀴".
 - `wiki`(없어도 된다, v1.77.0)는 이 흐름의 모든 방이 읽고 메모를 남기는 wiki 의 이름(소문자·숫자·`-`, 40자까지). `tidy` 는 건이 닫힐 때 그
   wiki 를 정리하는가 — `false` 면 하지 않고, 없으면 한다. 아래 "wiki".
-- `goal`(없어도 된다, v1.80.0)은 사람이 적은 목표 — `{"text": …, "endpoint": …, "model": …, "thinking": "off", "tasks": 10, "folder": "/my/project"}`.
+- `goal`(없어도 된다, v1.80.0)은 사람이 적은 목표 — `{"text": …, "endpoint": …, "model": …, "thinking": "off", "tasks": 10, "folder": "/my/project", "branch": "develop"}`.
   열린 건이 없으면 그 모델이 다음 일을 만들고, 목표가 끝나면 흐름이 멈춘다. `tasks` 는 Start 한 번에 만들 일의 수(1 이상의 정수, 없으면 10), `folder` 는 첫 일이 시작할 폴더(없으면
-  빈 방)다. 흐름은 그 폴더의 git 사본에서 일한다. 아래 "목표".
+  빈 방), `branch` 는 그 저장소의 어느 브랜치에서 시작하는가(없으면 그때 checkout 한 것)다. 흐름은 그 폴더의 git 사본에서 일한다. 아래 "목표".
 - `to` 는 다른 단계 이름의 목록. 비면 바로 아래 단계 하나, 마지막 단계의 `to` 는 되돌릴 곳이고 비면 없다.
 - **마지막 단계가 건을 닫는다**(v1.79.0). 사람이면 화면의 `Accept`, 모델이면 그 방의 `flow accept FILE` 이다. 건을 닫는 모델은 하나다
   (`Step 2 (check) closes the task, so it has one model.`). 따로 적는 값은 없다 — 마지막 단계의 `by` 가 정한다.
 - 판정은 `definition.problem(flow)` 하나다(초안의 검사 줄·Create·엔진이 읽을 때). 빠진 것 한 문장: 이름, 단계 이름(서로 다르게,
-  `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델, 건을 닫는 모델 단계는 모델 하나, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`·`rounds`, `auditor` 의 서버·모델, `tools_off` 는 이름의 목록이고 `shell` 이 없을 것, `at_once` 는 서버마다 1 이상의 정수, `wiki` 의 이름 규칙, `tidy` 는 참·거짓, `goal` 의 글·서버·모델·`tasks`·`how`(폴더가 쓸 만한가는 보지 않는다 — 쓸 때 본다), `to` 는 다른 단계.
+  `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델, 건을 닫는 모델 단계는 모델 하나, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`·`rounds`, `auditor` 의 서버·모델, `tools_off` 는 이름의 목록이고 `shell` 이 없을 것, `at_once` 는 서버마다 1 이상의 정수, `wiki` 의 이름 규칙, `tidy` 는 참·거짓, `goal` 의 글·서버·모델·`tasks`(폴더와 브랜치를 쓸 수 있는가는 `folders.goal_problem` 이 Create 와 Save 때 따로 본다), `to` 는 다른 단계.
   닿을 수 없는 단계·끝없이 도는 길은 보지 않는다.
 
 ## 명령 — 방 안의 `flow`
@@ -104,16 +105,14 @@ FLOW_NAME=<이름> FLOW_STEP=human FLOW_CASE=<건> python -m agent_board.flow dr
 
 | 명령 | 누가 | 하는 일 |
 |---|---|---|
-| `flow new [<post> \| copy <post> <folder> \| repo <folder>] FILE` | 사람 | 새 건, 첫 단계의 차례. FILE 의 글이 본문, 첫 줄이 제목. `<post>` 는 보드의 글 id — 주면 방이 그 글의 작업 폴더의 복사본에서 시작한다(아래 "글에서 시작한 건"). 엔진은 id 를 적기만 하고, 없는 글이면 방을 만들 때 거절된다. `copy <post> <folder>` 는 같은 일이고, 그 글이 어느 폴더의 사본인지도 적는다(새 일 칸의 시작값). `repo <folder>` 는 git 저장소의 절대 경로 — 방마다 그 저장소의 자기 브랜치에서 일한다(아래 "저장소를 함께 쓰는 건") |
+| `flow new [<folder> <copy> <branch> <commit>] FILE` | 사람 | 새 건, 첫 단계의 차례. FILE 의 글이 본문, 첫 줄이 제목. 폴더에서 시작하면(아래 "폴더에서 시작한 건") 그 폴더, 흐름이 가진 그 git 사본, 방들이 갈라질 브랜치와 커밋을 받는다 — 엔진은 적기만 한다 |
 | `flow send [<step>] FILE` | 그 단계의 차례인 쪽 | 갈 곳 가운데 한 곳으로. 곳이 하나면 `<step>` 을 안 적어도 된다. 여럿인데 안 적었거나 목록에 없으면 거절하고 갈 곳을 말한다 |
 | `flow vote <참가자> FILE` | 투표로 끝나는 단계의 방, 모두 결과를 낸 뒤 | 그 참가자의 결과에 표 하나와 까닭 |
 | `flow pick <참가자>` | 사람, 투표로 끝나는 단계의 건에 | 그 참가자의 가장 최근 결과로 단계를 끝낸다. 상한 전에도 된다 |
 | `flow accept [FILE]` | 마지막 단계의 차례인 쪽 | 건이 닫힌다. 모델은 한 일을 FILE 로 주고, 사람은 주지 않는다. 사람은 모델의 마지막 단계를 대신 닫지 못한다(버릴 수는 있다) |
 | `flow drop FILE` | 사람, 어느 상태에서든 | 건이 닫힌다(상한이 없으므로 도는 건을 사람이 끊는 길) |
 | `flow note FILE` | 사람, 닫히지 않은 건에 | 의견 하나를 남긴다. 건의 단계는 바뀌지 않는다 |
-| `flow result [<post>]` | 흐름 인스턴스 | Accept 한 건의 방이 보통 글이 되었다고 적는다 |
-| `flow goal WHY [<folder> <copy> <branch> <commit>] FILE` | 흐름 인스턴스 | 목표의 모델이 쓴 일을 새 건으로. WHY 는 까닭 한 문장(장부의 `goals`, `view-case` 의 `goal`). 폴더가 있는 목표면 원본, 그 git 사본, 방들이 갈라질 브랜치와 커밋을 받는다. 열린 건이 있으면 거절한다 |
-| `flow diff [<참가자>] [FILE]` | 모델 단계의 방, 글에서 시작한 건에 | 읽기 — 그 방의 폴더가 시작한 글에서 바꾼 파일들, 또는 파일 하나의 차이(아래 "바뀐 파일 보기") |
+| `flow goal WHY [<folder> <copy> <branch> <commit>] FILE` | 흐름 인스턴스 | 목표의 모델이 쓴 일을 새 건으로. WHY 는 까닭 한 문장(장부의 `goals`, `view-case` 의 `goal`), 나머지는 `new` 와 같다. 열린 건이 있으면 거절한다 |
 | `flow next`·`show`·`status [all]`·`todo`·`view`·`view-case`·`step-text`·`room-settings` | 읽기 | |
 
 FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. 사건 하나 = 명령 하나(`"<상태> send|accept|drop|note"`, 누가
@@ -157,133 +156,95 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
   `view-case` 는 투표 단계마다의 표 `votes`(건이 떠난 뒤에도 마지막 방문의 것 — 거기 있으면 지금의 바퀴 `now`, 사람이 골랐으면 `picked`)를 갖는다. 투표
   단계가 있는 흐름에만 있다.
 - 되돌아오면 첫 바퀴부터 다시 한다. 다른 결과를 원하면 그 단계로 되돌린다.
-- 빈 방에서 시작한 건은 글만 넘어간다 — 겨루는 결과물을 공용 폴더에 두면 섞인다. 파일로 겨루려면 글에서 시작한다(아래).
+- 빈 방에서 시작한 건은 글만 넘어간다 — 겨루는 결과물을 공용 폴더에 두면 섞인다. 파일로 겨루려면 폴더에서 시작한다(아래).
 
 ## 흐름의 방
 
 - 방은 (건, 단계, 참가자)마다 하나 — 모델이 하나인 단계는 방 하나다. 제목은 `<흐름> #<건> <단계>`, 모델이 여럿이면 끝에
   참가자(`… analyze B`). 글의 `flow` 는 `{name, step, entrant, case}`. 건이 그 단계에 처음 올 때 만들고, 다시 오면 같은 방을 깨운다. 건이 닫히면 지운다.
-  글에서 시작한 건과 저장소를 함께 쓰는 건은 다르다(아래).
+  폴더에서 시작한 건은 다르다(아래).
 - 흐름을 고쳐도(아래 "흐름 고치기") 방은 지우지 않는다 — `STEP.md` 를 다시 쓰고, 서버·모델·사고·꺼 둔 도구·wiki 가 바뀐 참가자의 방은
   내려갔다가 새 값으로 다시 뜬다(보드는 늘 `--resume` 으로 띄우므로 대화·폴더는 그대로).
 - 서버·모델·사고는 그 참가자의 줄의 값, `tools_off` 는 단계의 값(쉼표로 이은 글, 없으면 `""`), `auto_approve` 는 켠다. 흐름에 `wiki` 가 있으면 노브 `wiki` 도 준다. agent-cli 가 `tools_off` 를 모르면(10.197.0 미만, 또는 올린 뒤 보드를
   다시 시작하지 않았으면) 방을 만들지 못하고 `Could not create the room for #3 build B: Bad knob value: unknown knob 'tools_off'` 라고 말한다. `wiki` 를 모르면(10.198.0 미만) wiki 가 있는 흐름만 같은 꼴로 거절된다(`unknown knob 'wiki'`). 방 폴더에는 `STEP.md` 와 `tmp/` 만 있다.
 - `STEP.md` = ① 단계의 `prompt` ② `## Your angle`(그 줄에 `angle` 이 있으면) ③ 명령 표(갈 곳마다 한 줄 — 머지면
-  `<step>, when every model has sent`, 투표면 `flow send FILE`·`flow vote <model> FILE` 두 줄, 건을 닫는 단계면 맨 앞에 `flow accept FILE` 과 `the task closes`) ④ `common.md`(한 바퀴의 순서, 파일이 어디 남는지 — 흐름에 `wiki` 가 있으면 그 폴더의 자리와 그것이 공용 폴더가 아니라는 한 줄도)와, 저장소를 함께 쓰면 `## The repository`(`flow.py` 의 `REPO`), 모델이 여럿이면 `several.md`(다른
+  `<step>, when every model has sent`, 투표면 `flow send FILE`·`flow vote <model> FILE` 두 줄, 건을 닫는 단계면 맨 앞에 `flow accept FILE` 과 `the task closes`) ④ `common.md`(한 바퀴의 순서, 파일이 어디 남는지 — 흐름에 `wiki` 가 있으면 그 폴더의 자리와 그것이 공용 폴더가 아니라는 한 줄도)와, 폴더에서 시작했으면 `## The repository`(`flow.py` 의 `REPO`), 모델이 여럿이면 `several.md`(다른
   모델도 같은 일을 한다, 모두 보내기 전에는 서로의 글이 안 보인다, 공용 폴더에서 남의 파일을 고치지 않는다) 또는 `vote.md`(네가 누구인지
   — `You are model B.`, 바퀴의 순서, 표의 글에 쓸 것) ⑤ 흐름의 `rules`.
 - 깨우는 말은 보통의 요청 하나: `Read STEP.md and run one cycle.` 보내지 않고 끝난 방을 다시 깨우는 말은 다르다(아래 "바퀴").
 - 빈 방에서 시작한 건에서 방 사이에 넘어가는 것은 `flow show` 의 글(건의 본문과 사건의 글)과 **공용 폴더** 뿐이다.
 
-### 글에서 시작한 건 (v1.67.0)
+### 폴더에서 시작한 건 (v1.82.0)
 
-일을 만들 때 보드의 글을 하나 고를 수 있다(`New task` 의 `Files from`, 명령은 `flow new <post> FILE`). 규칙은 하나다:
-**건은 "지금의 폴더" 하나를 갖고, 방은 그 복사본에서 시작한다.** 고르지 않으면 지금의 폴더가 없고 방은 빈 폴더다 — 이 절의
-어느 것도 해당하지 않는다.
+새 일의 `Files from` 에 이 컴퓨터의 폴더를 적으면 그 폴더에서 시작한다. 비우면 방은 빈 폴더이고, 이 절의 어느 것도 해당하지 않는다. 규칙은 하나다:
+**흐름이 그 폴더의 git 사본을 하나 갖고, 방마다 그 사본의 브랜치 하나와 worktree 하나에서 일한다.** 원본 폴더에는 아무것도 적지 않는다. 목표가 만드는 일도 똑같다.
 
-- **이 컴퓨터의 폴더에서**(v1.71.0): `Files from` 의 `A folder on this computer…` 에 경로를 적으면(`~` 도 된다) 보드가 그 폴더를 복사해
-  보통 글을 먼저 만들고, 다 복사되면 그 글에서 시작하는 일을 만든다 — 그 뒤로는 고른 글과 다를 것이 없다. 글의 제목은 폴더의
-  이름, 서버·모델은 보드의 기본값이고, 일이 끝나도 남아 다음 일이 고를 수 있다. 복사하는 것은 글을 복사할 때와 같다 — 맨 위의
-  `.agent-cli` 만 빼고 전부, 링크는 링크로. 그래서 `.env`·`node_modules` 도 간다. 기다리는 곳은 폼이다(`Copying files… 43%`): 그동안
-  화면을 떠나면 글은 남고 일은 생기지 않는다. 복사에 실패하면 글도 일도 남지 않는다.
-  받지 않는 폴더: 절대 경로가 아닌 것, 없는 것, 읽을 수 없는 것, 보드의 자료 폴더와 겹치는 것(안이든 품든 — 품으면 사본이 자기
-  안으로 끝없이 들어간다), 맨 위의 `.git` 이 파일인 것(git worktree·submodule — 사본의 커밋이 원본 저장소로 간다).
-- **지금의 폴더** 는 마지막으로 파일을 넘긴 방이다. 모델이 하나인 단계의 `send` 는 그 방, 투표 단계는 넘어간 결과(몰표의 권고
-  또는 사람의 `pick`)를 낸 참가자의 방. 머지 단계와 사람 단계의 `send` 는 글만 넘기므로 바꾸지 않는다. 아직 없으면 고른 글이다.
-  장부의 사건에서 계산한다(`rounds.files_at`) — 정의를 보지 않으므로 흐름을 고쳐도 지난 방문의 뜻은 그대로다.
-- **앞으로 들어오면 새 복사본, 뒤로 되돌아오면 있던 방.** 건이 단계에 앞으로 들어올 때마다(정의의 순서로 보낸 단계보다 뒤)
-  그 단계의 방을 새로 만든다 — 파일은 복사하고 대화(`.agent-cli`)는 복사하지 않는다. 뒤로 오면 있던 방이 파일도 대화도 그대로
-  이어 간다. 투표의 바퀴 사이도 같은 방이다. 방의 글의 `flow` 에 `since`(마지막으로 앞으로 들어온 사건의 id, `rounds.since`)가
-  붙고, 그 값이 지금과 다른 방은 바퀴가 지운다.
-- **지금의 폴더인 방은 지우지 않는다.** build 가 보낸 건을 머지 단계로 되돌리면 다시 build 로 들어올 때 옛 build 의 방이 지금의
-  폴더다. 새 방은 거기서 복사하고, 옛 방은 다음 단계가 파일을 넘긴 뒤에 지운다 — 그동안 같은 이름의 방이 둘이다.
-- **복사** 는 보드의 복제 작업이다(`POST /api/posts` 의 `clone_files`). 끝날 때까지 깨우지 않는다 — `Copying files for #3 build B`.
-  실패하면 `Could not create the room for #3 build B: <까닭>` 이고, Start 를 누르거나 보드가 그 기록을 버릴 때까지(10분) 다시 하지
-  않는다. 보드가 도중에 다시 뜨면 다 복사됐는지 알 수 없으므로 그 방을 지우고 다시 만든다. 보낸 방이 아직 일하는 동안에는
-  복사하지 않는다.
-- **Accept** 하면 지금의 폴더인 방이 보통 글이 된다 — 모델이 닫았으면 그 방이다(`POST /api/posts/{id}/release`): 제목은 일의 제목, `STEP.md` 는 지우고 `auto_approve` 는
-  끄고 도구는 모두 켠다. `tmp/` 와 그 방의 대화는 남는다. 바퀴가 하고, 흐름이 멈춰 있어도 한다. 지금의 폴더가 고른 글 그대로면 새 글은 없다.
-  Drop 은 모든 방을 지운다. 고른 글은 어떤 경우에도 고치지 않는다.
-- 장부의 표 `files` 에 고른 글과 결과 글의 id 가 있다(글에서 시작한 건에만 한 줄). `view`·`view-case` 의 건은 `files` 를 갖는다.
-- 건 화면: `Started from: <글>`, `Files now: design/B`(그 방으로 가는 링크), Accept 뒤 `Result: <새 글>`, 방마다 바뀐 파일로 가는 줄(아래).
-- `STEP.md` 의 "Where files live" 에서 두 줄이 다르고 한 줄이 는다 — 방의 폴더가 일의 파일의 복사본이라는 것, 무엇이 다음 단계로
-  가는가(끝내는 법마다 한 문장), 그리고 `flow diff`(투표 단계면 다른 모델의 것도). 문구는 `flow.py` 의 `FOLDER_COPY`·`PASSES_COPY`·`DIFF`·
-  `DIFF_OTHERS`.
+**사본**(`flow/copies.py`)
 
-알아 둘 것:
+- 자리는 `<흐름>/repos/<폴더 이름>-<경로의 해시 8자>`, 원본 경로마다 하나이고 흐름을 지우면 함께 `.trash/` 로 간다 — 꺼내지 않은 결과도 그렇다.
+- 일이 원본에서 시작할 때마다 원본의 지금 모습을 사본에 가져온다.
+  - 원본이 git 저장소(맨 위의 `.git` 이 폴더)면 고른 브랜치(`Branch`)의 커밋한 것만 온다. **`branch` 가 적혀 있으면 그 브랜치, 없으면 그때 checkout 한 것이다.** 고치던 파일, `.env`,
+    `node_modules` 처럼 커밋하지 않은 것은 오지 않는다. 저장소는 그 컴퓨터의 git 설정대로 읽는다.
+  - 그 밖의 폴더면 그 안의 파일 전부로 브랜치 `main` 에 커밋 하나를 만든다(`.git` 과 맨 위의 `.agent-cli` 는 뺀다. 안쪽 저장소의 파일도 들어간다). 파일이 그대로면 앞 커밋을 쓴다.
+    이 커밋은 사람의 git 설정과 상관없이 `Agent Board` 의 이름으로 생긴다.
+- 사본에는 `.git` 만 있다. 원격이 없어 방의 `git push` 는 원본에 닿지 않는다.
+- 옆 이름(`.part`)에 만들어 다 된 뒤에 바꿔 넣는다. git 명령 하나의 상한은 600 초. 한 흐름에서 가져오기는 한 번에 하나다.
+- 사람의 새 일은 `POST /task` 가 가져오기까지 하고 답한다(`Copying the folder…`). 그동안 화면을 떠나도 일은 생긴다. 가져오지 못하면 일은 생기지 않는다.
 
-- 방마다 통째로 복사한다. 이 머신에서 잰 시간: 76 MB·2,076 파일 0.5 초, 2,258 MB·42,167 파일 15 초.
-- **밖을 가리키는 링크** 는 링크로 복사된다. 고른 글의 폴더에 절대 경로 링크가 있으면 모든 방이 그 너머의 **같은 실제 폴더** 에 쓴다 —
-  고른 글이 쓰는 그 폴더다. `.git` 이 파일인 폴더(git worktree)도 방의 커밋이 원래 저장소로 간다.
-- 파일 안에 적힌 절대 경로(venv 등)는 복사본에서도 고른 글의 폴더를 가리킨다.
-- 고른 글이 일하는 중에 복사하면 쓰다 만 파일이 들어갈 수 있다.
-- 고른 글의 맨 위에 `STEP.md` 가 있으면 방에서는 엔진의 것으로 바뀌고, 결과 글에는 없다.
+받지 않는 것 — 새 일, 목표의 Create·Save, 목표의 다음 일이 같은 판정(`folders.py`)을 가져오기 전에 쓰고 같은 문장으로 거절한다:
 
-### 바뀐 파일 보기 (v1.68.0)
+- 절대 경로가 아닌 것(`~` 는 된다), 없는 것, 읽을 수 없는 것, 보드의 자료 폴더와 겹치는 것, 맨 위의 `.git` 이 파일인 것(git worktree·submodule).
+- 커밋이 하나도 없거나 ref 를 `reftable` 로 두는 저장소.
+- 저장소에 없는 브랜치, 그리고 이 흐름의 방들이 쓰는 이름 — `flow/<흐름>-` 으로 시작하는 것과 `flow`. 가져오면 사본에 있는 결과를 덮어쓴다.
+- 폴더를 적은 새 일은 브라우저의 요청만 받는다(`Origin` 필수, 보드의 `POST /f/<이름>/task` 가 본다 — 인스턴스로 넘길 때 `Origin` 을 떼기 때문이다).
 
-글에서 시작한 건의 방이 무엇을 바꿨는지 본다. 규칙은 하나다: **차이는 언제나 "일을 시작한 글의 폴더(지금의 모습)" 대비 "그 방의
-폴더" 다.** 그래서 뒤 단계의 차이에는 앞 단계가 바꾼 것도 들어 있고, 일을 시작한 뒤 그 글을 고치면 그것도 섞인다 — 화면과 명령의
-첫 줄이 `Compared with the post "<제목>" as it is now.` 라고 말한다. 셈은 `compare.py`, 부를 때만 한다.
+**방**
 
-- **사람**: 건 화면에 방마다 `build — changed files`(지금의 폴더인 방은 끝에 `· files now`). 누르면 `build — 4 files changed` 와 파일마다
-  종류와 `+12 −3`, 파일을 누르면 그 차이. 건 화면은 몇 초마다 다시 그리므로 거기서는 비교하지 않고, 수는 목록을 열 때 센다.
-  시작한 글이 지워졌으면 줄 대신 `The starting post is gone — no comparison.`
-- **모델**: `flow diff`(내 방의 목록), `flow diff <참가자>`(같은 단계의 다른 모델의 것), 끝에 파일을 적으면 그 파일의 차이. 다른 모델의
-  것은 `flow show` 와 같은 판정으로 보인다(`flow.gathering`) — 결과를 모으는 동안(고치는 바퀴 포함)에는 거절하고, 표를 내는 동안과
-  상한 뒤에는 보인다. 머지는 모두 보내는 순간 건이 떠나므로 그 단계에서 남의 것을 볼 때가 없다.
-- 폴더의 경로는 보드만 안다. `flow diff` 는 흐름 인스턴스에 묻고(`serve.json` 의 포트, `GET /api/case/<n>/folders`) 비교는 자기가 한다.
-  인스턴스가 내려가 있으면 `the flow's instance is not answering; try again in a minute`.
-- 크기와 수정 시각이 같은 파일은 읽지 않고 같다고 본다. 시각만 다르면 내용으로 정한다. 실행 권한만 바뀐 것은 나오지 않는다.
-- 맨 위의 `.agent-cli/`·`STEP.md`·`tmp/` 는 뺀다(고른 글에 원래 있던 것이라도). 이름이 `.git`·`__pycache__`·`.pytest_cache`·`node_modules`·
-  `.venv`·`.mypy_cache`·`.ruff_cache` 인 폴더는 `__pycache__/ (38 files)` 한 줄로 접는다 — 크기와 시각만으로 세고, 머리의 `files changed` 에는
-  넣지 않는다.
-- 링크는 따라가지 않고 `link to <가리키는 곳>` 한 줄로 비교한다. UTF-8 로 읽히지 않는 파일은 `binary`, 2 MB 를 넘는 파일은
-  `too large to compare`. 목록도 차이도 한 번에 500 줄까지이고, 넘으면 끝에 `… 1,204 more lines`.
-
-### 새 일 칸의 시작값 (v1.79.1)
-
-**`New task` 의 칸은 가장 최근에 만든 건이 쓴 폴더와 쓰는 법으로 채워져 그려진다.** 그 건이 폴더에서 시작하지 않았으면(빈 방, 고른 글) 빈 칸이다. 닫힌 건도 센다.
-
-- 따로 저장하는 설정은 없다 — 장부에서 읽는다(`Ledger.last_folder`, `view` 의 `last_folder`). 함께 쓴 저장소는 표 `repos`, 복사한 폴더와 목표가 만든 건의 원본은 표 `folders` 에 있다(목표의 건은 `repos` 에 그 사본이 함께 적힌다 — 칸에는 원본이 뜬다). v1.79.0
-  이하에서 복사로 만든 건은 폴더가 적혀 있지 않아 빈 칸이다.
-- 제출 때의 검사는 손으로 적었을 때와 같다.
-- 채워진 채로 둔 동안의 줄은 `Filled in from the last task.` 이고, 폼에 손을 댈 때 폴더를 본다 — 화면은 5 초마다 다시 그려지고, 보는 일은 파일을 세는 일이다.
-- 화면은 그려진 값에서 바꾼 칸이 있거나 쓰는 중이면 다시 그리지 않는다.
-
-### 저장소를 함께 쓰는 건 (v1.75.0)
-
-`Files from` 의 `A folder on this computer…` 에 git 저장소(맨 위의 `.git` 이 폴더)를 적으면 고르는 칸이 나온다: `Copy it for every room`(기본 —
-위의 "글에서 시작한 건")과 `Rooms share it — each on its own branch`. 함께 쓰기의 규칙은 하나다: **방마다 브랜치 하나와 worktree 하나다.
-이름과 시작점은 보드가 장부에서 계산해 `STEP.md` 에 적고, git 은 방이 실행한다. 보드가 이 저장소에서 git 을 실행하는 것은 닫힌 건의 빈 브랜치를 지울 때뿐이다.** 글도 복사도 없다 — 방은 빈 폴더로
-시작해 그 안의 `work/` 에 worktree 를 만들고, 커밋은 적은 저장소에 쌓인다. 사람의 checkout 은 그대로다.
-
-- **브랜치의 이름** 은 `flow/<흐름>-<건>-<단계>-<참가자>`. 방의 규칙은 글에서 시작한 건과 같다 — 앞으로 들어오면 새 방, 뒤로 되돌아오면 있던 방(있던
-  `work/`). 그래서 한 단계의 둘째 방부터 끝에 몇째인지가 붙는다(`flow/t-3-verify-A-2`). 적어 두지 않고 사건에서 센다(`rounds.births`·`branch`).
-- **시작점** 은 그 방이 **생긴 때** 의 "지금의 폴더" 인 방의 브랜치(`rounds.started_at`), 아직 없으면 일을 넣을 때의 커밋. 투표 단계 뒤에는 몰표를 받은(또는
-  사람이 고른) 참가자의 브랜치이고, 머지 단계와 사람 단계는 글만 넘긴다. 되돌아온 방의 시작점은 바뀌지 않는다.
-- 일을 넣을 때 저장소의 경로와 지금의 브랜치·커밋을 장부의 표 `repos` 에 적는다. `.git/HEAD`·`refs/heads/`·`packed-refs` 를 읽을 뿐이라, 커밋이 하나도
-  없거나 ref 를 `reftable` 로 두는 저장소는 함께 쓸 수 없다(복사는 된다). 커밋하지 않은 것(고치던 파일, `.env`, `node_modules`)은 방에 없다.
-- 받지 않는 것: 폴더에서 시작할 때 받지 않는 폴더 전부, 이 건의 방이 만들 이름이나 `flow` 라는 브랜치가 벌써 있는 저장소(`… already has the branch
-  flow/t-1-build-A, so this task cannot make its own.` — 지운 흐름의 이름을 다시 쓰면 건 번호가 1 부터라 생긴다). 함께 쓰는 일은 브라우저의 요청만 받는다
-  (`Origin` 필수, 보드의 `POST /f/<이름>/task` 가 본다 — 인스턴스로 넘길 때 `Origin` 을 떼기 때문이다).
+- 방은 빈 폴더로 시작해 그 안의 `work/` 에 worktree 를 만든다. 이름과 시작점은 보드가 장부에서 계산해 `STEP.md` 에 적고, git 은 방이 실행한다.
+- **앞으로 들어오면 새 방, 뒤로 되돌아오면 있던 방.** 건이 단계에 앞으로 들어올 때마다(정의의 순서로 보낸 단계보다 뒤) 그 단계의 방을 새로 만든다. 뒤로 오면 있던 방이 파일도
+  대화도 그대로 이어 간다. 투표의 바퀴 사이도 같은 방이다. 방의 글의 `flow` 에 `since`(마지막으로 앞으로 들어온 사건의 id, `rounds.since`)가 붙고, 그 값이 지금과 다른 방은 바퀴가
+  지운다 — 그 방의 브랜치는 사본에 남는다.
+- **브랜치의 이름** 은 `flow/<흐름>-<건>-<단계>-<참가자>`, 한 단계의 둘째 방부터 끝에 몇째인지가 붙는다(`flow/t-3-verify-A-2`). 적어 두지 않고 사건에서 센다(`rounds.births`·`branch`).
+- **시작점** 은 그 방이 **생긴 때** 마지막으로 브랜치를 넘긴 방의 브랜치(`rounds.started_at`), 아직 없으면 일을 넣을 때의 커밋이다. 모델이 하나인 단계의 `send` 는 그 방, 투표 단계는 몰표를
+  받은(또는 사람이 고른) 참가자의 방이 넘긴다. 머지 단계와 사람 단계는 글만 넘긴다. 정의를 보지 않고 사건으로만 가르므로 흐름을 고쳐도 지난 방문의 뜻은 그대로다.
 - `STEP.md` 에 `## The repository` 절이 붙는다: 저장소, 자기 브랜치, worktree 를 만드는 명령(값을 채운 글자 그대로), `work/` 안에서만 일하라는 것. 투표
   단계에는 다른 모델마다 `git -C work diff <시작점> <그 브랜치>` 한 줄. "Where files live" 의 마지막 줄도 무엇이 다음 단계로 가는가로 바뀐다. 문구는
   `flow.py` 의 `REPO`·`REPO_OTHERS`·`PASSES_REPO` 한 곳이다 — 바꾸면 실제 모델로 다시 잰다.
-- 모델 단계의 방은 자기 브랜치가 저장소에 없으면 `flow send` 와 `flow accept` 를 거절당한다 — 다음 방이 갈라질 곳도, 결과도 없기 때문이다. 커밋하지 않고 보냈는지는 보지 않는다.
-- 건 화면: `Repository: <경로> · started from main (a3f9c21) · nothing is copied`, 방마다 `design/B — branch flow/t-3-design-B`, 지금 넘어가는 것에 `· branch
-  now`. 저장소가 없어졌으면 첫 줄 끝에 `· it is not there now`. `flow diff` 와 바뀐 파일 화면은 없다(견줄 글이 없다).
-- **Accept·Drop** 하면 바퀴가 방을 모두 지운다. 보통 글이 되는 방은 없고, 결과는 브랜치다. 닫힌 건의 화면이 커밋이 있는 브랜치에 사람이 할 명령을 보인다 — `git merge <결과>`(Accept 뒤에만),
-  그리고 치우기: `git worktree prune` 다음에 `git branch -D <나머지>`. 순서와 때가 중요하다: 방의 폴더가 남아 있으면 git 은 그 브랜치를 지우지 않는데,
-  멈춘 흐름은 방을 지우지 않는다.
-- **빈 브랜치**(v1.79.1): 방을 지운 바퀴가 이어서 그 건의 방들의 브랜치 가운데 일을 넣을 때의 커밋 그대로인 것을 지운다(`repo.drop_empty`). 커밋이 있는 것은
-  남는다. 폴더가 없어진 그 건의 worktree 기록도 지운다 — `git worktree prune` 은 쓰지 않는다. 잠시 빠진 디스크에 있는 사람의 worktree 까지 끊기 때문이다. 사람이 checkout 해 둔
-  브랜치는 git 이 거절한다. 못 하면 흐름 화면이 `12-29 10:42 · Could not remove the empty branches of #3 in <경로>: <까닭>` 이라고 말하고 흐름은 그대로 간다. 다시 하지 않는다.
+- 모델 단계의 방은 자기 브랜치가 사본에 없으면 `flow send` 와 `flow accept` 를 거절당한다 — 다음 방이 갈라질 곳도, 결과도 없기 때문이다. 커밋하지 않고 보냈는지는 보지 않는다.
+
+**결과**
+
+- 건 화면: `Repository: <사본> · the flow's copy of /my/project · started from main (a3f9c21)`, 방마다 `design/B — branch flow/t-3-design-B`, 지금 넘어가는 것에 `· branch now`.
+  사본이 없어졌으면 첫 줄 끝에 `· it is not there now`.
+- Accept·Drop 하면 바퀴가 방을 모두 지운다. 결과는 사본의 브랜치이고, 원본에 합치는 것은 사람이다. Accept 한 건의 화면이 명령을 보인다:
+
+```
+git -C /my/project switch develop          # 일이 시작한 브랜치. 커밋에서 시작했으면 이 줄이 없다
+git -C /my/project fetch <사본> flow/t-3-build-A
+git -C /my/project merge FETCH_HEAD
+
+git clone -b flow/t-3-build-A <사본> result # 원본이 git 저장소가 아니면 이 한 줄 — 새 폴더에 푼다
+```
+
+- 목표의 둘째 일처럼 앞 결과에서 시작한 건도 합칠 곳은 사람의 브랜치다(`rounds.base`, `view-case` 의 `repo.base`).
+- 결과 브랜치에 커밋이 없으면 `Result: no commits to merge` 이고 명령이 없다. 사본에 없는 브랜치의 줄에는 `· not there now` 가 붙는다.
+- **빈 브랜치**(v1.79.1): 방을 지운 바퀴가 이어서 그 건의 방들의 브랜치 가운데 일을 넣을 때의 커밋 그대로인 것을 지운다(`repo.drop_empty`). 못 하면 흐름 화면이
+  `12-29 10:42 · Could not remove the empty branches of #3 in <사본>: <까닭>` 이라고 말하고 흐름은 그대로 간다. 다시 하지 않는다.
   어디까지 했는가는 `state/branches.json`(모양은 아래 `state/tidy.json`)에 있다. 이 파일이 없으면 이미 닫힌 건도 모두 본다.
-- 닫힌 건의 화면에서 결과 브랜치에 커밋이 없으면 `Result: no commits to merge` 이고 합치는 명령이 없다. 저장소에 없는 브랜치의 줄에는 `· not there now` 가 붙는다.
+
+장부의 표 `repos` 에 사본의 경로, 갈라진 브랜치와 커밋이, 표 `folders` 에 적은 폴더가 있다. `view`·`view-case` 의 건은 `repo` 를 갖는다.
 
 알아 둘 것: 방이 커밋하지 않은 것은 방이 지워질 때 사라진다. 도는 건의 방을 보드에서 지우면 새 방이 같은 이름을 받아 git 이 거절한다. 다른 방의 브랜치는 모두
-보내기 전에도 읽을 수 있다(숨기는 것은 `flow show` 뿐이다). `git worktree prune` 은 그 저장소의 끊어진 worktree 기록을 모두 치운다. 흐름을 지우면 열린 건의 브랜치는 비었어도 남고 명령을
-보일 화면은 없다. Modify 로 뺀 모델의 브랜치는 화면의 목록과 치우는 명령에 없다. 방을 복제하면 사본의 `work/` 도 같은 브랜치에 커밋한다.
+보내기 전에도 읽을 수 있다(숨기는 것은 `flow show` 뿐이다). Modify 로 뺀 모델의 브랜치는 화면의 목록에 없다. 방을 복제하면 그 `work/` 도 같은 브랜치에 커밋한다.
+사본에는 원본 저장소의 훅, 그 저장소에만 적은 `user.name`, `origin/…`, Git LFS 의 저장분이 없다.
+
+### 새 일 칸의 시작값 (v1.79.1)
+
+**`New task` 의 칸은 가장 최근에 만든 건이 쓴 폴더와 브랜치로 채워져 그려진다.** 그 건이 폴더에서 시작하지 않았으면 빈 칸이다. 닫힌 건도, 목표가 만든 건도 센다.
+
+- 따로 저장하는 설정은 없다 — 장부에서 읽는다(`view` 의 `last_folder`, `{path, branch}`).
+- 채워진 채로 둔 동안의 줄은 `Filled in from the last task.` 이고, 폼에 손을 댈 때 폴더를 한 번 본다 — 화면은 5 초마다 다시 그려진다.
+- 화면은 그려진 값에서 바꾼 칸이 있거나 쓰는 중이면 다시 그리지 않는다.
 
 ### 공용 폴더 `shared/`
 
@@ -306,14 +267,13 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 브라우저의 길이라 거치지 않는다 — 두 게이트웨이에서 같은 코드다. 방이 거절하면 방이 말한 까닭, 방에 닿지 못하면
 `Could not wake #<n> <step>: the room did not answer`(방이 내려갔다 — 다음 바퀴가 보드의 status 로 보고 다시 띄운다).
 
-**HTTP**(`--port`, 127.0.0.1 — 보드가 `/f/<이름>/…` 를 넘긴다): 화면과 폼 길(`/`, `/case/<n>`, `/case/<n>/diff/<글 id>[?file=<경로>]`, `POST /task`,
+**HTTP**(`--port`, 127.0.0.1 — 보드가 `/f/<이름>/…` 를 넘긴다): 화면과 폼 길(`/`, `/case/<n>`, `POST /task`,
 `POST /case/<n>/send|accept|drop|note|pick`, `POST /start`·`/stop`)과, JSON 으로 묻고 답하는 `/api/`:
 
 | 요청 | 하는 일 | 답 |
 |---|---|---|
 | `GET /api/state` | 엔진의 `view` + 바퀴의 한 문장 + 사람이 볼 방 | 200 JSON (열린 건마다 `noted`) |
 | `GET /api/case/<n>` | 엔진의 `view-case` 그대로 | 200 JSON, 없는 건이면 404 `{"error": …}` |
-| `GET /api/case/<n>/folders` | 글에서 시작한 열린 건의 폴더들 — 시작한 글(`source`, 지워졌으면 null)과 지금 쓰는 방마다 `workspace`. `flow diff` 가 묻는다 | 200 JSON, 그런 건이 아니면 404 `{"error": …}` |
 | `POST /api/case/<n>/send` | 본문 `{"to": "<step>", "note": "<글>"}` → `flow send [<to>] FILE` | 200 `{"state": …}`, 거절 409 `{"error": …}` |
 | `POST /api/case/<n>/note` | 본문 `{"note": "<글>"}` → `flow note FILE` | 위와 같다 |
 
@@ -424,17 +384,10 @@ FILE 은 비면 거절한다. 건의 상태는 단계 이름 또는 `closed`. �
 목표가 없는 흐름은 전과 같다.
 
 - 시작하는 자리: 목표가 만든 건 가운데 결과를 남기고 닫힌 가장 최근 것의 결과 브랜치다. 없으면 목표의 폴더의 지금 모습이다. Drop 한 건, 커밋이 없거나 결과 브랜치를
-  지운 건은 결과가 없어 그 앞의 것을 본다. 지금의 목표와 같은 폴더에서 시작한 건만 본다. 사람이 넣은 건의 결과는 보지 않는다. 폴더가 없는 목표의 일은 언제나 빈 방에서 시작한다.
-- **폴더는 흐름이 가진 git 사본 하나로 쓴다**(v1.81.0, `flow/copies.py`). 자리는 `<흐름>/repos/<폴더 이름>-<경로의 해시 8자>`, 원본 경로마다 하나이고 흐름을 지우면 함께 없어진다.
-  일이 원본에서 시작할 때마다 원본의 지금 모습을 사본에 가져오고, 앞 일의 결과에서 시작할 때는 원본을 다시 보지 않는다. 원본에는 아무것도 적지 않는다.
-  - 원본이 git 저장소(맨 위의 `.git` 이 폴더)면 지금 checkout 한 브랜치의 커밋한 것만 온다. 커밋하지 않은 것은 오지 않는다. 저장소는 그 컴퓨터의 git 설정대로 읽는다.
-  - 그 밖의 폴더면 그 안의 파일 전부로 브랜치 `main` 에 커밋 하나를 만든다(`.git` 과 맨 위의 `.agent-cli` 는 뺀다. 안쪽 저장소의 파일도 들어간다). 파일이 그대로면 앞 커밋을 쓴다.
-    이 커밋은 사람의 git 설정과 상관없이 `Agent Board` 의 이름으로 생긴다.
-  - 사본에는 `.git` 만 있다 — 방은 아래 "저장소를 함께 쓰는 건" 과 똑같이 worktree 와 자기 브랜치로 일한다. 원격이 없어 방의 `git push` 는 원본에 닿지 않는다.
-  - 사본은 옆 이름(`.part`)에 만들어 다 된 뒤에 바꿔 넣는다. git 명령 하나의 상한은 600 초. Stop 은 도는 git 을 끝내고 만들던 것을 지운다.
-  - 못 가져오면 다음 일이 없다: `Goal: no next task — could not copy /my/project: <까닭>. Press Start to ask again.`
-- 결과를 원본에 합치는 것은 사람이다. 받아들인 건의 화면이 명령을 보인다 — 원본이 git 저장소면 거기서 `git fetch <사본> <결과 브랜치>` 와 `git merge FETCH_HEAD`, 아니면 파일을 새 폴더에
-  푸는 `git clone -b <결과 브랜치> <사본> result`. 건 화면의 첫 줄은 `Repository: <사본> · the flow's copy of /my/project · started from main (a3f9c21)` 이다.
+  지운 건은 결과가 없어 그 앞의 것을 본다. 지금의 목표와 같은 폴더의 같은 브랜치에서 시작한 건만 본다 — 브랜치를 바꾸면 그 브랜치의 지금 모습에서 새로 시작하고, 되돌리면 앞 결과에서 이어 간다. 사람이 넣은 건의 결과는 보지 않는다. 폴더가 없는 목표의 일은 언제나 빈 방에서 시작한다.
+- 폴더(`folder`)와 브랜치(`branch`)는 사람의 새 일과 같은 뜻이고 같은 사본을 쓴다(위 "폴더에서 시작한 건"). 앞 일의 결과에서 시작할 때는 원본을 다시 가져오지 않는다. Stop 은 도는 git 을
+  끝내고 만들던 것을 지운다. 못 가져오거나 폴더나 브랜치를 쓸 수 없으면 다음 일이 없다: `Goal: no next task — <까닭>. Press Start to ask again.`
+- 쓸 수 없는 폴더나 브랜치면 Create 와 Modify 의 Save 를 거절한다. 폴더가 비었으면 보지 않는다.
 - 묻는 법: 아래 "옆 실행" 한 번 — 30 턴, 600 초. 읽을 것은 `goal.md`(목표의 글), `tasks.md`(모든 건의 제목과 어떻게 닫혔는가), `cases/<n>.md`
   (가장 최근 세 건의 전문), `summary.md`(전체 기록의 수)이고, 폴더가 있으면 `files.txt`(파일마다 경로와 크기 한 줄)다. 질의는 시작하는 자리의 폴더와
   wiki 폴더를 경로로 말한다. 시작할 커밋의 파일은 보드가 임시 폴더에 풀고(120 초까지) 끝나면 지운다.
@@ -480,7 +433,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
   (이름 또는 `(unnamed flow)`, `Draft`, 검사의 한 문장, `Open`, `Discard`).
 - **흐름 화면** `/f/<이름>/`: 이름·Running/Stopped·Start/Stop·`Modify`(멈춰 있을 때만 — 돌고 있으면 눌리지 않고
   `Stop the flow to modify it.`)·`N open · N need you`, 바퀴의 한 문장(Stopped 에서는 감춘다 —
-  멈춤 메모가 붙으면 보인다), `New task`·`Files from`(`Nothing — rooms start empty`, 보드의 보통 글들, `A folder on this computer…` — 고르면 그 아래 줄이 파일 수와 크기, 무엇이 복사되는지를 말한다. 못 쓰는 폴더면 그 까닭이고 `Add task` 가 꺼진다. git 저장소면 `Copy it for every room` / `Rooms share it — each on its own branch`)·`Add task`(= `flow new`), 단계마다 열과 `done` 열, `Steps and prompts`(접힘 —
+  멈춤 메모가 붙으면 보인다), `New task`·`Files from`(폴더의 경로)·`Branch`(git 저장소일 때만 — 로컬 브랜치들, 처음 값은 `main (checked out)`. 커밋을 checkout 했으면 `a3f9c21 (checked out)`, 적힌 브랜치가 없어졌으면 `develop (not there now)`)와 그 아래 한 줄(어디서 시작하는지, 못 쓰면 빨간 까닭과 빨간 테두리. `Add task` 는 보내는 동안만 꺼지고, 거절되면 적던 것은 그대로다)·`Add task`(= `flow new`), 단계마다 열과 `done` 열, `Steps and prompts`(접힘 —
   공용 폴더 경로, 그림, 단계마다 이름·모델·갈 곳·프롬프트, 모델이 여럿이면 줄마다 서버·모델·관점, 읽기만), `Delete flow…`(이름을 다시 적는다).
   모델이 여럿인 단계의 건 밑에는 참가자마다 지금 무엇을 하는지 한 줄 — `A sent · B working · C waiting for omlx`(`waiting for` = 그 서버의 자리가 찼다).
   투표면 앞에 바퀴가 붙는다 — `round 2 of 10 · voting · A voted · B working · C waiting`. 사람을 기다리는 건에는 칩이 붙는다 —
@@ -513,7 +466,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 
 초안은 **하나**, 파일 하나(`flows/.draft/flow.json`, 흐름과 같은 모양에 초안에만 있는 `writer` — 아래 프롬프트 자동 작성). 초안 화면 `/flows/new` 는 브라우저가 그리고
 고칠 때마다 0.4 초 묶어 통째로 저장한다(`PUT /api/draft`). 검사의 한 문장과 그림은 저장의 답으로만 바뀐다 —
-검사는 `definition.problem` → 없으면 "같은 이름의 흐름(폴더)이 있다".
+검사는 `definition.problem` → "같은 이름의 흐름(폴더)이 있다" → 목표의 폴더와 브랜치(`folders.goal_problem`).
 
 - **시작 화면**: 초안이 없을 때만 `Start from` 아래에 `Blank`(모델 단계 하나와 사람 단계 하나)와 프리셋들(아래 "프리셋")이
   선다. 하나를 고르면 초안이 만들어져 저장되고(`PUT /api/draft`) 편집 화면으로 넘어간다. 초안이 이미 있으면 곧바로
@@ -584,7 +537,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
   Press Start to go on.` 을 보인다 — 저장이 흐름을 다시 돌리지 않는다. 거절은 한 문장이고 적던 것은 칸에 남는다.
 - 저장(`POST /f/<이름>/modify`, 사람만 — `Origin` 필수): 받을 때 다시 판정한다 — 돌고 있으면(`state/started`)
   `The flow is running. Stop it to save these changes.`, 구조가 다르면 그 한 문장, 그다음 `definition.problem`, 건이 있는 단계의 모델 수와 끝내는 법, 모델 줄과 `auditor`·`goal` 의
-  서버·모델이 있나, 꺼 둔 도구가 agent-cli 의 표에 있나(`mcp__…` 는 받는다)(방을 만들 때의 판정). 하나라도 걸리면 409 이고 아무것도 쓰지 않는다. 쓰는 것은 지금의 정의에 고칠 칸만
+  서버·모델이 있나, 꺼 둔 도구가 agent-cli 의 표에 있나(`mcp__…` 는 받는다)(방을 만들 때의 판정), `goal` 의 폴더와 브랜치를 쓸 수 있나(새 일과 같은 판정). 하나라도 걸리면 409 이고 아무것도 쓰지 않는다. 쓰는 것은 지금의 정의에 고칠 칸만
   옮긴 것이고(그 밖의 열쇠는 그대로), 옆에 쓰고 바꿔 넣는다.
 - 맞추기: 그 흐름의 방(글의 `flow.name`)마다 같은 두 가지를 한다 — 옛 정의와 새 정의를 견주지 않는다.
   ① 방 폴더의 `STEP.md` 를 그 건의 그 참가자의 지금 글(`flow step-text`)로 다시 쓴다(엔진은 깨울 때마다 `Read STEP.md` 라고 보낸다).

@@ -8,10 +8,12 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from agent_board.flow.definition import HUMAN, VOTE, entrants, from_party, limit
-from agent_board.flow.ledger import kind, picked
+from agent_board.flow.ledger import Ledger, kind, picked
+from agent_board.flow_env import rooms_prefix
 
 NOTE, PART, BALLOT = "note", "part", "vote"  # 건을 움직이지 않는 사건의 종류
 
@@ -72,13 +74,13 @@ def rounds(stay: list[dict]) -> list[Round]:
     return out
 
 
-# ── 글의 작업 폴더에서 시작한 건 — "지금의 폴더" 하나를 갖고, 방은 그 복사본에서 시작한다 ──
+# ── 폴더에서 시작한 건 — 앞으로 들어올 때마다 새 방이고, 그 방은 넘어온 방의 브랜치에서 갈라진다 ──
 
 
 def since(order: list[str], step: str, events: list[dict]) -> int:
     """건이 ``step`` 에 마지막으로 **앞으로** 들어온 사건의 id — 없으면 0(첫 단계의 시작, 뒤로만 온 단계).
 
-    그 단계의 방이 어느 복사본인가다: 앞으로 들어오면 값이 바뀌고(새 방), 뒤로 오거나 한 방문의 바퀴 사이에서는 그대로다
+    그 단계의 방이 어느 방인가다: 앞으로 들어오면 값이 바뀌고(새 방), 뒤로 오거나 한 방문의 바퀴 사이에서는 그대로다
     (있던 방). ``order`` 는 정의의 단계 이름들."""
     at = order.index(step)
     for e in reversed(events):
@@ -88,7 +90,7 @@ def since(order: list[str], step: str, events: list[dict]) -> int:
 
 
 def _sender(stay: list[dict]) -> str | None:
-    """방문을 끝낸 `send` 나 `accept` 가 파일을 넘기는 참가자 — 머지와 사람 단계는 글만 넘긴다(None).
+    """방문을 끝낸 `send` 나 `accept` 가 브랜치를 넘기는 참가자 — 머지와 사람 단계는 글만 넘긴다(None).
 
     정의를 보지 않고 사건만으로 가른다 — 흐름 고치기가 단계의 모델 수나 끝내는 법을 바꿔도 지난 방문의 뜻은 그대로다."""
     end = stay[-1]
@@ -99,8 +101,8 @@ def _sender(stay: list[dict]) -> str | None:
     return None if end["by"] == HUMAN else from_party(end["by"])[1]
 
 
-def files_at(order: list[str], events: list[dict]) -> tuple[str, str, int] | None:
-    """지금의 폴더인 방 — (단계, 참가자, 그때의 :func:`since`). 아직 파일을 넘긴 단계가 없으면 None(고른 글)."""
+def passed_at(order: list[str], events: list[dict]) -> tuple[str, str, int] | None:
+    """다음 방이 갈라질 방 — (단계, 참가자, 그때의 :func:`since`). 아직 넘긴 방이 없으면 None(시작한 커밋)."""
     for stay in reversed(visits(events)[:-1]):
         who = _sender(stay)
         if who:
@@ -110,7 +112,7 @@ def files_at(order: list[str], events: list[dict]) -> tuple[str, str, int] | Non
     return None
 
 
-# ── 저장소를 함께 쓰는 건 — 방마다 브랜치 하나. 이름도 시작점도 적어 두지 않고 사건에서 계산한다 ──
+# ── 그 방마다 브랜치 하나. 이름도 시작점도 적어 두지 않고 사건에서 계산한다 ──
 
 
 def births(order: list[str], step: str, events: list[dict]) -> list[int]:
@@ -129,15 +131,27 @@ def births(order: list[str], step: str, events: list[dict]) -> list[int]:
 def started_at(
     order: list[str], step: str, events: list[dict]
 ) -> tuple[str, str, int] | None:
-    """``step`` 의 지금 방이 어느 방에서 갈라졌는가 — 그 방이 생긴 때의 :func:`files_at`. 뒤로 되돌아온 방에서는 지금의
-    :func:`files_at` 과 다르다(그것은 뒤 단계의 방이다)."""
+    """``step`` 의 지금 방이 어느 방에서 갈라졌는가 — 그 방이 생긴 때의 :func:`passed_at`. 뒤로 되돌아온 방에서는 지금의
+    :func:`passed_at` 과 다르다(그것은 뒤 단계의 방이다)."""
     born = births(order, step, events)[-1]
-    return files_at(order, [e for e in events if e["id"] <= born])
+    return passed_at(order, [e for e in events if e["id"] <= born])
 
 
 def branch(flow: str, n: int, step: str, entrant: str, nth: int = 1) -> str:
     """방의 브랜치 — ``nth`` 는 그 단계의 몇째 방인가. 둘째부터 끝에 붙는다."""
-    return f"flow/{flow}-{n}-{step}-{entrant}" + (f"-{nth}" if nth > 1 else "")
+    return f"{rooms_prefix(flow)}{n}-{step}-{entrant}" + (f"-{nth}" if nth > 1 else "")
+
+
+def base(ledger: Ledger, flow: str, n: int) -> str:
+    """건 ``n`` 이 처음 갈라져 나온, 사람의 폴더의 브랜치 — 앞 일의 결과에서 시작했으면 그 일이 시작한 곳을 따라 올라간다. 사람의
+    폴더에서는 방의 이름을 가진 브랜치를 고를 수 없어(:func:`folders.start`) 둘이 섞이지 않는다."""
+    branch = ledger.repo(n)["branch"]
+    while found := re.match(rf"{re.escape(rooms_prefix(flow))}(\d+)-", branch):
+        before = ledger.repo(int(found[1]))
+        if before is None:
+            break
+        branch = before["branch"]
+    return branch
 
 
 @dataclass

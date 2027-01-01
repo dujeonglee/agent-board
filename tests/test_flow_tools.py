@@ -193,20 +193,6 @@ def test_modify_refuses_a_tool_the_rooms_do_not_know(
     assert _on_disk(bench) == FLOW
 
 
-# ── 보통 글이 될 때 ──
-
-
-def test_a_released_room_has_every_tool(board) -> None:
-    _cfg, store, c = board
-    flow = {"name": "t", "step": "write", "entrant": "A", "case": 1}
-    knobs = {"tools_off": "ask,edit_file"}
-    post = store.create_post(topic="t #1 write", knobs=knobs, flow=flow)
-    url = f"/api/posts/{post.post_id}/release"
-    assert c.post(url, json={"topic": "Mine"}).status_code == 200
-    # 지우지 않고 "" 로 적는다 — 없으면 보드의 환경 변수가 정한다
-    assert store.get(post.post_id).knobs["tools_off"] == ""
-
-
 # ── 프리셋 ──
 
 

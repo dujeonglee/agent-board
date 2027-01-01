@@ -354,7 +354,7 @@ def test_add_task_makes_a_case_at_the_first_step_even_when_stopped(
         "# Speed it up\nthe index is slow",
     )
     code, text = serve.call("POST", "/task", {"task": "  "})
-    assert code == 409 and "Not added" in text
+    assert (code, json.loads(text)) == (409, {"detail": "Write the task first."})
     assert len(bench.view()["steps"][0]["cases"]) == 1
 
 

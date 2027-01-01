@@ -8,9 +8,9 @@ import pytest
 from test_flow_engine import FLOW as BY_YOU
 from test_flow_engine import Bench
 from test_flow_files import FLOW as SEVERAL
-from test_flow_files import Log, start
+from test_flow_files import Log
 from test_flow_merge import Rooms
-from test_flow_repo import _branch, project, refused, share  # noqa: F401
+from test_flow_repo import _branch, project, share  # noqa: F401
 from test_repo import commit
 
 from agent_board import wikis, writer
@@ -115,16 +115,7 @@ def test_a_step_that_closes_passes_its_files() -> None:
     log.merge("build")
     log.add("build", "send", "design")
     log.add("design", "accept", "closed")
-    assert log.files()[0] == "design"
-
-
-def test_the_folder_of_the_room_that_closed_is_the_result(bench: Rooms) -> None:
-    n = start(bench)
-    bench.send("write", n)
-    _close(bench, n)
-    (case,) = bench.view()["accepted"]
-    at = case["files"]["at"]
-    assert (at["step"], at["entrant"]) == ("check", "A")
+    assert log.passed()[0] == "design"
 
 
 def test_the_branch_of_the_room_that_closed_is_the_result(bench, project) -> None:  # noqa: F811
@@ -139,7 +130,7 @@ def test_the_branch_of_the_room_that_closed_is_the_result(bench, project) -> Non
     _close(bench, n)
     lines = serve.repo_lines(bench.view_case(n))
     assert f"Result: branch flow/t-{n}-check-A in " in lines
-    assert f"merge flow/t-{n}-check-A" in lines
+    assert f" flow/t-{n}-check-A\n" in lines and "merge FETCH_HEAD" in lines
 
 
 # ── 방이 읽는 글 ──
@@ -166,10 +157,6 @@ def test_what_the_last_room_leaves(bench: Rooms, project) -> None:  # noqa: F811
 
     assert last(bench.new()) == (
         "- Other than that, only what you send with `flow send` passes between steps."
-    )
-    assert last(start(bench)) == (
-        "- When you close the task, this folder as you leave it is its result; "
-        "a step you send it back to keeps its own folder."
     )
     n = share(bench, project)
     _branch(project, f"{n}-write-A")
