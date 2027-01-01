@@ -118,15 +118,6 @@ def test_a_step_that_closes_passes_its_files() -> None:
     assert log.files()[0] == "design"
 
 
-def test_the_folder_of_the_room_that_closed_is_the_result(bench: Rooms) -> None:
-    n = start(bench)
-    bench.send("write", n)
-    _close(bench, n)
-    (case,) = bench.view()["accepted"]
-    at = case["files"]["at"]
-    assert (at["step"], at["entrant"]) == ("check", "A")
-
-
 def test_the_branch_of_the_room_that_closed_is_the_result(bench, project) -> None:  # noqa: F811
     n = share(bench, project)
     _branch(project, f"{n}-write-A")

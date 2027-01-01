@@ -1,11 +1,7 @@
-"""글의 작업 폴더에서 시작하는 건(v1.67.0) — 건은 "지금의 폴더" 하나를 갖고, 방은 그 복사본에서 시작한다.
-
-앞쪽은 계산(`rounds.since`·`files_at`)과 엔진, 뒤쪽은 배차 바퀴다. 바퀴는 진짜 보드(복제·지우기·보통 글로 바꾸기)와 임시 폴더로
-돌리고, 방만 가짜다 — 모델은 부르지 않는다."""
+"""건이 지나가는 동안 넘어가는 방의 계산(`rounds.since`·`files_at`) — 다음 방은 그 방의 브랜치에서 갈라진다."""
 
 from __future__ import annotations
 
-import copy
 import random
 from pathlib import Path
 
@@ -94,7 +90,7 @@ class Log:
         return since(ORDER, step, self.events)
 
 
-# ── 지금의 폴더 ──
+# ── 지금의 방 ──
 
 
 def test_a_merge_and_a_person_pass_only_text() -> None:
@@ -151,8 +147,8 @@ def test_since_changes_only_when_the_step_is_entered_forward() -> None:
     assert log.files() == ("design", "A", first)
 
 
-def test_the_old_room_can_be_the_folder_the_new_one_is_copied_from() -> None:
-    """build 가 보낸 뒤 머지를 거쳐 다시 build 로 — 지울 옛 방이 곧 지금의 폴더다. 둘은 `since` 로 갈린다."""
+def test_the_old_room_can_be_the_one_the_new_one_starts_from() -> None:
+    """build 가 보낸 뒤 머지를 거쳐 다시 build 로 — 지울 옛 방의 브랜치에서 새 방이 갈라진다. 둘은 `since` 로 갈린다."""
     flow = ["read", "build", "you"]
     merge = [
         ("read/A", "read part", "read", "read"),
@@ -174,21 +170,14 @@ def test_the_old_room_can_be_the_folder_the_new_one_is_copied_from() -> None:
     assert since(flow, "build", events) == 8
 
 
-def _belongs(room, log: Log) -> bool:
-    """바퀴의 규칙 — 그 단계의 지금 방이거나, 지금의 폴더다(`serve.Instance._belongs`)."""
-    step, _who, made = room
-    return made == log.since(step) or room == log.files()
-
-
 @pytest.mark.parametrize("seed", range(40))
-def test_on_any_path_the_folder_now_is_a_room_that_exists(seed: int) -> None:
-    """무작위로 보내고 되돌리고 고른다 — 바퀴가 지우고 만드는 대로 방의 집합을 따라가면, 지금의 폴더인 방은 언제나 있다."""
+def test_on_any_path_what_passes_is_a_room_that_was_made(seed: int) -> None:
+    """무작위로 보내고 되돌리고 고른다 — 넘어가는 방은 언제나 바퀴가 만든 적이 있는 방이다."""
     pick = random.Random(seed)
     log, rooms = Log(), set()
     for _ in range(30):
         step = log.at
         names = {"read": "AB", "design": "AB", "build": "A"}.get(step, "")
-        rooms = {r for r in rooms if _belongs(r, log)}
         files = log.files()
         assert files is None or files in rooms
         rooms |= {(step, e, log.since(step)) for e in names}
@@ -230,83 +219,3 @@ def vote(bench: Rooms, n: int, votes: str) -> None:
     for e, to in zip("AB", votes, strict=True):
         file = bench.note(bench.tmp / "v", "y")
         bench.as_(f"design/{e}", n, "vote", to, file)
-
-
-def to_you(bench: Rooms, n: int) -> None:
-    for e in "AB":
-        part(bench, f"read/{e}", n)
-    vote(bench, n, "BB")
-    part(bench, "build/A", n, "you")
-
-
-def test_accept_leaves_a_result_to_be_kept_until_it_is_reported(bench: Rooms) -> None:
-    n, dropped, untouched = start(bench), start(bench), bench.new()
-    for case in (n, dropped, untouched):
-        to_you(bench, case)
-    bench.human(dropped, "drop", note="no")
-    bench.human(untouched, "accept")
-    assert "accepted" not in bench.view()
-    assert bench.human(n, "accept") == f"case #{n}: you accept — now closed\n"
-    (case,) = bench.view()["accepted"]
-    assert (case["n"], case["title"], case["files"]["at"]["step"]) == (
-        n,
-        "Fix it",
-        "build",
-    )
-    assert "only the flow's instance" in bench.as_("build/A", n, "result", "p9", code=2)
-    bench.human(n, "result", "p9")
-    assert "accepted" not in bench.view()
-    assert bench.view_case(n)["files"]["result"] == "p9"
-    assert "no result" in bench.human(n, "result", "p8", ok=False)
-    assert "no result" in bench.human(dropped, "result", "p8", ok=False)
-
-
-def test_accept_with_no_step_that_passed_files_has_no_result(tmp_path: Path) -> None:
-    flow = copy.deepcopy(FLOW)
-    flow["steps"] = [flow["steps"][0], {"name": "you", "by": "human", "to": []}]
-    bench = Rooms(tmp_path, flow)
-    n = start(bench)
-    for e in "AB":
-        part(bench, f"read/{e}", n)
-    bench.human(n, "accept")
-    assert "accepted" not in bench.view()
-    assert bench.view_case(n)["files"] == {"source": "p0", "result": None, "at": None}
-
-
-# ── STEP.md ──
-
-COPY = (
-    "- This room's folder holds a copy of the task's files, and it is yours alone. "
-    "Work on the files here.\n"
-)
-PASS = {
-    "read/A": "- Changes you make here stay here: other than the shared folder, only what "
-    "you send with `flow send` passes on.\n",
-    "design/B": "- The step after this one starts from a copy of the folder of the result "
-    "that is chosen.\n",
-    "build/A": "- When you send the task forward, the step that gets it starts from a copy of "
-    "this folder as you leave it; a step you send it back to keeps its own folder.\n",
-}
-DIFF = (
-    "- `flow diff` lists what this folder changes from the files the task started with."
-)
-DIFFS = {
-    "read/A": f"{DIFF}\n",
-    "design/B": f"{DIFF} `flow diff <model>` lists another model's changes, once every "
-    "model has sent.\n",
-    "build/A": f"{DIFF}\n",
-}
-PLAIN = (
-    "- This room's folder is yours alone, and it is removed when the task closes.\n",
-    "- Other than that, only what you send with `flow send` passes between steps.\n",
-)
-
-
-@pytest.mark.parametrize("who", list(PASS))
-def test_only_the_lines_about_files_differ(bench: Rooms, who: str) -> None:
-    n, plain = start(bench), bench.new()
-    said = bench.as_(who, plain, "step-text")
-    assert said.count(PLAIN[0]) == said.count(PLAIN[1]) == 1
-    assert "flow diff" not in said
-    expected = said.replace(PLAIN[0], COPY + DIFFS[who]).replace(PLAIN[1], PASS[who])
-    assert bench.as_(who, n, "step-text") == expected

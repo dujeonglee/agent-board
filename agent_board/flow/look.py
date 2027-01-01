@@ -62,11 +62,6 @@ input[type=text].bad { border-color:var(--bad); }
 .note b { font-size:13px; }
 .votes { border-collapse:collapse; margin:6px 0; font-size:13px; }
 .votes th, .votes td { border-bottom:1px solid var(--line); padding:3px 14px 3px 0; text-align:left; }
-.changes { border-collapse:collapse; font-size:13px; }
-.changes td { border-bottom:1px solid var(--line); padding:3px 14px 3px 0; overflow-wrap:anywhere; }
-.diff span { display:block; min-height:1.5em; }
-.diff .add { background:color-mix(in srgb, var(--ok) 18%, transparent); }
-.diff .del { background:color-mix(in srgb, var(--bad) 18%, transparent); }
 details { border-top:1px solid var(--line); padding:5px 0; }
 details summary { cursor:pointer; font-size:13px; }
 /* 흐름 화면의 목표 — 접히면 처음 세 줄, 펼치면 전부. 글은 한 번만 싣는다 */

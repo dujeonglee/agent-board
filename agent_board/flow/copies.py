@@ -148,7 +148,7 @@ def _files(at: Path, source: Path, new: bool, stop: threading.Event) -> tuple[st
         init = ("init", "-q", "--template=", "-b", BRANCH, str(at))
         repo.call(*init, cwd=at.parent, env=OURS)
     # `git add` 는 안쪽에 든 다른 저장소의 파일을 빠뜨린다 — 목록을 준다
-    names = [p.relative_to(source).as_posix() for p in _walk(source, stop)]
+    names = [p.relative_to(source).as_posix() for p in walk(source, stop)]
     given = b"".join(os.fsencode(name) + b"\0" for name in names)
     with tempfile.TemporaryDirectory() as tmp:
         how = {"env": {**OURS, "GIT_INDEX_FILE": str(Path(tmp) / "index")}}
@@ -165,7 +165,7 @@ def _files(at: Path, source: Path, new: bool, stop: threading.Event) -> tuple[st
     return BRANCH, made
 
 
-def _walk(folder: Path, stop: threading.Event, top: bool = True) -> Iterator[Path]:
+def walk(folder: Path, stop: threading.Event, top: bool = True) -> Iterator[Path]:
     """git 에 넣을 것 — 파일과 링크(따라가지 않는다). 맨 위의 대화(`.agent-cli`)와 안쪽 저장소의 `.git` 은 뺀다."""
     if stop.is_set():
         raise OSError("it was stopped")
@@ -177,4 +177,4 @@ def _walk(folder: Path, stop: threading.Event, top: bool = True) -> Iterator[Pat
             if osdep.is_link(path) or e.is_file(follow_symlinks=False):
                 yield path
             elif e.is_dir(follow_symlinks=False):
-                yield from _walk(path, stop, False)
+                yield from walk(path, stop, False)

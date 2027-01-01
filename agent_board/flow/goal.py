@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,7 +23,6 @@ from agent_board import json_file, osdep, repo, side_run
 from agent_board.flow import copies
 from agent_board.flow.after import After
 from agent_board.flow.audit import case_text, summary
-from agent_board.flow.compare import legible, walk
 from agent_board.flow.definition import CLOSED, FLOW_FILE, GOAL, HUMAN, goal_tasks
 from agent_board.flow.dispatch import Refused, command
 from agent_board.flow.ledger import Ledger, kind
@@ -92,10 +92,18 @@ def task_line(case: dict, last: dict) -> str:
     return f"{how}: {last['note'].strip().splitlines()[0][:200]}"
 
 
-def listing(folder: Path) -> str:
+def listing(folder: Path, stop: threading.Event) -> str:
     """`files.txt` — 경로와 크기, 한 줄에 하나."""
-    rows = sorted((legible(name), item.size) for name, item in walk(folder))
+    rows = sorted(
+        (legible(p.relative_to(folder).as_posix()), p.lstat().st_size)
+        for p in copies.walk(folder, stop)
+    )
     return "".join(f"{name}  {size}\n" for name, size in rows)
+
+
+def legible(name: str) -> str:
+    """UTF-8 이 아닌 이름(Linux — 옛 인코딩의 파일)도 적을 수 있게 — 못 읽는 글자는 `?` 로."""
+    return name.encode("utf-8", "replace").decode("utf-8")
 
 
 class Goal(After):
@@ -243,7 +251,7 @@ class Goal(After):
                 f"cases/{c['n']}.md": case_text(c, mine[c["n"]])
                 for c in closed[-RECENT:]
             },
-            **({"files.txt": listing(folder)} if folder else {}),
+            **({"files.txt": listing(folder, self.halt)} if folder else {}),
         }
 
     def begins(self, aim: dict) -> Begin:

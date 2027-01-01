@@ -176,14 +176,6 @@ def _branch(project: Path, name: str) -> None:
     git(project, "branch", f"flow/t-{name}")
 
 
-def test_there_is_no_post_to_compare_with(bench, project) -> None:  # noqa: F811
-    n = share(bench, project)
-    said = bench.as_("read/A", n, "diff", code=2)
-    assert said == (
-        f"flow: case #{n} did not start from a post, so there is nothing to compare with\n"
-    )
-
-
 # ── STEP.md ──
 
 SECTION = """## The repository

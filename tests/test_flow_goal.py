@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import html
 import json
+import os
 import re
 import shlex
 import shutil
@@ -28,7 +29,7 @@ from test_repo import commit, git
 
 from agent_board import repo
 from agent_board.flow import serve
-from agent_board.flow.goal import Stuck, judge
+from agent_board.flow.goal import Stuck, judge, legible, listing
 
 GOAL = {"text": "Every page is true.", "endpoint": "far", "model": "big"}
 NEXT = {"task": "# Check ports.md\n\nRead it.", "why": "It is the oldest page."}
@@ -675,6 +676,17 @@ def test_another_branch_starts_anew_and_the_first_goes_on(work, project) -> None
     w.lab.human(4, "drop", note="No.")
     aim("main")
     assert at() == ("main", "flow/t-2-write-A", two)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="names are text there")
+def test_every_file_of_the_work_is_listed(tmp_path) -> None:
+    """맨 위의 `tmp/` 도 일의 파일이다. UTF-8 이 아닌 이름은 읽을 수 있게 적는다."""
+    (tmp_path / "tmp").mkdir()
+    (tmp_path / "tmp" / "a.txt").write_text("one")
+    (tmp_path / "STEP.md").write_text("x")
+    said = listing(tmp_path, threading.Event())
+    assert said == "STEP.md  1\ntmp/a.txt  3\n"
+    assert legible(b"\xc7\xd1".decode("utf-8", "surrogateescape")) == "??"
 
 
 def test_a_branch_that_is_gone_stops_it(work, project) -> None:  # noqa: F811
