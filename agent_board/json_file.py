@@ -1,4 +1,4 @@
-"""JSON 파일 하나를 통째로 읽고 쓴다 — 반쯤 쓴 파일이 읽히지 않게 옆에 쓰고 바꿔 넣는다."""
+"""JSON 파일 하나를 통째로 읽고 쓴다 — 반쯤 쓴 파일이 읽히지 않게 옆에 쓰고 바꿔 넣는다. 모델이 답으로 쓴 객체도 여기서 읽는다."""
 
 from __future__ import annotations
 
@@ -26,3 +26,8 @@ def read(path: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return got if isinstance(got, dict) else None
+
+
+def first_object(text: str) -> dict:
+    """모델의 답에서 첫 `{` 부터 JSON 객체 하나 — 앞뒤에 붙은 글은 답이 아니다. 없으면 ValueError."""
+    return json.JSONDecoder().raw_decode(text[text.index("{") :])[0]

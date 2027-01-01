@@ -114,6 +114,7 @@
     const last = D.steps.length - 1;
     let h =
       '<div class="bar"><h1>New flow</h1></div>' +
+      (note ? `<p class="mute">${esc(note)}</p>` : "") +
       `<section><div class="fields"><label>Name<input type="text" data-f="name" value="${esc(D.name)}" placeholder="write-up"></label>` +
       writerPicker(D.writer) +
       "</div></section>" +
@@ -199,6 +200,10 @@
   // ── 고침 ──
   document.addEventListener("input", (e) => {
     const t = e.target;
+    if (t.dataset.words !== undefined) {
+      words = t.value;
+      return;
+    }
     if (t.dataset.angle !== undefined || t.dataset.rounds !== undefined) {
       edit(D.steps, t);
     } else if (editAtOnce(D, t) || editWiki(D, t) || (t.dataset.goal && editGoal(D, t))) {
@@ -222,6 +227,7 @@
 
   document.addEventListener("change", (e) => {
     const t = e.target;
+    if (!D) return void editWriter(who, t); // 시작 화면
     if (t.dataset.to) {
       const s = D.steps[+t.dataset.to];
       const j = s.to.indexOf(t.value);
@@ -254,7 +260,12 @@
     const a = t.dataset.act;
     // 시작 화면의 버튼 — 초안이 아직 없다(D 가 없다)
     if (a === "blank") return startBlank();
-    if (a === "preset") return startPreset(PRESETS[+t.dataset.i]);
+    if (a === "preset") {
+      const p = PRESETS[+t.dataset.i];
+      return begin(p.name, p.flow);
+    }
+    if (a === "write-flow") return writeFlow();
+    if (a === "stop-flow") return asking.abort();
     if (a === "delete-preset") {
       const r = await fetch("/api/presets/" + encodeURIComponent(PRESETS[+t.dataset.i].name), {
         method: "DELETE",
@@ -358,6 +369,8 @@
     }
     $root.inert = false;
     if (!why) {
+      note = "";
+      who = null;
       saved = { check: null, picture: "" };
       await showPresets();
       return;
@@ -388,12 +401,18 @@
       render();
       if (fresh) saveNow();
     } else {
-      await showPresets(); // 초안이 없다 — 무엇에서 시작할지 고른다(Blank 또는 프리셋)
+      await showPresets(); // 초안이 없다 — 무엇에서 시작할지 고른다(글, Blank, 프리셋)
     }
   }
 
   // ── 시작 화면 (v1.60.0) — 초안이 없을 때만. 프리셋은 초안의 시작값이다: 고르면 초안에 복사되고, 그 뒤로는 관계가 없다.
   let PRESETS = [];
+  // 글로 시작하기 (v1.84.0) — 흐름이 할 일을 적으면 모델이 초안을 쓴다(POST /api/write-flow). 답은 프리셋의 모양이고, 프리셋처럼 초안이 된다
+  let words = ""; // 적은 글 — 쓰지 못해도 남는다
+  let who = null; // 쓰는 모델 — 초안의 writer 로 이어진다
+  let asking = null; // 쓰는 동안의 AbortController — 끊으면 보드가 그 런을 끝낸다
+  let refused = ""; // 쓰지 못한 까닭의 한 문장
+  let note = ""; // 모델이 쓴 초안의 맨 위 한 줄 — 저장하지 않는다
   // 감사가 쓴 프리셋의 보고 글과 단계마다의 까닭 — 모델이 쓴 글이라 글자 그대로 보인다
   function auditReport(p) {
     const why = Object.entries(p.why).map(([step, text]) => `${step}: ${text}`);
@@ -407,9 +426,40 @@
     );
   }
   async function showPresets() {
+    who = who || { ...window.FlowPick.def(), thinking: "off" };
     PRESETS = await fetch("/api/presets")
       .then((r) => (r.ok ? r.json() : []))
       .catch(() => []);
+    drawStart();
+  }
+  async function writeFlow() {
+    const mine = (asking = new AbortController());
+    const by = who.model;
+    refused = "";
+    drawStart();
+    let got = null;
+    try {
+      const r = await fetch("/api/write-flow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: words, writer: who }),
+        signal: mine.signal,
+      });
+      const b = await r.json().catch(() => ({}));
+      if (r.ok) got = b;
+      else refused = String(b.detail || "HTTP " + r.status);
+    } catch (e) {
+      if (!mine.signal.aborted) refused = String(e);
+    }
+    if (asking !== mine) return; // 그 사이 다른 것으로 시작했다
+    asking = null;
+    if (!got) return drawStart();
+    note = got.preset
+      ? `The preset ${got.preset} does this. The draft starts from it: its prompts are already tested.`
+      : `Written from your words by ${by}. Check the steps and where each sends the task. Each step holds one or two lines: write its prompt with "Write the prompt from this", or write it yourself.`;
+    begin(got.preset || "", got.flow);
+  }
+  function drawStart() {
     const row = (p, i) =>
       `<div class="preset${p.problem ? " off" : ""}"><div class="what"><b>${esc(p.name)}` +
       (p.yours ? ' <span class="mute">· yours</span>' : "") +
@@ -422,30 +472,47 @@
       (p.yours ? `<button data-act="delete-preset" data-i="${i}">Delete</button>` : "") +
       "</div>";
     $root.innerHTML =
-      '<div class="bar"><h1>New flow</h1></div><section><h2>Start from</h2>' +
+      '<div class="bar"><h1>New flow</h1></div><section><h2>Describe the flow</h2>' +
+      `<textarea data-words aria-label="Describe the flow" placeholder="What should the flow do? For example: research a topic with three models and keep the best result, write it up, check it, and I accept at the end.">${esc(words)}</textarea>` +
+      `<div class="fields">${writerPicker(who, "Written by")}</div><div class="btns" style="margin-top:8px">` +
+      (asking
+        ? '<button data-act="stop-flow">Stop</button><span class="mute">Writing the flow…</span>'
+        : '<button class="primary" data-act="write-flow">Write the flow</button>') +
+      `<span class="err">${esc(refused)}</span></div>` +
+      '<p class="mute" style="font-size:13px">A model writes a draft: the steps, who does each and where each sends the task. You check it and change it before you create the flow.</p></section>' +
+      "<section><h2>Or start from</h2>" +
       '<div class="preset"><div class="what"><b>Blank</b><span>One model step and your step.</span></div>' +
       '<button data-act="blank">Start</button></div>' +
       PRESETS.map(row).join("") +
       '<span class="err" id="preset-err"></span></section>';
   }
 
+  // 시작 화면을 떠난다 — 쓰던 것은 그만둔다
+  function leave() {
+    if (asking) asking.abort();
+    asking = null;
+    words = refused = "";
+  }
+
   // 빈 초안 — 모델 단계 하나(보드 기본 서버·모델)와 사람 단계 하나
   function startBlank() {
-    D = { name: "", rules: "", writer: { ...window.FlowPick.def(), thinking: "off" }, steps: [] };
+    leave();
+    D = { name: "", rules: "", writer: who, steps: [] };
     newStep(0);
     D.steps.push(youStep());
     render();
     saveNow();
   }
 
-  // 프리셋에서 — 이름은 프리셋 이름, 모델 줄마다 보드의 기본 서버·모델(빈 초안의 첫 단계와 같은 규칙), 나머지는 그대로
-  function startPreset(p) {
+  // 프리셋 모양의 정의에서 — 모델 줄마다 보드의 기본 서버·모델(빈 초안의 첫 단계와 같은 규칙), 나머지는 그대로
+  function begin(name, flow) {
+    leave();
     const DEFAULT = window.FlowPick.def();
     D = {
-      name: p.name,
-      rules: p.flow.rules || "",
-      writer: { ...DEFAULT, thinking: "off" },
-      steps: p.flow.steps.map((s) =>
+      name,
+      rules: flow.rules || "",
+      writer: who,
+      steps: flow.steps.map((s) =>
         s.by === "human"
           ? { name: s.name, by: "human", models: [], to: s.to || [] }
           : {

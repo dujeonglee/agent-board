@@ -69,9 +69,9 @@ class Begin:
 
 
 def judge(text: str) -> tuple[str, str]:
-    """답 → (다음 일의 글, 까닭). 목표가 끝났으면 글이 "". 첫 `{` 부터 JSON 객체 하나를 읽는다."""
+    """답 → (다음 일의 글, 까닭). 목표가 끝났으면 글이 ""."""
     try:
-        raw, _end = json.JSONDecoder().raw_decode(text[text.index("{") :])
+        raw = json_file.first_object(text)
     except ValueError:
         raise Stuck("the answer is not a JSON object") from None
     task, why, done = raw.get("task", ""), raw.get("why"), raw.get("done", False)

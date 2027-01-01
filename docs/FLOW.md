@@ -472,7 +472,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 고칠 때마다 0.4 초 묶어 통째로 저장한다(`PUT /api/draft`). 검사의 한 문장과 그림은 저장의 답으로만 바뀐다 —
 검사는 `definition.problem` → "같은 이름의 흐름(폴더)이 있다" → 목표의 폴더와 브랜치(`folders.goal_problem`).
 
-- **시작 화면**: 초안이 없을 때만 `Start from` 아래에 `Blank`(모델 단계 하나와 사람 단계 하나)와 프리셋들(아래 "프리셋")이
+- **시작 화면**: 초안이 없을 때만 나온다. 맨 위는 `Describe the flow`(아래 "흐름의 자동 작성"), 그다음 `Or start from` 아래에 `Blank`(모델 단계 하나와 사람 단계 하나)와 프리셋들(아래 "프리셋")이
   선다. 하나를 고르면 초안이 만들어져 저장되고(`PUT /api/draft`) 편집 화면으로 넘어간다. 초안이 이미 있으면 곧바로
   편집 화면이다 — 초안을 프리셋으로 덮어쓰는 길은 없다. 다시 고르려면 편집 화면 맨 아래의 `Discard`: 화면 안에서 한 번
   묻고(`Discard the draft`·`Keep editing`), 버리면 곧바로 시작 화면이다(보드 목록의 `Discard` 와 같은 요청).
@@ -492,7 +492,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 고른다 — 흐름의 정의가 아니다: 새 흐름 화면은 초안의 `writer` 에만 두고(판정이 보지 않고, Create 가 옮기지 않는다), Modify 는 어디에도 저장하지 않아 열 때마다 기본이다.
 `Undo` 는 누르기 전의 글로 한 번 되돌린다. 요청은 `POST /api/write-text` 하나이고, 화면이 고치는 중인 정의를 통째로 보낸다 — 보드는 아무것도 저장하지 않는다.
 
-- 묻는 법: 위 "옆 실행" 한 번 — 5 턴, 300 초. 읽을 것은 주지 않는다.
+- 묻는 법: 위 "옆 실행" 한 번 — 5 턴, 300 초. 읽을 것은 주지 않는다. 화면을 떠나면(탭을 닫거나 다른 화면으로) 보드가 그 런을 끝낸다(v1.84.0).
 - 답은 모델이 쓴 `prompt.md`(목표면 `goal.md`)다. 없거나 비면 칸은 그대로 두고 한 문장 `The model gave no prompt: <까닭>.`(목표면 `no goal`)
 - 목표의 질의는 `flow/write_goal.md` 를 채운 것: 흐름 이름, 모든 단계, 일이 시작하는 곳, wiki 의 이름, 사용자의 글.
 - 프롬프트의 질의는 `flow/write_prompt.md` 를 채운 것: 흐름 이름, 모든 단계(이름·누가·갈 곳), 이 단계와 갈 곳, `rules`, 사용자의 글,
@@ -500,13 +500,28 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
   곳마다 "언제 그곳으로" 의 기준을 요구하고, 사용자의 글은 예시가 아니라 지시로 옮기게 하며, 지어낸 자리표시자·명령을 금한다.
   답은 프롬프트 글만.
 
+### 흐름의 자동 작성
+
+시작 화면의 `Describe the flow`(v1.84.0): 흐름이 할 일을 적고 `Write the flow` 를 누르면 `Written by` 의 모델이 단계들을 짜거나 맞는 프리셋을 고른다. 그것이 초안의 시작값이 되고,
+그 뒤는 보통의 초안이다 — 흐름을 만들거나 시작하지 않는다. 그 모델은 초안의 `Prompt writer` 로 이어진다. 초안 맨 위에 무엇에서 왔는지 한 줄이 뜬다(저장하지 않아 다시 열면 없다).
+
+- 요청 `POST /api/write-flow {text, writer}` → `{preset, flow}`. `preset` 은 고른 프리셋의 이름(새로 짰으면 null), `flow` 는 프리셋의 모양이다 — 화면은 프리셋을 고른 때와 같은 길로 초안을 만든다.
+- 질의는 `flow/write_flow.md` 를 채운 것: 사람의 글, 고를 수 있는 프리셋의 `description`, 단계마다 `does` 가 있는 프리셋의 구조. 프리셋 부분은 프리셋 파일에서 만든다. `description` 이 없거나
+  문제가 있는 프리셋은 들지 않는다.
+- 답은 모델이 쓴 `flow.json`: `{"preset": 이름}`, 또는 `{rules, steps}` — 단계마다 `name`·`by`·`to`·`does`·`models`(관점 `angle` 만)·`ends`. `does` 는 프롬프트 칸에 들어가고(`Write the prompt from this` 의
+  입력인 한두 줄), 모델 줄은 보드의 기본 서버·기본 모델에 사고는 꺼짐, 도구는 새 단계처럼 `ask` 를 끈다.
+- 판정은 `definition.preset_problem` 그대로. 걸리거나 JSON 이 아니거나 보이지 않은 프리셋이면 까닭과 앞 답을 붙여 **한 번** 다시 묻고, 또 걸리면 409 `The model gave no flow: <까닭>` 이다.
+- 묻는 법은 옆 실행이고 한 번에 5 턴, 300 초. `Stop` 은 요청을 끊고, 보드는 끊긴 요청의 런을 끝낸다. 쓰는 동안 `Blank` 나 프리셋을 골라도, 화면을 떠나도 그렇다.
+
 ## 프리셋
 
 **프리셋은 초안의 시작값이다. 고르면 초안에 복사되고, 그 뒤로 프리셋과 흐름은 아무 관계가 없다.**
 
-- 모양: `flow.json` 과 같되 `name`·`auditor`·`at_once`·`wiki`·`tidy`·`goal` 이 없고 `models` 의 줄마다 `endpoint`·`model` 이 없다(컴퓨터마다 다르다). `description` 한 줄과
-  감사가 쓴 `audit`·단계의 `why`(시작 화면의 `Audit report` 를 펴면 보인다)는 고르는 화면에만 쓰이고 초안으로 옮기지 않는다. **파일 이름(확장자 뺀 것)이 프리셋의 이름**이고 흐름 이름의 시작값이다.
+- 모양: `flow.json` 과 같되 `name`·`auditor`·`at_once`·`wiki`·`tidy`·`goal` 이 없고 `models` 의 줄마다 `endpoint`·`model` 이 없다(컴퓨터마다 다르다). `description`,
+  감사가 쓴 `audit`·단계의 `why`(시작 화면의 `Audit report` 를 펴면 보인다), 단계의 `does` 는 프리셋에만 있고 초안으로 옮기지 않는다. **파일 이름(확장자 뺀 것)이 프리셋의 이름**이고 흐름 이름의 시작값이다.
   변수·치환은 없다.
+- 명세(v1.84.0): `description` 은 그 프리셋을 고를지 정하는 글이다. 딸려 오는 것은 네 줄이다 — 용도 한 문장, `Use when:`, `Not for:`, `Needs:`. `does` 는 모델 단계가 하는 일 한 줄이다. 시작 화면의 사람은
+  `description` 을, 흐름을 쓰는 모델은 둘을 읽는다. 저장한 흐름과 감사가 쓴 프리셋에는 `does` 가 없고, 저장한 흐름에는 `description` 도 없다.
 - 폴더 둘: 딸려 오는 것 `agent_board/flow/presets/`(`sw-improve`, 그리고 git 저장소 하나의 wiki 를 쌓고 고치는 `wiki-builder` — 모델이 건을 닫는다. 프리셋은 `wiki` 를 담지 않으므로 고른 뒤 `Wiki` 칸에 이름을 적는다), 사용자의 것 `flows/.presets/`(`Save as preset` 과 감사가 쓴다). 같은 이름이면
   사용자의 것만 보이고, 그것을 지우면 딸려 온 것이 다시 보인다.
 - 판정: 이름을 파일 이름으로, 모델 줄마다 서버·모델을 자리 채움 값으로 넣은 뒤 `definition.problem` 그대로. 문제가 있으면

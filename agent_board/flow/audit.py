@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections import Counter
 from collections.abc import Callable
@@ -93,9 +92,9 @@ def query(previous: bool) -> str:
 
 
 def judge(name: str, text: str) -> tuple[dict, None] | tuple[None, str]:
-    """답 → (쓸 프리셋, None) 또는 (None, 까닭). 첫 `{` 부터 JSON 객체 하나를 읽는다 — 뒤에 붙은 글은 답이 아니다."""
+    """답 → (쓸 프리셋, None) 또는 (None, 까닭)."""
     try:
-        raw, _end = json.JSONDecoder().raw_decode(text[text.index("{") :])
+        raw = json_file.first_object(text)
     except ValueError:
         return None, "the answer is not a JSON object"
     steps = raw.get("steps")

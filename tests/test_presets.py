@@ -261,3 +261,18 @@ def test_a_preset_keeps_how_a_step_ends(tmp_path):
     assert row["problem"] is None
     first = row["flow"]["steps"][0]
     assert (first["ends"], first["rounds"]) == ("vote", 4)
+
+
+# ── 명세 (v1.84.0) ──
+
+
+def test_the_boards_presets_say_when_to_use_them_and_what_each_step_does(tmp_path):
+    for p in _by_name(tmp_path).values():
+        what, *rest = p["description"].splitlines()
+        assert what and [line.split(":")[0] for line in rest] == [
+            "Use when",
+            "Not for",
+            "Needs",
+        ]
+        for s in p["flow"]["steps"]:
+            assert ("does" in s) == (s["by"] == "model")

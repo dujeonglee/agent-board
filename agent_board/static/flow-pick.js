@@ -216,9 +216,9 @@ window.FlowPick = (function () {
 
   // ── 써 주기 ── 사람이 한두 줄로 적은 글을 `Prompt writer` 가 다 쓴 글로(POST /api/write-text). 모델 단계의 프롬프트와 목표에 있다.
   // 쓰는 모델은 흐름의 것이 아니다 — 새 흐름 화면은 초안에, 고치기 화면은 그 화면에만 둔다
-  function writerPicker(w) {
+  function writerPicker(w, label = "Prompt writer") {
     return (
-      '<label>Prompt writer<span style="display:flex;gap:6px;align-items:center">' +
+      `<label>${label}<span style="display:flex;gap:6px;align-items:center">` +
       `<select data-writer style="width:auto;flex:1 1 200px;min-width:0">${options(w)}</select>` +
       `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-writer-think${w.thinking === "on" ? " checked" : ""}>Thinking</span>` +
       "</span></label>"
