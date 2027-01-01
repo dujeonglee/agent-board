@@ -164,11 +164,11 @@ def test_rules_given_as_a_list_are_a_line_each(client, answers) -> None:  # noqa
     assert rules == "Do not change code.\nWrite in Korean."
 
 
-def test_does_given_as_a_list(client, answers) -> None:  # noqa: F811
+def test_does_given_as_a_list_is_a_line_each(client, answers) -> None:  # noqa: F811
     write = step("write", "you", does=["Read it.", "Write it."])
     answers({"steps": [write, YOU]})
     prompt = ask(client).json()["flow"]["steps"][0]["prompt"]
-    assert prompt == "['Read it.', 'Write it.']"
+    assert prompt == "Read it.\nWrite it."
 
 
 def test_a_chosen_preset_comes_as_it_is(client, answers) -> None:  # noqa: F811

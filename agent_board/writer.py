@@ -192,6 +192,13 @@ def flow_query(text: str, offered: list[dict]) -> str:
     )
 
 
+def _text(said) -> str:
+    """답의 글 하나 — 모델이 목록으로 썼으면 항목마다 한 줄."""
+    if isinstance(said, list):
+        return "\n".join(str(x) for x in said)
+    return str(said or "")
+
+
 def _step(step):
     """답의 단계 하나를 프리셋의 모양으로 — 그 모양이 아니면 그대로(판정이 말한다)."""
     if not isinstance(step, dict):
@@ -211,7 +218,7 @@ def _step(step):
         if step.get("ends"):
             out["ends"] = step["ends"]
         out[TOOLS_OFF] = [*NEW_STEP_OFF]
-        out["prompt"] = str(step.get("does") or "")
+        out["prompt"] = _text(step.get("does"))
     return out
 
 
@@ -227,11 +234,8 @@ def _judge(answer: str, offered: list[dict]) -> tuple[dict | None, str]:
             if p["name"] == raw["preset"]:
                 return {"preset": p["name"], "flow": p["flow"]}, ""
         return None, f"There is no preset named {raw['preset']}."
-    rules = raw.get("rules") or ""
-    if isinstance(rules, list):  # 규칙마다 한 줄
-        rules = "\n".join(str(r) for r in rules)
     flow = {
-        "rules": str(rules),
+        "rules": _text(raw.get("rules")),
         "steps": [_step(s) for s in steps] if isinstance(steps, list) else steps,
     }
     why = preset_problem("new", flow)
