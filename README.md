@@ -15,7 +15,7 @@
 ## 요구사항
 
 - Python 3.10 이상
-- PATH 에 `agent-cli` ≥ 10.197.0 (노브 `tools_off` — 그보다 낮으면 흐름의 방이 만들어지지 않는다. wiki, 흐름의 감사, `Write the prompt from this` 를 쓰려면 ≥ 10.198.1, 흐름이 쓴 wiki 의 이력을 남기려면 ≥ 10.199.0. 10.144.0 미만이면 어느 방도 뜨지 않는다.
+- PATH 에 `agent-cli` ≥ 10.197.0 (노브 `tools_off` — 그보다 낮으면 흐름의 방이 만들어지지 않는다. wiki, 흐름의 감사, `Write the prompt from this`·`Write the goal from this` 를 쓰려면 ≥ 10.198.1, 흐름이 쓴 wiki 의 이력을 남기려면 ≥ 10.199.0. 10.144.0 미만이면 어느 방도 뜨지 않는다.
   버전별 기능은 [REFERENCE](docs/REFERENCE.md#agent-cli-버전별-기능))
 - agent-cli 에 모델 서버가 하나 이상 저장돼 있고(`agent-cli setup` 또는 보드의 ⚙ admin), 그 서버의 모델 중
   dialect 가 정해진 것이 하나 이상. 서버별 설정은 agent-cli 와 함께 올린다
