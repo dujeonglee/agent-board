@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.84.0] - 2027-01-01
+
+> **흐름이 할 일을 글로 적으면 모델이 초안을 쓴다.** 새 흐름 화면의 `Describe the flow` 에 적고 `Write the flow` 를 누른다. 단계, 누가 하는지, 어디로 보내는지까지 쓰고, 맞는 프리셋이 있으면
+> 그 프리셋에서 시작한다. 흐름을 만들지는 않는다 — 초안을 보고 고친 뒤 `Create flow` 를 누르는 것은 사람이다.
+
+### Added
+
+- 새 흐름 화면의 `Describe the flow`. 쓰는 모델은 `Written by` 에서 고르고, 그 값이 초안의 `Prompt writer` 로 이어진다. 쓰는 동안 `Stop` 으로 멈춘다.
+- `POST /api/write-flow {text, writer}` → `{preset, flow}`. 못 하면 409 와 한 문장.
+- 프리셋의 단계에 `does`(그 단계가 하는 일 한 줄). 흐름을 쓰는 모델이 읽고, 흐름의 정의에는 들어가지 않는다.
+
+### Changed
+
+- 딸려 오는 프리셋 둘의 `description` 이 네 줄이 되었다: 용도, `Use when:`, `Not for:`, `Needs:`. 시작 화면에 줄마다 보인다.
+
+### 알아 둘 것
+
+- 모델이 쓴 단계의 프롬프트는 한두 줄이다. `Write the prompt from this` 로 다 쓰게 하거나 직접 쓴다.
+- 내 프리셋도 `description` 이 있으면 모델이 고를 수 있다. 흐름을 저장한 프리셋에는 `description` 이 없어 고르지 않는다. 그 이름이 딸려 오는 것과 같으면 딸려 오는 것도 가려진다.
+
 ## [1.83.0] - 2027-01-01
 
 > **끝까지 갈 수 없는 흐름은 만들 수도 돌릴 수도 없다.** 어느 단계도 보내지 않는 단계가 있거나(`No step sends the task to verify.`), 어느 단계에서 마지막 단계로 가는 길이 없으면
