@@ -36,13 +36,13 @@ from agent_board import (
     admin,
     drafts,
     flow_modify,
+    folders,
     instances,
     json_file,
     knobs_spec,
     models_registry,
     osdep,
     presets,
-    repo,
     session_schedules,
     sessions,
     side_run,
@@ -143,7 +143,6 @@ def gateway_banner(config: Config) -> str:
 
 
 # `/api/folder` 의 거절 — 커밋이 없으면 일이 시작할 곳이 없다
-NO_COMMIT = "The board could not find that repository's current commit. It may have no commits yet."
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
@@ -696,13 +695,14 @@ def create_app(
     @app.get("/api/draft")
     async def draft_get():
         """``{flow, check, picture}`` — 초안이 없으면 셋 다 null(화면이 빈 것을 만들어 저장한다)."""
-        return _draft_view(await asyncio.to_thread(drafts.load, config))
+        flow = await asyncio.to_thread(drafts.load, config)
+        return await asyncio.to_thread(_draft_view, flow)
 
     @app.put("/api/draft")
     async def draft_put(flow: dict):
         """통째로 저장 → ``{check, picture}``."""
         await asyncio.to_thread(drafts.save, config, flow)
-        view = _draft_view(flow)
+        view = await asyncio.to_thread(_draft_view, flow)
         return {"check": view["check"], "picture": view["picture"]}
 
     @app.delete("/api/draft")
@@ -1300,21 +1300,11 @@ def create_app(
 
     @app.get("/api/folder")
     async def folder_verdict(path: str):
-        """이 컴퓨터의 폴더 → ``{path, repo}``. ``repo`` 는 git 저장소면 ``{branch, commit, branches}``(지금 checkout 한 브랜치 — 없으면
-        "" — 와 그 커밋, 로컬 브랜치의 이름들), 아니면 null. 못 쓰는 폴더거나 커밋을 읽지 못하는 저장소면 409 와 그 문장."""
-        own = [config.data_dir, config.workspaces_root]
+        """이 컴퓨터의 폴더 → ``{path, repo}``(`folders.look`). 못 쓰는 폴더면 409 와 그 문장."""
         try:
-            folder = await asyncio.to_thread(clone_mod.folder_at, path, own)
+            return await asyncio.to_thread(folders.look, config, path)
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
-        shared = None
-        if (folder / ".git").is_dir():
-            head = repo.head(folder)
-            if head is None:
-                raise HTTPException(status_code=409, detail=NO_COMMIT)
-            names = repo.branches(folder)
-            shared = {"branch": head[0], "commit": head[1], "branches": names}
-        return {"path": str(folder), "repo": shared}
 
     @app.post("/api/posts")
     async def create_post(body: NewPost):

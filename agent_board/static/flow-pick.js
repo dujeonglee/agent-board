@@ -361,8 +361,9 @@ window.FlowPick = (function () {
       pick.innerHTML = rows.map(([value, text, chosen]) => `<option value="${esc(value)}"${chosen ? " selected" : ""}>${esc(text)}</option>`).join("") || "<option></option>";
     }
 
-    // 고른 브랜치의 한 줄
+    // 본 폴더와 고른 브랜치의 한 줄
     function said() {
+      if (!got.repo) return say("A folder. The flow works in its own copy of its files, kept in git; this folder is not changed.");
       const branch = el("branch").value;
       if (branch && !got.repo.branches.includes(branch)) return say(`The branch ${branch} is not in ${got.path} now. Choose another.`, true);
       const from = branch ? `on ${branch}` : `at ${got.repo.commit.slice(0, 7)}`;
@@ -392,14 +393,15 @@ window.FlowPick = (function () {
       if (mine !== turn) return;
       const found = await ask(path);
       if (mine !== turn || !el("line")) return;
-      const repo = found.repo;
-      if (!repo) fill([]);
-      if (typeof found === "string") return say(found, true);
-      if (!repo) return say("A folder. The flow works in its own copy of its files, kept in git; this folder is not changed.");
+      if (typeof found === "string") {
+        fill([]);
+        return say(found, true);
+      }
       got = found;
-      const chosen = want || repo.branch;
-      const rows = repo.branches.map((b) => [b, b === repo.branch ? `${b} (checked out)` : b, b === chosen]);
-      if (!repo.branch) rows.unshift(["", `${repo.commit.slice(0, 7)} (checked out)`, !chosen]);
+      const repo = found.repo;
+      const chosen = repo ? want || repo.branch : "";
+      const rows = repo ? repo.branches.map((b) => [b, b === repo.branch ? `${b} (checked out)` : b, b === chosen]) : [];
+      if (repo && !repo.branch) rows.unshift(["", `${repo.commit.slice(0, 7)} (checked out)`, !chosen]);
       if (chosen && !repo.branches.includes(chosen)) rows.unshift([chosen, `${chosen} (not there now)`, true]);
       fill(rows);
       said();

@@ -148,7 +148,7 @@ def branch(flow: str, n: int, step: str, entrant: str, nth: int = 1) -> str:
 
 def base(ledger: Ledger, flow: str, n: int) -> str:
     """건 ``n`` 이 처음 갈라져 나온, 사람의 폴더의 브랜치 — 앞 일의 결과에서 시작했으면 그 일이 시작한 곳을 따라 올라간다. 사람의
-    폴더에서는 방의 이름을 가진 브랜치를 고를 수 없어(:func:`copies.look`) 둘이 섞이지 않는다."""
+    폴더에서는 방의 이름을 가진 브랜치를 고를 수 없어(:func:`folders.start`) 둘이 섞이지 않는다."""
     branch = ledger.repo(n)["branch"]
     while found := re.match(rf"{re.escape(rooms_prefix(flow))}(\d+)-", branch):
         before = ledger.repo(int(found[1]))

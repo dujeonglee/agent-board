@@ -113,6 +113,42 @@ def test_modify_says_the_branch_of_the_goal(board, browser, tmp_path):
     assert _wait(lambda: _flow(board)["goal"] == {**here, "branch": "develop"})
 
 
+def test_a_folder_that_cannot_be_used_is_not_saved(board, browser, tmp_path):
+    folder = made((tmp_path / "project").resolve())
+    commit(folder, "a.txt")
+    gone = f"The branch develop is not in {folder} now. Choose another."
+    _setup(board)
+    flow = board.cfg.flows_root / "t" / "flow.json"
+    had = {**FLOW, "goal": {**GOAL, "folder": str(folder), "branch": "develop"}}
+    flow.write_text(json.dumps(had))
+    page = _open_modify(board, browser)
+    assert _wait(lambda: page.inner_text(SAID) == gone)
+    page.fill(TEXT, "Every page is short.")
+    page.click("button[data-act='review']")
+    assert _wait(lambda: page.inner_text("#err") == gone)
+    assert _flow(board) == had
+    page.select_option(BRANCH, "main")
+    page.click("button[data-act='review']")
+    page.wait_for_selector("button[data-act='save']", timeout=8000)
+
+
+def test_a_folder_that_is_no_repository_any_more_has_no_branch(
+    board, browser, tmp_path
+):
+    folder = (tmp_path / "project").resolve()
+    folder.mkdir()
+    _setup(board)
+    flow = board.cfg.flows_root / "t" / "flow.json"
+    goal = {**GOAL, "folder": str(folder)}
+    flow.write_text(json.dumps({**FLOW, "goal": {**goal, "branch": "main"}}))
+    page = _open_modify(board, browser)
+    assert _wait(lambda: page.inner_text(SAID) == FOLDER_SAID)
+    page.click("button[data-act='review']")
+    page.wait_for_selector("button[data-act='save']", timeout=8000)
+    page.click("button[data-act='save']")
+    assert _wait(lambda: _flow(board)["goal"] == goal)
+
+
 ADDED = "goal added (home · m (thinking off), 2 per Start, starts from an empty room)"
 
 

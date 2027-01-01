@@ -18,11 +18,9 @@ import urllib.parse
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from string import Template
 
-from agent_board import osdep, repo
+from agent_board import folders, osdep, repo
 from agent_board.flow.dispatch import Refused, board
-from agent_board.flow.rounds import rooms_prefix
 
 REPOS = "repos"  # 흐름의 폴더 안, 사본들의 자리
 PART = ".part"  # 만드는 중인 사본의 이름 끝
@@ -44,30 +42,17 @@ OURS = {
 LOCK = threading.Lock()
 
 
-# 사람이 고른 브랜치의 거절. 방의 이름이면 가져오기가 사본에 있는 그 방의 커밋을 덮어쓴다
-TAKEN = Template(
-    "The branch $branch is a name this flow's rooms need. Choose another branch."
-)
-GONE = Template("The branch $branch is not in $folder now. Choose another.")
-
-
 def look(
     board_url: str, flow: str, folder: str, branch: str = ""
 ) -> tuple[Path, tuple[str, str] | None]:
-    """사람이 적은 폴더와 고른 브랜치(없으면 지금 checkout 한 것) → (원본, :func:`bring` 에 줄 ``now``). 폴더의 판정은 보드의
-    것이다 — 못 쓰면 `Refused` 와 그 문장."""
+    """사람이 적은 폴더와 고른 브랜치(없으면 지금 checkout 한 것) → (원본, :func:`bring` 에 줄 ``now``). 판정은 `folders` 의
+    것이고, 폴더는 보드에 묻는다 — 못 쓰면 `Refused` 와 그 문장."""
     ask = "/api/folder?" + urllib.parse.urlencode({"path": folder})
     found = board(board_url, "GET", ask)
-    source, head = Path(found["path"]), found["repo"]
-    if branch and branch not in (head["branches"] if head else []):
-        raise Refused(GONE.substitute(branch=branch, folder=source))
-    if head is None:
-        return source, None
-    branch = branch or head["branch"]
-    # `flow` 라는 브랜치가 있으면 git 은 `flow/…` 를 만들지 못한다
-    if branch == "flow" or branch.startswith(rooms_prefix(flow)):
-        raise Refused(TAKEN.substitute(branch=branch))
-    return source, (branch, head["commit"])
+    try:
+        return folders.start(flow, found, branch)
+    except ValueError as e:
+        raise Refused(str(e)) from None
 
 
 @contextmanager

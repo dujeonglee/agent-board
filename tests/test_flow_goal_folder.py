@@ -9,6 +9,8 @@ import pytest
 from test_flow_modify import FLOW, ORIGIN, _on_disk, bench, board  # noqa: F401
 from test_repo import commit, git, made
 
+from agent_board.folders import NO_COMMIT
+
 MODEL = {"endpoint": "local", "model": "m", "thinking": "off"}
 
 
@@ -36,26 +38,39 @@ def save(c, flow: dict):
     return c.post("/f/t/modify", json=flow, headers=ORIGIN)
 
 
-def starts(project: Path) -> list[dict]:
-    """쓸 수 없는 폴더와 브랜치."""
-    here = str(project)
-    plain = project.with_name("plain")
+def starts(project: Path) -> list[tuple[dict, str]]:
+    """쓸 수 없는 폴더와 브랜치, 그 까닭 — 새 일의 거절과 같은 문장이다."""
+    here, plain = str(project), project.with_name("plain")
     plain.mkdir()
+    gone = "The branch {} is not in {} now. Choose another."
     return [
-        {"folder": here + "x"},
-        {"folder": str(made(project.with_name("new")))},  # 커밋이 없다
-        {"folder": here, "branch": "gone"},
-        {"folder": str(plain), "branch": "main"},
+        ({"folder": here + "x"}, f"There is no folder at {here}x."),
+        ({"folder": str(made(project.with_name("new")))}, NO_COMMIT),
+        ({"folder": here, "branch": "gone"}, gone.format("gone", here)),
+        ({"folder": str(plain), "branch": "main"}, gone.format("main", plain)),
     ]
 
 
 def test_a_goal_whose_folder_cannot_be_used(board, bench, project) -> None:  # noqa: F811
-    c = board[2]
-    for i, start in enumerate(starts(project)):
-        check, made_it = create(c, with_goal(f"f{i}", **start))
-        assert check is None and made_it.status_code == 200
+    cfg, _store, c = board
+    before = _on_disk(bench)
+    for start, said in starts(project):
+        check, made_it = create(c, with_goal("new", **start))
+        assert check == said
+        assert (made_it.status_code, made_it.json()["detail"]) == (409, said)
         got = save(c, with_goal("t", **start))
-        assert got.status_code == 200, got.text
+        assert (got.status_code, got.json()["detail"]) == (409, said)
+        seen = c.post("/api/flows/t/preview", json=with_goal("t", **start)).json()
+        assert seen["problem"] == said
+    assert _on_disk(bench) == before and not (cfg.flows_root / "new").exists()
+
+
+def test_a_branch_the_rooms_of_this_flow_need(board, bench, project) -> None:  # noqa: F811
+    c = board[2]
+    start = {"folder": str(project), "branch": "flow/t-9-write-A"}
+    said = "The branch flow/t-9-write-A is a name this flow's rooms need. Choose another branch."
+    assert save(c, with_goal("t", **start)).json()["detail"] == said
+    assert create(c, with_goal("new", **start))[1].status_code == 200  # 남의 방의 이름
 
 
 @pytest.mark.parametrize("branch", [None, "main"])
