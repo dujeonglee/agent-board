@@ -18,9 +18,11 @@ import urllib.parse
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from string import Template
 
 from agent_board import osdep, repo
 from agent_board.flow.dispatch import Refused, board
+from agent_board.flow.rounds import rooms_prefix
 
 REPOS = "repos"  # 흐름의 폴더 안, 사본들의 자리
 PART = ".part"  # 만드는 중인 사본의 이름 끝
@@ -42,14 +44,32 @@ OURS = {
 LOCK = threading.Lock()
 
 
-def look(board_url: str, folder: str) -> tuple[Path, tuple[str, str] | None]:
-    """사람이 적은 폴더 → (원본, :func:`bring` 에 줄 지금의 (브랜치, 커밋)). 판정은 보드의 것이다 — 못 쓰면 `Refused` 와 그 문장."""
+# 사람이 고른 브랜치의 거절. 방의 이름이면 가져오기가 사본에 있는 그 방의 커밋을 덮어쓴다
+TAKEN = Template(
+    "The branch $branch is a name this flow's rooms need. Choose another branch."
+)
+GONE = Template("The branch $branch is not in $folder now. Choose another.")
+
+
+def look(
+    board_url: str, flow: str, folder: str, branch: str = ""
+) -> tuple[Path, tuple[str, str] | None]:
+    """사람이 적은 폴더와 고른 브랜치(없으면 지금 checkout 한 것) → (원본, :func:`bring` 에 줄 ``now``). 폴더의 판정은 보드의
+    것이다 — 못 쓰면 `Refused` 와 그 문장."""
     ask = "/api/folder?" + urllib.parse.urlencode({"path": folder})
     found = board(board_url, "GET", ask)
     source, head = Path(found["path"]), found["repo"]
     if head and not head["commit"]:
         raise Refused(f"could not find the current commit of {source}")
-    return source, head and (head["branch"], head["commit"])
+    if branch and branch not in (head["branches"] if head else []):
+        raise Refused(GONE.substitute(branch=branch, folder=source))
+    if head is None:
+        return source, None
+    branch = branch or head["branch"]
+    # `flow` 라는 브랜치가 있으면 git 은 `flow/…` 를 만들지 못한다
+    if branch == "flow" or branch.startswith(rooms_prefix(flow)):
+        raise Refused(TAKEN.substitute(branch=branch))
+    return source, (branch, head["commit"])
 
 
 @contextmanager
@@ -75,7 +95,8 @@ def bring(
 ) -> tuple[Path, str, str]:
     """원본의 지금 모습을 사본에 가져온다 → (사본, 브랜치, 커밋). 못 하거나 ``stop`` 이 켜지면 ``OSError`` 와 까닭.
 
-    ``now`` 는 원본이 git 저장소면 지금의 (브랜치, 커밋) — 브랜치 없이 커밋을 checkout 했으면 브랜치는 "". 저장소가 아니면 None."""
+    ``now`` 는 :func:`look` 이 준 것 — 원본이 git 저장소면 (가져올 브랜치, checkout 한 커밋), 브랜치 없이 커밋을 checkout 했으면
+    브랜치는 "". 저장소가 아니면 None."""
     with _alone(stop):
         return _bring(place(flow_dir, source), source, now, stop)
 
@@ -103,11 +124,12 @@ def _bring(
 def _fetch(
     at: Path, source: Path, branch: str, commit: str, new: bool, stop: threading.Event
 ) -> tuple[str, str]:
-    """git 저장소인 원본에서 지금 checkout 한 것을 ``at`` 의 같은 이름의 브랜치로. clone 은 사람의 git 설정으로 돈다 — `safe.directory`
+    """git 저장소인 원본의 ``branch``(없으면 checkout 한 커밋)를 ``at`` 의 같은 이름의 브랜치로. clone 은 사람의 git 설정으로 돈다 — `safe.directory`
     로 허락해 둔 저장소가 열려야 한다."""
     if new:
         # 첫 번은 clone — 같은 디스크면 파일을 잇기만 해서 `fetch` 보다 빠르다
         how = ("-q", "--no-checkout", "--template=", "--origin", "origin")
+        how += ("--branch", branch) if branch else ()
         repo.call(
             *("clone", *how, str(source), str(at)),
             cwd=at.parent,
@@ -116,10 +138,10 @@ def _fetch(
             stop=stop,
         )
         repo.run(at, "remote", "remove", "origin")
-    what = f"+HEAD:{repo.HEADS}{branch}" if branch else "HEAD"
+    what = f"+{repo.HEADS}{branch}:{repo.HEADS}{branch}" if branch else "HEAD"
     how = ("-q", "--force", "--update-head-ok")
     repo.run(at, "fetch", *how, str(source), what, seconds=COPY_S, stop=stop)
-    return branch, (branch and repo.commit_of(at, branch)) or commit
+    return branch, repo.commit_of(at, branch) if branch else commit
 
 
 def _files(at: Path, source: Path, new: bool, stop: threading.Event) -> tuple[str, str]:

@@ -58,6 +58,7 @@ from agent_board.flow.rounds import (
     PART,
     Round,
     Turn,
+    base,
     births,
     branch,
     files_at,
@@ -948,8 +949,9 @@ def cmd_view_case(_args) -> None:
     shared = repo_of(case["n"], events)
     if shared:
         folder = LEDGER.folder(case["n"])  # 저장소가 이 폴더의 사본이면
-        source = {"folder": folder} if folder else {}
-        view["repo"] = {**shared, **source, "branches": branches(case["n"], events)}
+        more = {"folder": folder} if folder else {}
+        more["base"] = base(LEDGER, NAME, case["n"])
+        view["repo"] = {**shared, **more, "branches": branches(case["n"], events)}
     ballots = [s for s in STEPS if s.get("ends") == VOTE]
     if ballots:
         found = [votes_of(s, state, events) for s in ballots]

@@ -82,6 +82,27 @@ def test_packed_branches_and_a_commit_after_packing(project: Path) -> None:
         assert repo.commit_of(project, name) is None
 
 
+def test_the_local_branches(project: Path) -> None:
+    """묶은 것, 묶은 뒤 지운 것, `/` 가 든 것, 다른 worktree 에서 쓰는 것."""
+    assert repo.branches(project) == []
+    commit(project, "a")
+    for name in ("develop", "feat/x/y", "old"):
+        git(project, "branch", name)
+    git(project, "tag", "-a", "-m", "x", "v1")
+    git(project, "pack-refs", "--all")
+    git(project, "branch", "loose")
+    git(project, "branch", "-D", "old")
+    git(project, "worktree", "add", "-q", str(project.parent / "wt"), "-b", "in-wt")
+    heads = project / ".git" / "refs" / "heads"
+    (heads / "main.lock").write_text("a" * 40)  # git 이 쓰는 중이다
+    (heads / "empty").write_text("")
+    want = ["develop", "feat/x/y", "in-wt", "loose", "main"]
+    assert repo.branches(project) == want
+    (heads / "empty").unlink()
+    listed = git(project, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+    assert listed.split() == want
+
+
 @pytest.mark.parametrize(
     "text", ["", "ref: refs/heads/", "ref: refs/heads/.invalid", "ref: x", "abc", "\0"]
 )

@@ -30,6 +30,8 @@ GOAL = {"text": "Every page is true.", "endpoint": "local", "model": "m"}
         ({"tasks": 0}, "The goal's tasks per Start is a whole number from 1."),
         ({"tasks": True}, "The goal's tasks per Start is a whole number from 1."),
         ({"folder": 3}, "The goal's folder is a path."),
+        ({"folder": "/x", "branch": "main"}, None),
+        ({"folder": "/x", "branch": 3}, "The goal's branch is a name."),
     ],
 )
 def test_what_a_goal_needs(change, said) -> None:

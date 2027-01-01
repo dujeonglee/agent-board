@@ -8,10 +8,11 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from agent_board.flow.definition import HUMAN, VOTE, entrants, from_party, limit
-from agent_board.flow.ledger import kind, picked
+from agent_board.flow.ledger import Ledger, kind, picked
 
 NOTE, PART, BALLOT = "note", "part", "vote"  # 건을 움직이지 않는 사건의 종류
 
@@ -135,9 +136,26 @@ def started_at(
     return files_at(order, [e for e in events if e["id"] <= born])
 
 
+def rooms_prefix(flow: str) -> str:
+    """이 흐름의 방의 브랜치는 모두 이것으로 시작한다."""
+    return f"flow/{flow}-"
+
+
 def branch(flow: str, n: int, step: str, entrant: str, nth: int = 1) -> str:
     """방의 브랜치 — ``nth`` 는 그 단계의 몇째 방인가. 둘째부터 끝에 붙는다."""
-    return f"flow/{flow}-{n}-{step}-{entrant}" + (f"-{nth}" if nth > 1 else "")
+    return f"{rooms_prefix(flow)}{n}-{step}-{entrant}" + (f"-{nth}" if nth > 1 else "")
+
+
+def base(ledger: Ledger, flow: str, n: int) -> str:
+    """건 ``n`` 이 처음 갈라져 나온, 사람의 폴더의 브랜치 — 앞 일의 결과에서 시작했으면 그 일이 시작한 곳을 따라 올라간다. 사람의
+    폴더에서는 방의 이름을 가진 브랜치를 고를 수 없어(:func:`copies.look`) 둘이 섞이지 않는다."""
+    branch = ledger.repo(n)["branch"]
+    while found := re.match(rf"{re.escape(rooms_prefix(flow))}(\d+)-", branch):
+        before = ledger.repo(int(found[1]))
+        if before is None:
+            break
+        branch = before["branch"]
+    return branch
 
 
 @dataclass

@@ -1,8 +1,8 @@
 """goal — 흐름의 목표(v1.80.0). 정의의 `goal` 이 있고 열린 일이 없으면, 목표의 모델이 기록을 읽고 다음 일을 쓴다.
 
 - 묻는 법은 옆 실행(`side_run.run`) 하나다. 답은 `{"task", "why"}`(다음 일)이거나 `{"done": true, "why"}`(끝)다.
-- 그 일은 목표가 만든 일 가운데 결과를 남기고 닫힌 가장 최근 것의 결과에서 시작하고, 없으면 목표의 폴더에서 시작한다
-  (:meth:`Goal.begins`). 모델도 같은 자리를 읽는다. 폴더가 없는 목표면 빈 방이다.
+- 그 일은 목표의 폴더와 브랜치에서 시작한 목표의 일 가운데 결과를 남기고 닫힌 가장 최근 것의 결과에서 시작하고, 없으면 목표의 폴더에서
+  시작한다(:meth:`Goal.begins`). 모델도 같은 자리를 읽는다. 폴더가 없는 목표면 빈 방이다.
 - 멈춤은 `state/goal.json` 하나에 있고 Start 가 새로 쓴다(:meth:`Goal.begin`). `done` 은 끝났다는 까닭, `problem` 은 다음 일을 얻지 못한
   까닭 — 둘 중 하나가 있거나 `tasks` 건을 만들었으면 목표가 끝난 것이고, 흐름이 스스로 멈춘다(:meth:`Goal.over`). `from` 은 Start 때까지 목표가 만든 일의 수다: 이번에 만든 수는 장부에서 센다.
 - 도중에 끝낸 것은 아무것도 적지 않는다. 묻는 동안 사람이 일을 넣었으면 그 답은 버리고, 그 일이 닫힌 뒤 새 기록으로 다시 묻는다.
@@ -247,10 +247,10 @@ class Goal(After):
         }
 
     def begins(self, aim: dict) -> Begin:
-        """다음 일이 시작하는 자리 — 지금의 폴더에서 목표가 만든 일들의 결과를 새것부터 보고, 없으면 폴더의 지금 모습이다."""
+        """다음 일이 시작하는 자리 — 목표의 지금 폴더와 브랜치에서 시작한 목표의 일들의 결과를 새것부터 보고, 없으면 폴더의 지금 모습이다."""
         if not aim.get("folder"):
             return Begin()
-        source, now = self.look_at(aim["folder"])
+        source, now = self.look_at(aim)
         copy = copies.place(self.dir, source)
         with Ledger.reading(self.dir) as ledger:
             accepted = [
@@ -258,8 +258,12 @@ class Goal(After):
                 for n in ledger.goal_accepted()
                 if (ledger.repo(n) or {}).get("path") == str(copy)
             ]
+        chosen = now[0] if now else copies.BRANCH
         for n in accepted:
-            branch = self.result_branch(n)
+            task = self.repo_of(n)
+            branch = task["now"]
+            if task["base"] != chosen:
+                continue
             commit = branch and repo.commit_of(copy, branch)
             if commit:
                 break
@@ -272,21 +276,22 @@ class Goal(After):
             self.doing = WRITING
         return Begin((str(source), str(copy), branch, commit), copy, commit)
 
-    def look_at(self, folder: str) -> tuple[Path, tuple[str, str] | None]:
-        """목표의 폴더(:func:`copies.look`) — 못 쓰면 그 문장으로 멈춘다."""
+    def look_at(self, aim: dict) -> tuple[Path, tuple[str, str] | None]:
+        """목표의 폴더와 브랜치(:func:`copies.look`) — 못 쓰면 그 문장으로 멈춘다."""
         try:
-            return copies.look(self.board, folder)
+            branch = aim.get("branch", "")
+            return copies.look(self.board, self.dir.name, aim["folder"], branch)
         except Refused:
             raise
         except OSError:
             raise Stuck("the board is not reachable") from None
 
-    def result_branch(self, n: int) -> str | None:
-        """닫힌 건의 결과 브랜치 — 엔진이 사건에서 계산한다."""
+    def repo_of(self, n: int) -> dict:
+        """닫힌 건의 저장소 — 결과 브랜치(``now``)와 처음 갈라진 브랜치(``base``)는 엔진이 계산한다."""
         out = command(self.dir.name, "view-case", case=n)
         if out.returncode != 0:
             raise Stuck(out.stderr.strip().removeprefix("flow: "))
-        return json.loads(out.stdout)["repo"]["now"]
+        return json.loads(out.stdout)["repo"]
 
     def line(self, view: dict) -> str:
         """화면의 한 줄 — 도는 중인가, 끝났는가, 왜 멈췄는가, 몇 건을 만들었는가. 목표가 없으면 ""."""

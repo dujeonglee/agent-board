@@ -98,7 +98,8 @@ def test_a_new_task_writes_the_repository_and_the_commit(bench, project) -> None
     here = {"path": str(project), "branch": "main", "start": start}
     here |= {"at": None, "now": None}
     seen = bench.view_case(n)
-    assert {k: v for k, v in seen["repo"].items() if k != "branches"} == here
+    want = {**here, "base": "main"}
+    assert {k: v for k, v in seen["repo"].items() if k != "branches"} == want
     assert "files" not in seen and "repo" not in bench.view_case(plain)
     commit(project, "later.txt")  # 넣을 때의 커밋이다
     (case, other) = bench.view()["steps"][0]["cases"]

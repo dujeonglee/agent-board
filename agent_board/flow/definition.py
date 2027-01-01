@@ -21,7 +21,8 @@
 닫힐 때 그 wiki 를 정리한다(`tidy`).
 
 흐름의 `goal`(없어도 된다)은 사람이 적은 목표다 — `text`, 다음 일을 쓰는 모델 `endpoint`·`model`·`thinking`, Start 한 번에 만들 일의 수
-`tasks`(1 이상의 정수, 없으면 10), 첫 일이 시작할 폴더 `folder`(없으면 빈 방).
+`tasks`(1 이상의 정수, 없으면 10), 첫 일이 시작할 폴더 `folder`(없으면 빈 방)와,
+그것이 git 저장소면 그 브랜치 `branch`(없으면 그때 checkout 한 것).
 열린 일이 없으면 그 모델이 다음 일을 만들고, 끝나면 흐름이 멈춘다(`flow.goal`).
 
 프리셋(초안의 시작값)은 같은 모양에서 `name`·`auditor`·`at_once`·`wiki`·`tidy`·`goal` 과 모델 줄의 서버·모델을 뺀 것이다 — :func:`as_preset`,
@@ -158,6 +159,8 @@ def _goal_problem(goal) -> str | None:
     folder = goal.get("folder", "")
     if not isinstance(folder, str):
         return "The goal's folder is a path."
+    if not isinstance(goal.get("branch", ""), str):
+        return "The goal's branch is a name."
     return None
 
 

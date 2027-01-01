@@ -638,6 +638,39 @@ def test_without_a_result_it_starts_at_the_folder_as_it_is_now(
     assert "late.txt" in w.runs()[1]["files"]["files.txt"]
 
 
+def test_another_branch_starts_anew_and_the_first_goes_on(work, project) -> None:  # noqa: F811
+    """목표의 브랜치를 바꾸면 그 브랜치의 지금 모습에서, 되돌리면 그 브랜치의 마지막 결과에서 시작한다."""
+    git(project, "branch", "develop")
+    w = work(_shared(project))
+
+    def aim(branch: str) -> None:
+        (w.lab.dir / "state" / "started").unlink(missing_ok=True)
+        w.lab.write_flow(_flow(MINE, folder=str(project), branch=branch))
+        w.lab.inst.switch(True)
+
+    def at() -> tuple[str, str, str]:
+        here = w.task()["repo"]
+        return here["base"], here["branch"], here["start"]
+
+    one = _accepted(w, 1, w.task()["repo"], "b.txt")
+    assert at() == ("main", "flow/t-1-write-A", one)
+    two = _accepted(w, 2, w.lab.view_case(2)["repo"], "c.txt")
+    aim("develop")
+    there = git(project, "rev-parse", "develop")
+    assert at() == ("develop", "develop", there)
+    three = _accepted(w, 3, w.lab.view_case(3)["repo"], "d.txt")
+    assert at() == ("develop", "flow/t-3-write-A", three)
+    w.lab.human(4, "drop", note="No.")
+    aim("main")
+    assert at() == ("main", "flow/t-2-write-A", two)
+
+
+def test_a_branch_that_is_gone_stops_it(work, project) -> None:  # noqa: F811
+    w = work(_flow(MINE, folder=str(project), branch="develop"))
+    said = f"The branch develop is not in {project.resolve()} now. Choose another"
+    assert w.stuck() == said
+
+
 def test_another_folder_is_copied_anew(work, plain, tmp_path_factory) -> None:
     w = work(_shared(plain))
     here = w.task()["repo"]

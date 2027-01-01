@@ -1,7 +1,7 @@
 """이 컴퓨터의 git 저장소 — 읽기는 git 을 실행하지 않고 파일로만 한다(보드·엔진·흐름 화면이 함께 쓴다). 못 읽으면 None.
 git 을 실행하는 길은 :func:`call` 하나다: 닫힌 건의 빈 브랜치를 지울 때(:func:`drop_empty`), 커밋 하나의 파일을 다른 폴더에 풀 때(:func:`unpack`).
 
-읽는 것은 둘이다: 지금 checkout 한 브랜치와 커밋(:func:`head`), 어떤 브랜치가 있는가와 그 커밋(:func:`commit_of`).
+읽는 것은 셋이다: 지금 checkout 한 브랜치와 커밋(:func:`head`), 브랜치의 목록(:func:`branches`), 브랜치 하나의 커밋(:func:`commit_of`).
 커밋이 하나도 없는 저장소와 ref 를 `reftable` 형식으로 두는 저장소는 읽지 못한다."""
 
 from __future__ import annotations
@@ -45,6 +45,19 @@ def commit_of(folder: Path, branch: str) -> str | None:
         return loose
     rows = (row.split(" ", 1) for row in _read(git / "packed-refs").splitlines())
     return next((_hash(row[0]) for row in rows if row[1:] == [ref]), None)
+
+
+def branches(folder: Path) -> list[str]:
+    """로컬 브랜치의 이름들, 이름순 — 커밋을 읽을 수 있는 것만."""
+    git = folder / ".git"
+    heads = git / "refs" / "heads"
+    loose = {p.relative_to(heads).as_posix() for p in heads.rglob("*") if p.is_file()}
+    rows = (row.split(" ", 1) for row in _read(git / "packed-refs").splitlines())
+    packed = {r[1].removeprefix(HEADS) for r in rows if r[-1].startswith(HEADS)}
+    names = (
+        b for b in loose | packed if not b.endswith(".lock")
+    )  # git 이 쓰는 중인 것
+    return sorted(b for b in names if commit_of(folder, b))
 
 
 def head(folder: Path) -> tuple[str, str] | None:

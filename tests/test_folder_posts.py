@@ -128,7 +128,8 @@ def test_the_copy_is_what_was_counted_and_the_folder_stays(board, project) -> No
         "path": str(project.resolve()),
         "files": 3,
         "bytes": len("".join(names)),
-        "repo": {"branch": "", "commit": None},  # `.git/HEAD` 가 git 의 것이 아니다
+        # `.git/HEAD` 가 git 의 것이 아니다
+        "repo": {"branch": "", "commit": None, "branches": []},
     }
     r = _make(c, str(project))
     assert r.status_code == 200
@@ -154,7 +155,8 @@ def test_a_repository_says_its_branch_and_commit(board, project) -> None:
     (git / "refs" / "heads" / "main").write_text("a" * 40 + "\n")
     ask = {"path": str(project)}
     got = board[2].get("/api/folder", params=ask).json()
-    assert got["repo"] == {"branch": "main", "commit": "a" * 40}
+    want = {"branch": "main", "commit": "a" * 40, "branches": ["main"]}
+    assert got["repo"] == want
     osdep.remove_tree(git)
     assert board[2].get("/api/folder", params=ask).json()["repo"] is None
 
