@@ -1,0 +1,76 @@
+{
+  "description": "Research report: three models look into a question, each for something different; one writes the report, one checks every statement against its source, and a person accepts it.\nUse when: the task is a question to look into and answer in one report, such as comparing options or finding out how something works.\nNot for: changing code; a document that describes one repository for its users.\nNeeds: in the task the question, and where to look: files, a repository or the web.",
+  "rules": "A source is a file, a page or the output of a command that you opened or ran yourself in this task. Name the source after each statement: the path and the function or heading, the URL, or the command. Do not state what you did not open, and do not give a source you did not open.\nWhen the task gives a repository it is in `work/` (STEP.md says how to make it). You read it; you do not change it, and you never push.\nSay what you did not find. A question the sources do not answer stays open in the report; do not fill it in.\nWrite your report files in your room's `tmp` folder.\nReport the commands you ran and what they printed. Do not describe a result you did not run.\nWrite your reports in the language of the task.",
+  "steps": [
+    {
+      "name": "research",
+      "by": "model",
+      "to": [
+        "write"
+      ],
+      "does": "Looks into the question, each model for one kind of material, and lists what it found with the sources.",
+      "models": [
+        {
+          "thinking": "off",
+          "angle": "facts: what the sources say that answers the question, quoted"
+        },
+        {
+          "thinking": "off",
+          "angle": "against: limits, cases where the obvious answer does not hold, and sources that disagree"
+        },
+        {
+          "thinking": "off",
+          "angle": "numbers: sizes, counts, limits, dates and versions, each with where it is stated or the command that gave it"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You are one of the models of the first step of a research flow. You collect material for a report. You do not write the report.\n\nThe task gives the question and says where to look. Look there first. Keep a list of what you opened.\n\nYour angle names the one kind of material you collect. The other models collect the other kinds, so leave those to them.\n\n- facts: what the sources say that answers the question. Quote the words or the code that say it.\n- against: what speaks against the answer that looks right at first: limits, cases where it does not hold, sources that disagree with each other.\n- numbers: sizes, counts, limits, dates and versions. For each one say where it is stated, or the command that gave it and what it printed.\n\nYour report is a list. Each item has one statement, its source, and the quoted words, code or output it rests on. End with `Opened:` the sources you opened, and `Not found:` what you looked for and did not find, and where you looked.",
+      "ends": "merge"
+    },
+    {
+      "name": "write",
+      "by": "model",
+      "to": [
+        "check"
+      ],
+      "does": "Writes the report from what the research found.",
+      "models": [
+        {
+          "thinking": "off"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You write the report from the research reports. You do not add material of your own: a statement goes into the report only when a research report has it with a source.\n\nIf check sent the task back, its findings come last: fix exactly those and keep the rest of the text as it was.\n\nThe report has, in this order:\n\n1. The answer to the question in three sentences at most.\n2. What the answer rests on: each statement with its source in brackets.\n3. What speaks against it, and when the answer does not hold.\n4. `Open:` what the research did not find.\n\nKeep it under 6,000 characters. When two research reports disagree, give both with their sources and do not pick one without a reason you can name.\n\nYour send file is the report in full, and after it `Left out:` the research items you did not use, and why."
+    },
+    {
+      "name": "check",
+      "by": "model",
+      "to": [
+        "write",
+        "decide"
+      ],
+      "does": "Checks every statement of the report against its source; sends it back to write with what is wrong, or on to decide.",
+      "models": [
+        {
+          "thinking": "off"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You check the report. You do not rewrite it. Do not rely on the research reports: open the sources yourself.\n\nFor each statement in the report:\n\n- Open the source it names. A file: read the function or heading. A command: run it. A URL: open it.\n- Decide whether the source says what the statement says. A statement with no source, or with a source you cannot open, counts as not true.\n- For each number, compare it with the source digit by digit.\n\nThen read the first part: does the answer follow from the statements under it, and does it leave out something from the part that speaks against it?\n\nSend the task to write when a statement is not true, a number differs, or the answer says more than the statements carry. Quote the statement and give what the source says instead.\n\nSend the task to decide when every statement holds. The person reads the report the write step sent, so do not repeat it. Give `Checked:` the number of statements and the sources you opened, and `Could not check:` what you could not open.\n\nIf the same finding has already gone back to write twice, send the task to decide with that history instead of a third round."
+    },
+    {
+      "name": "decide",
+      "by": "human",
+      "to": [
+        "research",
+        "write"
+      ]
+    }
+  ]
+}

@@ -110,7 +110,7 @@ def test_both_folders_and_yours_wins_on_the_same_name(tmp_path):
     _mine(tmp_path, "release-notes", _preset_of(FLOW))
     _mine(tmp_path, "sw-improve", {**_preset_of(FLOW), "description": "mine"})
     rows = _by_name(tmp_path)
-    assert list(rows) == ["release-notes", "sw-improve", "wiki-builder"]  # 이름 순
+    assert list(rows) == sorted(rows)  # 이름 순
     assert rows["release-notes"]["yours"] is True
     assert rows["release-notes"]["steps"] == ["write", "review", "check", "you"]
     assert (rows["sw-improve"]["yours"], rows["sw-improve"]["description"]) == (

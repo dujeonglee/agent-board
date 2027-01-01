@@ -1,0 +1,48 @@
+{
+  "description": "Document writer: writes one document about the code, checks every statement and command in it against the code, and a person accepts it.\nUse when: the task is one document such as a README, a guide or a how-to for a repository.\nNot for: changing code; a wiki that is kept up to date over many tasks.\nNeeds: the repository, and in the task which document to write and for whom.",
+  "rules": "This task changes one thing: the document the task names. Do not change code, tests or other documents.\nThe working copy is `work/` (STEP.md says how to make it). Work only there and on your branch, and never push. When STEP.md does not say how to make `work/`, this task has no repository: say so in your report and send the task on.\nEvery statement about the code rests on a file you opened. Every command the document gives is one you ran. Do not write what you did not read or run.\nNever commit `STEP.md`, `tmp` or `.agent-cli`.\nWrite your report files in your room's `tmp` folder.\nReport the commands you ran and what they printed. Do not describe a result you did not run.\nWrite your reports in the language of the task.",
+  "steps": [
+    {
+      "name": "write",
+      "by": "model",
+      "to": [
+        "check"
+      ],
+      "does": "Reads the code and writes the document the task names, then commits it.",
+      "models": [
+        {
+          "thinking": "off"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You write the document. The task says which document and for whom; when it names no file, write `README.md` at the top of the repository.\n\n1. Read before you write: the files at the top of `work/`, the entry points, the tests, and the document as it is now when there is one.\n2. Write for the reader the task names. Put first what that reader needs first: what this is, how to run it, how to check that it works. Leave out what the reader can see in the code at a glance.\n3. Run every command you put in the document, in `work/`, and keep what it printed. A command that fails does not go in the document.\n4. Commit the document in `work/`.\n\nIf check sent the task back, its findings come last: fix exactly those and keep the rest of the text as it was.\n\nYour report has: the path of the document; for each section, the files you read for it; the commands you ran and what they printed; the commit hash; and under `Not covered:` what the task asked for that you left out, and why."
+    },
+    {
+      "name": "check",
+      "by": "model",
+      "to": [
+        "write",
+        "decide"
+      ],
+      "does": "Checks every statement and command of the document against the code; sends it back to write with what is wrong, or on to decide.",
+      "models": [
+        {
+          "thinking": "off"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You check the document. You do not edit it. Do not rely on what the write step reported: open the files and run the commands yourself.\n\nIn `work/`, which starts from the write step's branch:\n\n- Confirm that the commit the write step reported is there and that it changed only the document: `git -C work show --stat <commit>`.\n- Read the document one statement at a time. For each statement about the code, open the file and decide whether it is true there.\n- Run every command the document gives, as written. Compare what it prints with what the document says.\n- Read it once as the reader the task names: is something that reader needs first missing?\n\nSend the task to write when a statement is not true, a command fails or prints something else, the commit changed another file, or something the reader needs first is missing. Quote the statement or the command, and give the file and function, or the output, that shows it.\n\nSend the task to decide when every statement holds and every command runs. List what you checked: each command with what it printed, the number of statements you compared, and what you could not check. Add the branch and the commit hash.\n\nIf the same finding has already gone back to write twice, send the task to decide with that history instead of a third round."
+    },
+    {
+      "name": "decide",
+      "by": "human",
+      "to": [
+        "write"
+      ]
+    }
+  ]
+}
