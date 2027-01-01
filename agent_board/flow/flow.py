@@ -42,12 +42,12 @@ from agent_board.flow.definition import (
     MODEL,
     VOTE,
     WIKI,
+    broken,
     closes,
     destinations,
     entrants,
     limit,
     party,
-    problem,
 )
 from agent_board.flow.ledger import LEDGER_FILE, PICKED, Ledger, Moved, kind, picked
 from agent_board.flow.rounds import (
@@ -136,7 +136,7 @@ try:
     FLOW = json.loads((DIR / FLOW_FILE).read_text(encoding="utf-8"))
 except ValueError as e:
     die(f"{DIR / FLOW_FILE} is not JSON: {e}")
-_why = problem(FLOW)
+_why = broken(FLOW)
 if _why:
     die(f"{DIR / FLOW_FILE}: {_why}")
 STEPS = FLOW["steps"]

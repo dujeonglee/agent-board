@@ -30,7 +30,7 @@
 
 규칙 하나: 단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다 — `to` 가 비면 바로 아래 단계 하나. 마지막 단계는
 건을 닫는다: 사람이면 화면의 Accept, 모델이면 그 방의 `flow accept FILE`(:func:`closes`, 모델은 하나). 그 `to` 는 되돌릴 곳이고
-비면 없다.
+비면 없다. 첫 단계 말고는 보내는 단계가 있어야 하고, 어느 단계에서나 마지막 단계로 가는 길이 있어야 한다(:func:`problem`).
 """
 
 from __future__ import annotations
@@ -64,7 +64,29 @@ RESERVED = (HUMAN, CLOSED)  # 단계 이름으로 쓸 수 없다 — 사람의 �
 
 
 def problem(flow) -> str | None:
-    """정의가 맞지 않으면 빠진 것 한 문장(맞으면 None). 초안의 검사 줄·Create·엔진이 이 하나를 쓴다."""
+    """정의가 맞지 않으면 빠진 것 한 문장(맞으면 None) — 읽을 수 없는 정의(:func:`broken`), 그다음 끝까지 가지 못하는 길.
+    초안의 검사 줄·Create·Modify 의 저장·프리셋·배차 바퀴가 이 하나를 쓴다."""
+    return broken(flow) or _paths_problem(flow["steps"])
+
+
+def _paths_problem(steps: list[dict]) -> str | None:
+    """어느 단계도 보내지 않는 단계나, 마지막 단계로 가는 길이 없는 단계가 있으면 그 한 문장."""
+    goes = {s["name"]: destinations(steps, i) for i, s in enumerate(steps)}
+    sent = {to for places in goes.values() for to in places}
+    unsent = [name for name in list(goes)[1:] if name not in sent]
+    if unsent:
+        return f"No step sends the task to {', '.join(unsent)}."
+    done = {steps[-1]["name"]}  # 마지막 단계로 가는 길이 있는 단계
+    while more := {n for n in goes if n not in done and done.intersection(goes[n])}:
+        done |= more
+    stuck = [name for name in goes if name not in done]
+    if stuck:
+        return f"From {', '.join(stuck)} there is no way to the last step."
+    return None
+
+
+def broken(flow) -> str | None:
+    """엔진이 읽을 수 없는 정의면 그 한 문장. 엔진은 명령마다 이것만 본다 — 길이 잘못된 흐름도 화면이 열리고 건을 버릴 수 있어야 한다."""
     if not isinstance(flow, dict) or not isinstance(flow.get("steps"), list):
         return "The flow file is not a flow definition."
     name = flow.get("name")
