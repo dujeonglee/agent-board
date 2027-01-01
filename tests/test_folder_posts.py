@@ -8,14 +8,12 @@ from pathlib import Path
 
 import pytest
 from test_app import BOARD_URL, _client
+from test_repo import made
 
 from agent_board import clone, osdep
 
 ORIGIN = {"Origin": BOARD_URL}  # 브라우저의 요청 — 사람만 하는 쓰기에는 꼭 있어야 한다
-GIT = (
-    "That folder is a git worktree or submodule: its commits go to another repository, "
-    "so a copy would not be separate. Choose the repository's own folder."
-)
+GIT = "That folder is a git worktree or submodule. Choose the repository's own folder."
 
 
 @pytest.fixture
@@ -118,36 +116,6 @@ def test_a_folder_that_cannot_be_read(board, project) -> None:
 # ── 크기와 복사 ──
 
 
-def test_the_copy_is_what_was_counted_and_the_folder_stays(board, project) -> None:
-    cfg, store, c = board
-    before = sorted(p.relative_to(project) for p in project.rglob("*"))
-    size = c.get("/api/folder", params={"path": str(project)}).json()
-    names = ("a.txt", "src/b.txt", ".git/HEAD")
-    assert size == {
-        "name": "project",
-        "path": str(project.resolve()),
-        "files": 3,
-        "bytes": len("".join(names)),
-        # `.git/HEAD` 가 git 의 것이 아니다
-        "repo": {"branch": "", "commit": None, "branches": []},
-    }
-    r = _make(c, str(project))
-    assert r.status_code == 200
-    post_id = r.json()["post_id"]
-    job = _job(c, post_id)
-    assert (job["state"], job["files_done"], job["bytes_done"]) == (
-        *("done", size["files"]),
-        size["bytes"],
-    )
-    ws = cfg.workspace_for(post_id)
-    assert {n: (ws / n).read_text() for n in names} == {n: n for n in names}
-    assert not (ws / ".agent-cli").exists()  # 그 폴더의 대화는 이 글의 것이 아니다
-    assert os.readlink(ws / "link") == "a.txt"
-    assert sorted(p.relative_to(project) for p in project.rglob("*")) == before
-    post = store.get(post_id)
-    assert (post.topic, post.flow, post.session_id) == ("project", None, None)
-
-
 def test_a_repository_says_its_branch_and_commit(board, project) -> None:
     git = project / ".git"
     (git / "HEAD").write_text("ref: refs/heads/main\n")
@@ -164,8 +132,16 @@ def test_a_repository_says_its_branch_and_commit(board, project) -> None:
 def test_the_home_folder_is_spelled_out(board, project, monkeypatch) -> None:
     monkeypatch.setenv("HOME", str(project.parent))
     monkeypatch.setenv("USERPROFILE", str(project.parent))
+    osdep.remove_tree(project / ".git")
     got = board[2].get("/api/folder", params={"path": " ~/project "})
-    assert got.json()["name"] == "project"
+    assert got.json() == {"path": str(project.resolve()), "repo": None}
+
+
+def test_a_repository_without_a_commit(board, tmp_path) -> None:
+    folder = made(tmp_path / "new")
+    got = board[2].get("/api/folder", params={"path": str(folder)})
+    said = "The board could not find that repository's current commit. It may have no commits yet."
+    assert (got.status_code, got.json()) == (409, {"detail": said})
 
 
 def test_only_a_browser_makes_a_post_from_a_folder(board, project) -> None:

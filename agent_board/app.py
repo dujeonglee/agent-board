@@ -62,7 +62,6 @@ from agent_board.flow.definition import (
     room_title,
 )
 from agent_board.flow.look import page
-from agent_board.flow_env import SHARE
 from agent_board.flows import FlowProblem, Flows
 from agent_board.keepalive import (
     KeepAliveManager,
@@ -143,6 +142,9 @@ def gateway_banner(config: Config) -> str:
         return f"caddy (admin {config.caddy_admin})"
     return "board-proxy (in-process reverse proxy — default)"
 
+
+# `/api/folder` 의 거절 — 커밋이 없으면 일이 시작할 곳이 없다
+NO_COMMIT = "The board could not find that repository's current commit. It may have no commits yet."
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
@@ -1020,9 +1022,9 @@ def create_app(
 
     @app.post("/f/{name}/task")
     async def flow_task(name: str, request: Request):
-        """새 일 — 인스턴스로 넘긴다. 적은 저장소에 방들이 커밋하는 일은 사람만 넣는다: `Origin` 은 넘길 때 떼므로 여기서 본다."""
+        """새 일 — 인스턴스로 넘긴다. 이 컴퓨터의 폴더를 적은 일은 사람만 넣는다: `Origin` 은 넘길 때 떼므로 여기서 본다."""
         await request.body()  # 읽어 두면 넘길 때 다시 흐른다
-        if (await request.form()).get("how") == SHARE:
+        if any((await request.form()).getlist("path")):
             _need_origin(request)
         return await flow_proxy(name, "task", request)
 
@@ -1324,23 +1326,18 @@ def create_app(
         return {"files": files, "bytes": size}
 
     @app.get("/api/folder")
-    async def folder_size(path: str):
-        """이 컴퓨터의 폴더 (v1.71.0) → ``{name, path, files, bytes, repo}`` — 수는 ``clone_folder`` 가 복사할 것과 같다.
-        ``repo`` 는 git 저장소면 지금의 ``{branch, commit, branches}``(checkout 한 브랜치 — 없으면 "", 그 커밋 — 읽지 못하면 null,
-        로컬 브랜치의 이름들), 아니면 null.
-        못 쓰는 폴더면 409 와 그 문장."""
+    async def folder_verdict(path: str):
+        """이 컴퓨터의 폴더 → ``{path, repo}``. ``repo`` 는 git 저장소면 ``{branch, commit, branches}``(지금 checkout 한 브랜치 — 없으면
+        "" — 와 그 커밋, 로컬 브랜치의 이름들), 아니면 null. 못 쓰는 폴더거나 커밋을 읽지 못하는 저장소면 409 와 그 문장."""
         folder = await _folder(path)
         shared = None
         if (folder / ".git").is_dir():
-            branch, commit = repo.head(folder) or ("", None)
+            head = repo.head(folder)
+            if head is None:
+                raise HTTPException(status_code=409, detail=NO_COMMIT)
             names = repo.branches(folder)
-            shared = {"branch": branch, "commit": commit, "branches": names}
-        return {
-            "name": folder.name,
-            "path": str(folder),
-            **await _counted(folder),
-            "repo": shared,
-        }
+            shared = {"branch": head[0], "commit": head[1], "branches": names}
+        return {"path": str(folder), "repo": shared}
 
     @app.post("/api/posts")
     async def create_post(body: NewPost, request: Request):

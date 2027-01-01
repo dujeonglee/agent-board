@@ -4,12 +4,12 @@
 **단계는 일을 마치면 건을 자기 갈 곳 가운데 한 곳으로 보낸다. 곳이 하나면 그곳, 여럿이면 보내는 쪽이 적는다.**
 
 - 건의 상태 = 단계 이름 또는 `closed`. 새 건은 첫 단계의 차례다.
-- 명령: `new [<post>] FILE`(사람만, 새 건 — 글을 주면 방은 그 글의 작업 폴더의 복사본에서 시작한다. `new repo <folder> FILE` 이면
-  방마다 그 git 저장소의 worktree 와 브랜치를 갖는다), `send [<step>] FILE`(그 단계의 차례인 쪽 — 모델 단계의 방 또는 사람 단계의 사람),
+- 명령: `new [<folder> <copy> <branch> <commit>] FILE`(사람만, 새 건 — 폴더가 있으면 그 폴더, 흐름이 가진 그 git 사본(`copies`), 방들이
+  갈라질 브랜치와 커밋을 받는다. 방마다 사본의 worktree 와 브랜치를 갖는다), `send [<step>] FILE`(그 단계의 차례인 쪽 — 모델 단계의 방 또는 사람 단계의 사람),
   `accept [FILE]`(마지막 단계의 차례인 쪽, 건을 닫는다 — 모델이면 글을 주고, 사람은 주지 않는다), `drop FILE`(사람만, 어느 상태에서든, 건을 닫는다),
   `note FILE`(사람만, 닫히지 않은 건에 의견 하나 — 건은 그 자리에 있다).
 - `goal`(인스턴스만)은 목표의 모델이 쓴 일을 새 건으로 넣는다 — `new` 와 같은 건이고 장부에 까닭이 함께 남는다. 열린 건이 있으면
-  거절한다. 목표에 폴더가 있으면 그 폴더, 흐름이 가진 그 git 사본(`copies`), 방들이 갈라질 브랜치와 커밋을 받는다.
+  거절한다.
 - 사건 하나 = 명령 하나: `"<상태> send|accept|drop|note"`, 누가(단계 이름 또는 `human`), 어디서 어디로, 글.
 - 모델이 여럿인 단계에서는 참가자의 `send` 가 `"<상태> part"` 를 적는다(누가 = `<단계>/<참가자>`). 머지(`ends: "merge"`)는
   모두 보내면 끝난다. 투표(`"vote"`)는 모두 보낸 뒤 `vote <참가자> FILE` 로 저마다 표(`"<상태> vote <참가자>"`)를 내고, 모든
@@ -312,35 +312,23 @@ def record_share(case: dict, note: str, voted: str = "") -> None:
 
 
 def cmd_new(args: list[str]) -> None:
-    """A new task (human only): FILE's text is its body, its first line the title. Prints its number.
-    With a post's id, the task's rooms start from copies of that post's folder; `copy` also records the
-    folder that post was copied from. With a git repository's folder, each room works on its own branch of it."""
+    """A new task (human only): FILE's text is its body, its first line the title. Prints its number. With a folder,
+    its copy, a branch and a commit, the rooms start from that commit of the flow's copy of the folder."""
     if ACTOR != HUMAN:
         die("only a person starts a task (FLOW_STEP=human)")
-    # 글의 id 에는 `o` 가 없다
-    how = next((w for w in ("copy", "repo") if args[:1] == [w]), "")
-    if len(args) not in {"copy": (4,), "repo": (3,), "": (1, 2)}[how]:
-        die("usage: flow new [<post> | copy <post> <folder> | repo <folder>] FILE")
-    *start, file = args[1:] if how else args
-    post = "" if how == "repo" or not start else start[0]
+    if len(args) not in (1, 2, 5):
+        die("usage: flow new [<folder> <copy> <branch> <commit>] FILE")
+    *start, file = args
+    post = start.pop() if len(start) == 1 else ""
     body = body_of(file)
     with LEDGER.writing():
-        n = add_case(body, post)
-        if how == "copy":
-            LEDGER.copied_from(n, start[1])
-        if how == "repo":
-            now = repo.head(Path(start[0]))
-            if now is None:
-                die(
-                    f"could not find the current commit of {start[0]}; it may have no commits yet"
-                )
-            share(n, start[0], *now)
+        n = add_case(body, start, post)
     print(n)
 
 
 def cmd_goal(args: list[str]) -> None:
-    """The goal's next task (the flow's instance only): WHY is one sentence, FILE's text is the task. The rooms
-    start from the given commit of the flow's copy of the folder. Refused while a task is open."""
+    """The goal's next task (the flow's instance only): WHY is one sentence, the rest is that of `new`.
+    Refused while a task is open."""
     if ACTOR != HUMAN:
         die("only the flow's instance adds the goal's task (FLOW_STEP=human)")
     if len(args) not in (2, 6):
@@ -351,36 +339,18 @@ def cmd_goal(args: list[str]) -> None:
         busy = LEDGER.cases()
         if busy:
             die(f"case #{busy[0]['n']} is open; the goal's next task waits for it")
-        n = add_case(body, "")
+        n = add_case(body, start)
         LEDGER.by_goal(n, why)
-        if start:
-            LEDGER.copied_from(n, start[0])
-            share(n, *start[1:])
     print(n)
 
 
-def add_case(body: str, post: str) -> int:
-    """새 건 — 글의 첫 줄이 제목, ``post`` 는 시작할 글의 id."""
+def add_case(body: str, start: list[str], post: str = "") -> int:
+    """새 건 — 글의 첫 줄이 제목. ``start`` 는 시작할 곳(폴더, 그 사본, 브랜치, 커밋), 비면 빈 방에서 시작한다."""
     title = body.splitlines()[0].lstrip("#").strip()
-    return LEDGER.new_case(STEPS[0]["name"], title, body, post)
-
-
-def share(n: int, folder: str, start: str, commit: str) -> None:
-    """새 건 ``n`` 의 방들이 저장소를 함께 쓴다 — 브랜치 ``start`` 의 ``commit`` 에서 갈라진다. 방이 만들 이름이 벌써 있으면 거절한다
-    (지운 흐름의 이름을 다시 쓰면 건 번호가 1 부터다). `flow` 라는 브랜치가 있으면 git 은 `flow/…` 를 만들지 못한다."""
-    names = [
-        branch(NAME, n, s["name"], e)
-        for s in STEPS
-        if s["by"] == MODEL
-        for e in entrants(s)
-    ]
-    for name in ("flow", *names):
-        if repo.commit_of(Path(folder), name):
-            die(
-                f"{folder} already has the branch {name}, so this task cannot make its own. "
-                "Rename or delete that branch first."
-            )
-    LEDGER.share(n, folder, start, commit)
+    n = LEDGER.new_case(STEPS[0]["name"], title, body, post)
+    if start:
+        LEDGER.start_at(n, *start)
+    return n
 
 
 def case_on_turn() -> dict:
@@ -556,7 +526,7 @@ def branch_of(n: int, events: list[dict], step: str, entrant: str, since: int) -
 
 
 def repo_of(n: int, events: list[dict]) -> dict | None:
-    """저장소를 함께 쓰는 건의 저장소 — 경로, 갈라진 브랜치와 커밋, 지금의 브랜치(``now``, 아직 시작한 커밋이면 None)와 그
+    """폴더에서 시작한 건의 저장소 — 그 폴더와 사본의 경로, 갈라진 브랜치와 커밋, 지금의 브랜치(``now``, 아직 시작한 커밋이면 None)와 그
     방(``at``). 그런 건이 아니면 None."""
     row = LEDGER.repo(n)
     at = passed_on(events)
@@ -870,10 +840,21 @@ def cmd_view(_args) -> None:
         for s in STEPS
     ]
 
-    last = LEDGER.last_folder()
+    newest = cases[-1]["n"] if cases else 0
+    last = LEDGER.repo(newest)
     view = {
         "name": NAME,
-        **({"last_folder": last} if last else {}),  # 새 일 칸의 시작값
+        # 새 일 칸의 시작값 — 가장 최근 건이 시작한 폴더와 그 브랜치
+        **(
+            {
+                "last_folder": {
+                    "path": last["folder"],
+                    "branch": base(LEDGER, NAME, newest),
+                }
+            }
+            if last
+            else {}
+        ),
         "running": (DIR / "state" / "started").is_file(),
         "shared": str(SHARED),
         "steps": steps,
@@ -948,10 +929,11 @@ def cmd_view_case(_args) -> None:
         view["files"] = files
     shared = repo_of(case["n"], events)
     if shared:
-        folder = LEDGER.folder(case["n"])  # 저장소가 이 폴더의 사본이면
-        more = {"folder": folder} if folder else {}
-        more["base"] = base(LEDGER, NAME, case["n"])
-        view["repo"] = {**shared, **more, "branches": branches(case["n"], events)}
+        view["repo"] = {
+            **shared,
+            "base": base(LEDGER, NAME, case["n"]),
+            "branches": branches(case["n"], events),
+        }
     ballots = [s for s in STEPS if s.get("ends") == VOTE]
     if ballots:
         found = [votes_of(s, state, events) for s in ballots]
@@ -998,7 +980,7 @@ def main() -> None:
     for name, (_f, _n, use) in READERS.items():
         print(f"  flow {name} {use}".rstrip(), file=sys.stderr)
     print(
-        "  flow new [<post> | copy <post> <folder> | repo <folder>] FILE | goal WHY [<folder> <copy> <branch> <commit>] FILE | send [<step>] FILE | vote <model> FILE | pick <model> | accept [FILE] | drop FILE | note FILE",
+        "  flow new [<folder> <copy> <branch> <commit>] FILE | goal WHY [<folder> <copy> <branch> <commit>] FILE | send [<step>] FILE | vote <model> FILE | pick <model> | accept [FILE] | drop FILE | note FILE",
         file=sys.stderr,
     )
     print(

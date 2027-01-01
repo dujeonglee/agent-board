@@ -55,8 +55,8 @@ def test_a_repository_says_its_branch(board, browser, tmp_path):
     page = _open_draft(board, browser)
     page.fill(TEXT, GOAL["text"])
     page.fill(FOLDER, str(folder))
-    # 커밋이 없는 저장소의 HEAD 는 읽지 못한다
-    assert _wait(lambda: page.inner_text(SAID) == f"A git repository. {REPO_SAID}")
+    none = "The board could not find that repository's current commit. It may have no commits yet."
+    assert _wait(lambda: page.inner_text(SAID) == none)
     (folder / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
     (folder / ".git" / "refs" / "heads" / "main").write_text("a" * 40 + "\n")
     page.reload(wait_until="load")

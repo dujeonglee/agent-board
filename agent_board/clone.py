@@ -206,8 +206,7 @@ def folder_at(text: str, own: list[Path]) -> Path:
                 )
         if (folder / ".git").is_file():  # `gitdir:` 로 다른 저장소를 가리킨다
             raise ValueError(
-                "That folder is a git worktree or submodule: its commits go to another repository, "
-                "so a copy would not be separate. Choose the repository's own folder."
+                "That folder is a git worktree or submodule. Choose the repository's own folder."
             )
     except OSError as e:
         raise ValueError(f"Could not read the folder: {e.strerror}.") from None

@@ -10,7 +10,7 @@ from test_flow_engine import Bench
 from test_flow_files import FLOW as SEVERAL
 from test_flow_files import Log, start
 from test_flow_merge import Rooms
-from test_flow_repo import _branch, project, refused, share  # noqa: F401
+from test_flow_repo import _branch, project, share  # noqa: F401
 from test_repo import commit
 
 from agent_board import wikis, writer
@@ -139,7 +139,7 @@ def test_the_branch_of_the_room_that_closed_is_the_result(bench, project) -> Non
     _close(bench, n)
     lines = serve.repo_lines(bench.view_case(n))
     assert f"Result: branch flow/t-{n}-check-A in " in lines
-    assert f"merge flow/t-{n}-check-A" in lines
+    assert f" flow/t-{n}-check-A\n" in lines and "merge FETCH_HEAD" in lines
 
 
 # ── 방이 읽는 글 ──

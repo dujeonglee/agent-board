@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from test_flow_files import bench  # noqa: F401
-from test_flow_repo import _branch, project, section  # noqa: F401
+from test_flow_repo import project, section  # noqa: F401
 from test_repo import commit, git
 
 
@@ -47,7 +47,7 @@ def test_a_goal_task_records_the_folder_and_its_copy(bench, project) -> None:  #
     here = bench.view_case(1)["repo"]
     assert (here["folder"], here["path"]) == ("/my/project", str(project))
     last = bench.view()["last_folder"]
-    assert last == {"path": "/my/project", "shared": False}
+    assert last == {"path": "/my/project", "branch": "main"}
 
 
 def test_rooms_start_at_the_given_commit(bench, project) -> None:  # noqa: F811
@@ -57,11 +57,3 @@ def test_rooms_start_at_the_given_commit(bench, project) -> None:  # noqa: F811
     shared = bench.view_case(1)["repo"]
     assert (shared["branch"], shared["start"]) == ("flow/t-9-build-A", first)
     assert f"-b flow/t-1-read-A {first}\n" in section(bench, "read/A", 1)
-
-
-def test_a_taken_branch_name_adds_nothing(bench, project) -> None:  # noqa: F811
-    _branch(project, "1-read-A")
-    head = git(project, "rev-parse", "HEAD")
-    said = goal(bench, "/my/project", str(project), "main", head, ok=False)
-    assert "already has the branch flow/t-1-read-A" in said
-    assert bench.view()["open"] == 0

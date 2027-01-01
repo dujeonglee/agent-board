@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import copy
 import html
+import json
 import re
-import shutil
+import shlex
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,7 +17,6 @@ from test_app import BOARD_URL
 from test_flow_files import FLOW
 from test_flow_files_lap import _close, _lab, _modify, lab, screen  # noqa: F401
 from test_flow_repo import (  # noqa: F401
-    Room,
     _branch,
     part,
     project,
@@ -23,8 +24,9 @@ from test_flow_repo import (  # noqa: F401
     share,
     vote,
 )
-from test_repo import commit, git
+from test_repo import commit, git, made
 
+from agent_board import osdep
 from agent_board.flow import serve
 
 
@@ -170,7 +172,7 @@ def test_a_step_entered_again_after_a_merge(
         two.human(n, "send", "read", note="again")
         two.read(n)
         two.woken("build/A")
-        assert ids(two, "build")[0] == old and len(ids(two, "build")) == 2
+        assert old not in ids(two, "build") and len(ids(two, "build")) == 1
         assert "-b flow/t-1-build-A-2 flow/t-1-build-A\n" in step_md(two, "build/A")
         part(two, "build/A", n, "you")
         two.lap()
@@ -182,40 +184,96 @@ def test_a_step_entered_again_after_a_merge(
 # ── 새 일의 폼 ──
 
 
-def test_the_form_starts_a_task_that_shares_the_repository(
+@pytest.fixture
+def form(project) -> dict:  # noqa: F811
+    return {"task": "# Fix it", "path": f" {project} "}
+
+
+def refused(screen, form: dict) -> str:  # noqa: F811
+    """거절은 폼이 그 자리에 보인다 — 보드의 거절과 같은 모양."""
+    code, said = screen("/task", form)
+    assert code == 409
+    return json.loads(said)["detail"]
+
+
+def test_the_form_starts_a_task_from_the_flows_copy(
     lab,  # noqa: F811
     project,  # noqa: F811
     screen,  # noqa: F811
+    form,
 ) -> None:
-    form = {
-        "task": "# Fix it",
-        "from": "folder",
-        "how": "share",
-        "path": f" {project} ",
-    }
+    start = git(project, "rev-parse", "HEAD")
+    before = git(project, "for-each-ref")
     assert screen("/task", form)[0] == 303
-    assert lab.view_case(1)["repo"]["path"] == str(project.resolve())
+    shared = lab.view_case(1)["repo"]
+    copy = Path(shared["path"])
+    assert copy.parent.parent == lab.dir and git(copy, "rev-parse", "main") == start
+    assert shared["folder"] == str(project.resolve())
+    assert (shared["branch"], shared["start"]) == ("main", start)
     assert lab.board.plain() == {}  # 복사한 글이 없다
-    git(project, "branch", "flow/t-2-read-A")
-    for path, said in (
-        (f"{project}x", f"There is no folder at {project}x."),
-        (lab.board.config.data_dir, "That folder overlaps the board&#x27;s own data"),
-        (project / "sub", "That folder is not a git repository."),
-        (project, "already has the branch flow/t-2-read-A, so this task cannot make"),
+    lab.woken("read/A", "read/B")
+    assert str(copy) in step_md(lab, "read/A")
+    assert git(project, "for-each-ref") == before
+
+
+def test_the_form_starts_a_task_from_another_branch(
+    lab,  # noqa: F811
+    project,  # noqa: F811
+    screen,  # noqa: F811
+    form,
+) -> None:
+    git(project, "branch", "dev")
+    later = commit(project, "later")
+    assert screen("/task", {**form, "branch": "dev"})[0] == 303
+    assert screen("/task", {**form, "branch": "main"})[0] == 303
+    one, two = (lab.view_case(n)["repo"] for n in (1, 2))
+    assert (one["branch"], two["branch"], two["start"]) == ("dev", "main", later)
+    assert one["path"] == two["path"] and one["start"] != later
+
+
+def test_a_folder_that_is_not_a_repository(lab, project, screen, form) -> None:  # noqa: F811
+    plain = project.with_name("plain")
+    plain.mkdir()
+    (plain / "a.txt").write_text("one")
+    assert screen("/task", {**form, "path": str(plain)})[0] == 303
+    shared = lab.view_case(1)["repo"]
+    assert shared["folder"] == str(plain.resolve())
+    assert git(Path(shared["path"]), "show", f"{shared['start']}:a.txt") == "one"
+    assert [p.name for p in plain.iterdir()] == ["a.txt"]
+
+
+def test_a_task_that_is_refused_is_not_added(lab, project, screen, form) -> None:  # noqa: F811
+    taken = "The branch flow/t-3-build-A is a name this flow's rooms need. Choose another branch."
+    git(project, "branch", "flow/t-3-build-A")
+    for more, said in (
+        ({"path": f"{project}x"}, f"There is no folder at {project}x."),
+        ({"path": str(lab.board.config.data_dir)}, "overlaps the board's own data"),
+        ({"path": str(made(project.with_name("new")))}, "current commit. It may have"),
+        ({"branch": "flow/t-3-build-A"}, taken),
+        ({"branch": "gone"}, f"The branch gone is not in {project.resolve()} now."),
+        ({"task": " "}, "Write the task first."),
     ):
-        (project / "sub").mkdir(exist_ok=True)
-        code, page = screen("/task", {**form, "path": str(path)})
-        assert code == 409 and said in page, page
-    assert screen("/task", {**form, "task": " "})[0] == 409
-    assert lab.view()["open"] == 1
-    source = lab.board.post({"a": "1"})  # 글을 골랐으면 `how` 는 뜻이 없다
-    assert screen("/task", {**form, "from": source})[0] == 303
-    assert "files" in lab.view_case(2)
+        assert said in refused(screen, {**form, **more})
+    assert lab.view()["open"] == 0 and not (lab.dir / "repos").exists()
+
+
+def test_a_copy_that_fails_adds_no_task(lab, project, screen, form) -> None:  # noqa: F811
+    osdep.remove_tree(project / ".git" / "objects")
+    said = refused(screen, form)
+    assert said.startswith(f"Could not copy {project.resolve()}: ")
+    assert lab.view()["open"] == 0
+
+
+def test_closing_the_instance_ends_the_copy(lab, project) -> None:  # noqa: F811
+    lab.inst.closing.set()
+    said = lab.inst.new_task("# Fix", str(project), "")
+    assert said.startswith("Could not copy") and lab.view()["open"] == 0
+    assert list((lab.dir / "repos").iterdir()) == []
 
 
 def test_a_task_is_not_added_without_the_board(lab, project) -> None:  # noqa: F811
     lab.inst.board = "http://127.0.0.1:9"
-    said = lab.inst.share_task("# Fix", str(project))
+    said = lab.inst.new_task("# Fix", str(project), "")
     assert said == "The board is not reachable to look at that folder."
 
 
@@ -231,12 +289,12 @@ def shown(screen, n: int) -> tuple[list[str], list[str]]:  # noqa: F811
     return lines, re.findall(r"<pre>(.*?)</pre>", head, re.DOTALL)
 
 
-CLEAR = "# clear the rest — after the board has removed this task's rooms (the flow must be running)"
-
-
 def test_the_task_screen_says_where_the_commits_are(lab, n, project, screen) -> None:  # noqa: F811
     start = git(project, "rev-parse", "HEAD")[:7]
-    first = f"Repository: {project} · started from main ({start}) · nothing is copied"
+    first = (
+        f"Repository: {project} · the flow's copy of {project} · "
+        f"started from main ({start})"
+    )
     reads = [f"read/{e} — branch flow/t-1-read-{e}" for e in "AB"]
     assert shown(screen, n) == ([first, *reads], [])
     lab.read(n)
@@ -275,43 +333,61 @@ def test_what_to_do_with_the_branches_of_a_closed_task(
     lines, commands = shown(screen, n)
     assert not any("branch now" in x for x in lines)
     result = f"Result: branch flow/t-1-build-A in {project}"
-    names = [f"flow/t-1-{s}-{e}" for s in ("read", "design") for e in "AB"]
     at = f"git -C '{project}'"
-    merge = []
-    if how == "accept":
-        assert lines[-1] == result
-        merge = [
-            f"# take the result into the branch you are on\n{at} merge flow/t-1-build-A"
-        ]
+    if how == "drop":
+        assert result not in lines and commands == []
+        return
+    assert lines[-1] == result
+    want = (
+        f"# take the result into main in {project}",
+        f"{at} switch main",
+        f"{at} fetch '{project}' flow/t-1-build-A",
+        f"{at} merge FETCH_HEAD",
+    )
+    assert commands == ["\n".join(want)]
+
+
+@pytest.mark.parametrize("branch", ["dev", "it's$x", ""])
+def test_the_commands_bring_the_result(
+    lab,  # noqa: F811
+    project,  # noqa: F811
+    screen,  # noqa: F811
+    form,
+    tmp_path,
+    branch,
+) -> None:
+    """화면의 명령을 그대로 돌린다 — 일이 시작한 브랜치에 합쳐지고, 커밋에서 시작했으면 지금 있는 브랜치에."""
+    if branch:
+        git(project, "branch", branch)
     else:
-        assert result not in lines
-        names.append("flow/t-1-build-A")
-    clear = f"{CLEAR}\n{at} worktree prune\n{at} branch -D {' '.join(names)}"
-    assert commands == [*merge, clear]
-
-
-def test_the_clearing_commands_clear(lab, project, tmp_path) -> None:  # noqa: F811
-    """진짜 worktree 가 있던 저장소에서 화면의 명령을 차례로 — 결과의 브랜치만 남는다."""
-    n = share(lab, project)
-    rooms = [Room(lab, tmp_path / f"r{e}", f"read/{e}", n) for e in "AB"]
-    lab.human(n, "drop", note="no")
-    view = lab.view_case(n)
-    said = serve.repo_commands(str(project), view["repo"]["branches"], None)
-    commands = html.unescape(re.findall(r"<pre>(.*?)</pre>", said, re.DOTALL)[0])
-    for room in rooms:
-        shutil.rmtree(room.folder)
-    for command in commands.splitlines()[1:]:
-        rooms[0].folder = tmp_path
-        rooms[0].run(command)
-    assert git(project, "branch").split() == ["*", "main"]
+        git(project, "checkout", "-q", "--detach")
+    assert screen("/task", {**form, "branch": branch})[0] == 303
+    copy = Path(lab.view_case(1)["repo"]["path"])
+    for room in ("read-A", "read-B", "design-A", "design-B"):
+        git(copy, "branch", f"flow/t-1-{room}")
+    git(copy, "checkout", "-q", "-b", "flow/t-1-build-A", "HEAD")
+    commit(copy, "made.txt", "made")
+    lab.read(1)
+    lab.design(1)
+    lab.build(1, "you")
+    lab.human(1, "accept")
+    _lines, commands = shown(screen, 1)
+    head = f"# take the result into {branch or 'the branch you are on'} in {project.resolve()}"
+    assert commands[0].splitlines()[0] == head
+    for command in commands[0].splitlines()[1:]:
+        _program, *args = shlex.split(command)
+        git(tmp_path, *args)
+    assert (project / "made.txt").read_text() == "made"
+    assert git(project, "branch", "--show-current") == branch
 
 
 def test_a_result_that_no_step_passed_on() -> None:
     """머지 단계뿐인 흐름 — 넘긴 브랜치가 없으면 결과도 합치는 명령도 없다."""
-    shared = {"path": "/r", "branch": "", "start": "a" * 40, "at": None, "now": None}
+    shared = {"folder": "/f", "path": "/r", "branch": "", "base": ""}
+    shared |= {"start": "a" * 40, "at": None, "now": None}
     shared["branches"] = [{"who": "read/A", "branch": "flow/t-1-read-A"}]
     case = {"repo": shared, "closed": True, "events": [{"name": "you accept"}]}
     said = html.unescape(serve.repo_lines(case))
     assert "Result" not in said and "merge" not in said
-    first = "Repository: /r · started from commit aaaaaaa · nothing is copied · it is not there now"
-    assert first in said and "branch -D flow/t-1-read-A" in said
+    first = "Repository: /r · the flow's copy of /f · started from commit aaaaaaa · it is not there now"
+    assert first in said and "<pre>" not in said

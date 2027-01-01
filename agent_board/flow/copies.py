@@ -59,8 +59,6 @@ def look(
     ask = "/api/folder?" + urllib.parse.urlencode({"path": folder})
     found = board(board_url, "GET", ask)
     source, head = Path(found["path"]), found["repo"]
-    if head and not head["commit"]:
-        raise Refused(f"could not find the current commit of {source}")
     if branch and branch not in (head["branches"] if head else []):
         raise Refused(GONE.substitute(branch=branch, folder=source))
     if head is None:

@@ -239,27 +239,6 @@ def to_you(bench: Rooms, n: int) -> None:
     part(bench, "build/A", n, "you")
 
 
-def test_new_with_a_post_and_the_folder_as_the_task_moves(bench: Rooms) -> None:
-    n, plain = start(bench), bench.new()
-    entered = {"read": 0, "design": 0, "build": 0, "you": 0}
-    (case, other) = bench.view()["steps"][0]["cases"]
-    files = {"source": "p0", "result": None, "at": None}
-    assert case["files"] == {**files, "since": entered}
-    assert "files" not in other and "files" not in bench.view_case(plain)
-    to_you(bench, n)
-    ids = [e["id"] for e in bench.events(n) if e["from_state"] != e["to_state"]]
-    (case,) = bench.view()["steps"][3]["cases"]
-    at = {"step": "build", "entrant": "A", "since": ids[1]}
-    entered = {"read": 0, "design": ids[0], "build": ids[1], "you": ids[2]}
-    assert case["files"] == {**files, "at": at, "since": entered}
-    assert bench.view_case(n)["files"] == {**files, "at": at}
-    said = bench.refused("new", "a", "b", "c", step="human")
-    assert (
-        said
-        == "flow: usage: flow new [<post> | copy <post> <folder> | repo <folder>] FILE\n"
-    )
-
-
 def test_accept_leaves_a_result_to_be_kept_until_it_is_reported(bench: Rooms) -> None:
     n, dropped, untouched = start(bench), start(bench), bench.new()
     for case in (n, dropped, untouched):

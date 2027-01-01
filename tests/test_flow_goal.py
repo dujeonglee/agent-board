@@ -504,9 +504,8 @@ def test_a_persons_task_is_not_a_result(work, project) -> None:  # noqa: F811
     w = work(_shared(project))
     (w.lab.dir / "state" / "started").unlink()
     head = git(project, "rev-parse", "HEAD")
-    file = w.lab.note(w.lab.tmp / "h", "# Mine")
-    w.lab.ok("new", "repo", str(project.resolve()), file, step="human")
-    _works(project, "1-write-A", head, "b.txt")
+    assert w.lab.inst.new_task("# Mine", str(project), "") is None
+    _works(Path(w.lab.view_case(1)["repo"]["path"]), "1-write-A", head, "b.txt")
     w.lab.send("write", 1)
     w.lab.human(1, "accept")
     w.lab.inst.switch(True)
@@ -545,7 +544,7 @@ def test_what_the_screens_say_of_the_folder(work, kind, request) -> None:
     copy_, start = case["repo"]["path"], case["repo"]["start"]
     first = f"Repository: {copy_} · the flow's copy of {folder} · started from main ({start[:7]})"
     assert _shown(case)[0][0] == first
-    assert w.lab.view()["last_folder"] == {"path": str(folder), "shared": False}
+    assert w.lab.view()["last_folder"] == {"path": str(folder), "branch": "main"}
     _works(Path(copy_), "1-write-A", start, "b.txt")
     w.lab.send("write", 1)
     assert _shown(w.lab.view_case(1))[1] == []
@@ -556,7 +555,7 @@ def test_what_the_screens_say_of_the_folder(work, kind, request) -> None:
     out.mkdir()
     head, *commands = take.splitlines()
     if kind == "project":
-        assert head == f"# take the result into the branch you are on in {folder}"
+        assert head == f"# take the result into main in {folder}"
         out = folder
     else:
         assert head == "# get the files of the result in a new folder named result"
@@ -566,6 +565,19 @@ def test_what_the_screens_say_of_the_folder(work, kind, request) -> None:
     there = folder if kind == "project" else out / "result"
     assert (there / "a.txt").exists() and (there / "b.txt").exists()
     assert kind == "project" or not (folder / "b.txt").exists()
+
+
+def test_the_result_of_a_later_task_goes_to_the_persons_branch(work, project) -> None:  # noqa: F811
+    """둘째 일은 앞 결과의 브랜치에서 갈라졌지만, 합칠 곳은 사람의 브랜치다."""
+    w = work(_shared(project))
+    _accepted(w, 1, w.task()["repo"], "b.txt")
+    _accepted(w, 2, w.task()["repo"], "c.txt")
+    _lines, (take,) = _shown(w.lab.view_case(2))
+    for command in take.splitlines()[1:]:
+        _program, *args = shlex.split(command)
+        git(w.temp, *args)
+    assert git(project, "branch", "--show-current") == "main"
+    assert (project / "b.txt").exists() and (project / "c.txt").exists()
 
 
 def test_a_folder_that_is_no_repository_becomes_one(work, tmp_path_factory) -> None:
@@ -611,7 +623,7 @@ def test_a_folder_is_copied_once_and_results_go_on(work, plain) -> None:
     case = w.task()
     assert case["n"] == 2 and case["repo"]["start"] == one
     assert w.runs()[1]["files"]["files.txt"] == "a.txt  5\nb.txt  1\n"
-    assert w.lab.view()["last_folder"] == {"path": str(plain), "shared": False}
+    assert w.lab.view()["last_folder"] == {"path": str(plain), "branch": "main"}
     two = _accepted(w, 2, case["repo"], "c.txt")
     assert w.task()["repo"]["start"] == two
     w.lab.human(3, "drop", note="No.")

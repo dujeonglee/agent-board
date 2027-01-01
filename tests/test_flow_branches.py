@@ -62,12 +62,12 @@ def test_only_branches_without_commits_go(lab, project, tmp_path, screen) -> Non
     assert git(project, "rev-parse", "flow/t-1-read-B") == last
     assert git(project, "worktree", "list").count("\n") == 0  # 두 방의 기록이 다 없다
     assert said(lab) == ""
-    lines, (clear,) = shown(screen, n)
+    lines, commands = shown(screen, n)
     assert lines[1:] == [
         "read/A — branch flow/t-1-read-A · not there now",
         "read/B — branch flow/t-1-read-B",
     ]
-    assert clear.endswith(" branch -D flow/t-1-read-B")
+    assert commands == []
 
 
 def test_a_worktree_on_a_disk_that_is_away_is_kept(lab, project, tmp_path) -> None:  # noqa: F811
@@ -103,7 +103,8 @@ def test_a_repository_that_is_gone(lab, project, screen) -> None:  # noqa: F811
     assert said(lab) == (
         f"Could not remove the empty branches of #1 in {project}: the repository is not there now"
     )
-    assert "branch -D flow/t-1-read-A flow/t-1-read-B" in shown(screen, n)[1][0]
+    lines, commands = shown(screen, n)
+    assert lines[0].endswith(" · it is not there now") and commands == []
 
 
 def test_tasks_closed_between_two_laps(lab, project, tmp_path) -> None:  # noqa: F811

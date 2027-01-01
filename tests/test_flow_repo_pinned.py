@@ -59,16 +59,14 @@ def form() -> str:
         {**empty, "name": "t", "sentence": "x", "shared": "/s"}, "/f/t"
     )
     return page[page.index("<input type='text' id='from-path'") :].partition(
-        "<span id='from-size'"
+        "<span id='from-line'"
     )[0]
 
 
-def test_the_form_asks_for_the_folder_and_how_a_repository_is_used() -> None:
+def test_the_form_asks_for_the_folder_and_its_branch() -> None:
     assert form() == (
         "<input type='text' id='from-path' name='path' aria-label='Folder path' placeholder='/Users/you/project' "
-        "style='flex:1 1 240px;min-width:0' hidden></div>"
-        "<div id='from-how' data-flow='t' style='margin-top:6px' hidden>"
-        "<label><input type='radio' name='how' value='copy' checked> Copy it for every room</label> "
-        "<label><input type='radio' name='how' value='share'> Rooms share it — each on its own branch</label></div>"
+        "style='flex:1 1 240px;min-width:0' value=''>"
+        "<label hidden>Branch <select id='from-branch' name='branch' disabled><option></option></select></label></div>"
         "<div style='margin-top:6px'>"
     )

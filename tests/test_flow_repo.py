@@ -1,4 +1,4 @@
-"""저장소를 함께 쓰는 건(v1.75.0) — 방마다 브랜치 하나와 worktree 하나. 이름과 시작점은 장부에서 계산하고, git 은 방이 실행한다.
+"""폴더에서 시작한 건 — 방마다 흐름의 git 사본의 브랜치 하나와 worktree 하나. 이름과 시작점은 장부에서 계산하고, git 은 방이 실행한다.
 
 흐름은 `test_flow_files.FLOW` — read(머지) → design(투표) → build(하나) → you(사람). 저장소는 진짜 git 이 만들고, 방이 할
 `worktree add` 는 시험이 `STEP.md` 에 적힌 글자 그대로 실행한다."""
@@ -15,6 +15,7 @@ from test_flow_files import FLOW, ORDER, Log, bench, part, vote  # noqa: F401
 from test_flow_merge import Rooms
 from test_repo import commit, git, made
 
+from agent_board import repo
 from agent_board.flow.rounds import births, branch, files_at, since, started_at
 
 
@@ -27,14 +28,10 @@ def project(tmp_path_factory) -> Path:
 
 
 def share(bench: Rooms, folder: Path, text: str = "# Fix it") -> int:  # noqa: F811
+    """``folder`` 에서 시작한 새 건 — 엔진은 사본과 폴더를 가리지 않으므로 사본의 자리에도 그것을 준다."""
     file = bench.note(bench.tmp / "h", text)
-    return int(bench.ok("new", "repo", str(folder), file, step="human"))
-
-
-def refused(bench: Rooms, *args: str) -> str:  # noqa: F811
-    file = bench.note(bench.tmp / "h", "# Fix it")
-    said = bench.refused("new", "repo", *args, file, step="human")
-    return said.removeprefix("flow: ").rstrip("\n")
+    at = (str(folder), str(folder), *repo.head(folder))
+    return int(bench.ok("new", *at, file, step="human"))
 
 
 # ── 이름과 시작점의 계산 ──
@@ -95,7 +92,8 @@ def test_the_name_of_a_branch() -> None:
 def test_a_new_task_writes_the_repository_and_the_commit(bench, project) -> None:  # noqa: F811
     start = git(project, "rev-parse", "HEAD")
     n, plain = share(bench, project), bench.new()
-    here = {"path": str(project), "branch": "main", "start": start}
+    here = {"folder": str(project), "path": str(project), "branch": "main"}
+    here["start"] = start
     here |= {"at": None, "now": None}
     seen = bench.view_case(n)
     want = {**here, "base": "main"}
@@ -109,36 +107,16 @@ def test_a_new_task_writes_the_repository_and_the_commit(bench, project) -> None
 
 def test_a_task_from_a_commit_that_is_on_no_branch(bench, project) -> None:  # noqa: F811
     git(project, "checkout", "-q", "--detach")
-    assert bench.view_case(share(bench, project))["repo"]["branch"] == ""
+    shared = bench.view_case(share(bench, project))["repo"]
+    assert (shared["branch"], shared["base"]) == ("", "")
 
 
-def test_a_new_task_that_cannot_share(bench, project, tmp_path) -> None:  # noqa: F811
-    empty = made(tmp_path / "empty")
-    for folder in (empty, tmp_path):
-        said = (
-            f"could not find the current commit of {folder}; it may have no commits yet"
-        )
-        assert refused(bench, str(folder)) == said
-    assert (
-        refused(bench)
-        == "usage: flow new [<post> | copy <post> <folder> | repo <folder>] FILE"
-    )
-    taken = (
-        "{} already has the branch {}, so this task cannot make its own. "
-        "Rename or delete that branch first."
-    )
-    for name in ("flow/t-1-build-A", "flow/t-1-design-B"):
-        git(project, "branch", name)
-        assert refused(bench, str(project)) == taken.format(project, name)
-        git(project, "pack-refs", "--all")
-        assert refused(bench, str(project)) == taken.format(project, name)
-        git(project, "branch", "-D", name)
-    git(project, "branch", "flow")  # `flow/…` 를 만들 수 없다
-    assert refused(bench, str(project)) == taken.format(project, "flow")
-    git(project, "branch", "-D", "flow")
-    for name in ("flow/t-2-build-A", "flow/t-1-1-build-A", "flow/t-1-you-A"):
-        git(project, "branch", name)  # 다른 건, 다른 흐름(`t-1`)의 건 1, 사람 단계
-    assert share(bench, project) == 1  # 거절된 것은 번호를 쓰지 않았다
+@pytest.mark.parametrize("more", [0, 2, 3, 5])
+def test_what_a_new_task_takes(bench, more) -> None:  # noqa: F811
+    file = bench.note(bench.tmp / "h", "# Fix it")
+    said = bench.refused("new", *["x"] * more, *[file] * (more > 0), step="human")
+    assert said == "flow: usage: flow new [<folder> <copy> <branch> <commit>] FILE\n"
+    assert bench.view()["open"] == 0
 
 
 # ── 건이 지나가는 동안의 브랜치 ──

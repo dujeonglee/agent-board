@@ -26,7 +26,7 @@ from test_flow_serve import Serve
 from agent_board import clone, instances, knobs_spec
 from agent_board.app import create_app
 from agent_board.config import Config
-from agent_board.flow import dispatch, serve
+from agent_board.flow import serve
 from agent_board.store import Store
 
 PROJECT = {"main.py": "v0", "docs/a.md": "read me", ".env": "A=1"}
@@ -614,35 +614,6 @@ def screen(lab: Lab):
     yield call
     server.shutdown()
     server.server_close()
-
-
-def test_a_task_is_started_from_an_ordinary_post(lab: Lab, screen, gate) -> None:
-    source = lab.board.post(PROJECT, "A <b> project")
-    code, _ = screen("/task", {"task": "# Fix it", "from": source})
-    assert code == 303
-    assert lab.view_case(1)["files"]["source"] == source
-    lab.lap()  # 흐름의 방 둘이 복사되는 중이다
-    body = {"topic": "Clone", "knobs": {"model": "m"}, "endpoint": "local"}
-    body |= {"clone_from": source, "clone_files": True}
-    clone_id = dispatch.board(lab.board.url, "POST", "/api/posts", body)["post_id"]
-    page = screen("/")[1]
-    options = page[page.index("<select name='from'") : page.index("</select>")]
-    assert options.endswith(
-        "<option value=''>Nothing — rooms start empty</option>"
-        f"<option value='{source}'>A &lt;b&gt; project</option>"
-        "<option value='folder'>A folder on this computer…</option>"
-    )
-    for bad in ("nope", clone_id, lab.room("read/A")):
-        code, said = screen("/task", {"task": "# Second", "from": bad})
-        assert code == 409 and "That post is gone or is still being cloned." in said
-    gate.set()  # 다 복사되면 복제한 글은 고를 수 있고, 흐름의 방은 여전히 아니다
-    lab.woken("read/A", "read/B")
-    page = screen("/")[1]
-    options = page[page.index("<select name='from'") : page.index("</select>")]
-    assert clone_id in options and lab.room("read/A") not in options
-    assert screen("/task", {"task": "# x", "from": lab.room("read/A")})[0] == 409
-    assert screen("/task", {"task": "# Plain", "from": ""})[0] == 303
-    assert "files" not in lab.view_case(2)
 
 
 def test_the_task_screen_says_where_the_files_are(lab: Lab, screen) -> None:
