@@ -250,7 +250,7 @@ def test_the_start_screen_lists_blank_then_the_presets(board, browser):
     assert rows.nth(1).locator("b").inner_text() == "broken · yours"
     assert "The flow file is not a flow definition." in rows.nth(1).inner_text()
     assert rows.nth(1).locator("button[data-act='preset']").is_disabled()
-    sw = rows.nth(2)
+    sw = page.locator(".preset", has_text="sw-improve")
     assert sw.locator("b").inner_text() == "sw-improve"
     assert "baseline → change → verify → decide" in sw.inner_text()
     assert sw.locator("button[data-act='delete-preset']").count() == 0  # 딸려 온 것

@@ -127,4 +127,4 @@ def test_a_preset_like_it_cannot_be_chosen(board, bench: Bench) -> None:  # noqa
     c.post("/f/t/save-preset", headers=ORIGIN)
     rows = {p["name"]: p for p in c.get("/api/presets").json()}
     assert (rows["t"]["problem"], rows["t"]["flow"]) == (NOBODY, None)
-    assert [p["problem"] for p in rows.values() if not p["yours"]] == [None, None]
+    assert not any(p["problem"] for p in rows.values() if not p["yours"])

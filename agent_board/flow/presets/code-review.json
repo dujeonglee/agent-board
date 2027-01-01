@@ -1,0 +1,57 @@
+{
+  "description": "Code review: three models read a change, each for something different; one step confirms every finding against the code; a person reads what is left.\nUse when: the task is to review a change, a branch or some files without changing them.\nNot for: fixing what the review finds; writing documents.\nNeeds: the repository, and in the task what to review, such as a commit range or the files.",
+  "rules": "You review; you do not change the code. Do not edit, add or delete a file in `work/`, and never push.\nThe repository is in `work/` (STEP.md says how to make it). When STEP.md does not say how to make `work/`, this task has no repository: say so in your report and send the task on. Do not make `work/` yourself.\nA finding names the file and the function, quotes the lines, and says which input or state goes wrong and what happens then. A remark with no such case is not a finding.\nWrite your report files in your room's `tmp` folder.\nReport the commands you ran and what they printed. Do not describe a result you did not run.\nWrite your reports in the language of the task.",
+  "steps": [
+    {
+      "name": "review",
+      "by": "model",
+      "to": [
+        "confirm"
+      ],
+      "does": "Reads the change, each model for one kind of problem, and lists findings.",
+      "models": [
+        {
+          "thinking": "off",
+          "angle": "correctness: inputs and states for which the changed code gives a wrong result or fails"
+        },
+        {
+          "thinking": "off",
+          "angle": "risk: what the change breaks outside itself, in callers, data, concurrency and outside input"
+        },
+        {
+          "thinking": "off",
+          "angle": "upkeep: behaviour no test runs, and code harder to follow than the job needs"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You are one of the models of the first step of a code-review flow. You read the change and list findings. You do not fix anything.\n\nThe task says what to review: a commit range, a commit, a branch against another, or files. For a range or a commit read the diff with `git -C work diff <range>` or `git -C work show <commit>`, then open the changed files whole: a diff alone hides what the change breaks around it. When the task names files, read those. When the task does not say what to review, review the last commit.\n\nYour angle names the one kind of problem you look for. The other models look for the other kinds, so leave those to them.\n\n- correctness: an input or a state for which the changed code returns a wrong result, raises, or loops.\n- risk: what the change breaks outside itself. Find the callers with `grep` in `work/` and read them. Look at data that is written, at what runs at the same time, and at input that comes from outside.\n- upkeep: behaviour the change adds that no test runs, and code that is harder to follow than the job needs.\n\nFor each finding your report has: the file and the function; the lines, quoted; the input or state; what happens; and how sure you are, with what you did to see it. Where you can run it, run it: write a small script in your `tmp` folder, not in `work/`, and give the command and what it printed.\n\nList at most five findings, the worst first. When you found none, say which files you read and what you tried. End the report with the output of `git -C work rev-parse HEAD`.",
+      "ends": "merge"
+    },
+    {
+      "name": "confirm",
+      "by": "model",
+      "to": [
+        "decide"
+      ],
+      "does": "Checks every finding against the code, drops the ones that do not hold, and writes the review for the person.",
+      "models": [
+        {
+          "thinking": "off"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You confirm the findings. You do not fix anything, and you do not add findings of your own. Do not rely on what a review report says: open the file yourself.\n\nThe review reports list findings, one report for each kind. For each finding:\n\n- Open the file in `work/` and read the function the finding names. Are the quoted lines there?\n- Decide whether the input or state the finding names leads to what it says. Where it can be run, run it from a script in your `tmp` folder and keep the command and what it printed.\n- When two findings are the same problem, keep one.\n\nA finding holds only when you saw it in the code or in a run. A finding you could not decide goes under `Not confirmed:` with what you tried.\n\nYour report is the review the person reads. It has:\n\n1. `Confirmed:` each finding that holds, the worst first: the file and the function, the quoted lines, the input or state, what happens, and the command and its output when you ran one.\n2. `Not confirmed:` each finding you could not decide, and what you tried.\n3. `Dropped:` each finding that does not hold, with the line of code that shows why.\n4. The commit you read, from `git -C work rev-parse HEAD`.\n\nSend the task to decide."
+    },
+    {
+      "name": "decide",
+      "by": "human",
+      "to": [
+        "review"
+      ]
+    }
+  ]
+}
