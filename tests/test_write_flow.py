@@ -158,10 +158,10 @@ def test_an_answer_becomes_a_draft_without_servers_and_nothing_is_saved(
     assert not (tmp_path / "flows").exists()
 
 
-def test_rules_given_as_a_list(client, answers) -> None:  # noqa: F811
+def test_rules_given_as_a_list_are_a_line_each(client, answers) -> None:  # noqa: F811
     answers({**GOOD, "rules": ["Do not change code.", "Write in Korean."]})
     rules = ask(client).json()["flow"]["rules"]
-    assert rules == "['Do not change code.', 'Write in Korean.']"
+    assert rules == "Do not change code.\nWrite in Korean."
 
 
 def test_a_chosen_preset_comes_as_it_is(client, answers) -> None:  # noqa: F811

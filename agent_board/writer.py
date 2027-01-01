@@ -227,8 +227,11 @@ def _judge(answer: str, offered: list[dict]) -> tuple[dict | None, str]:
             if p["name"] == raw["preset"]:
                 return {"preset": p["name"], "flow": p["flow"]}, ""
         return None, f"There is no preset named {raw['preset']}."
+    rules = raw.get("rules") or ""
+    if isinstance(rules, list):  # 규칙마다 한 줄
+        rules = "\n".join(str(r) for r in rules)
     flow = {
-        "rules": str(raw.get("rules") or ""),
+        "rules": str(rules),
         "steps": [_step(s) for s in steps] if isinstance(steps, list) else steps,
     }
     why = preset_problem("new", flow)
