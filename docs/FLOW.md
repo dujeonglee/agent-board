@@ -87,9 +87,11 @@
 - `to` 는 다른 단계 이름의 목록. 비면 바로 아래 단계 하나, 마지막 단계의 `to` 는 되돌릴 곳이고 비면 없다.
 - **마지막 단계가 건을 닫는다**(v1.79.0). 사람이면 화면의 `Accept`, 모델이면 그 방의 `flow accept FILE` 이다. 건을 닫는 모델은 하나다
   (`Step 2 (check) closes the task, so it has one model.`). 따로 적는 값은 없다 — 마지막 단계의 `by` 가 정한다.
-- 판정은 `definition.problem(flow)` 하나다(초안의 검사 줄·Create·엔진이 읽을 때). 빠진 것 한 문장: 이름, 단계 이름(서로 다르게,
+- 판정은 `definition.problem(flow)` 하나다(초안의 검사 줄·Create·Modify 의 `Save`·프리셋·배차 바퀴). 빠진 것 한 문장: 이름, 단계 이름(서로 다르게,
   `human`·`closed` 는 쓸 수 없다), 첫 단계는 모델, 건을 닫는 모델 단계는 모델 하나, 모델 단계의 프롬프트와 모델 줄마다의 서버·모델, `ends`·`rounds`, `auditor` 의 서버·모델, `tools_off` 는 이름의 목록이고 `shell` 이 없을 것, `at_once` 는 서버마다 1 이상의 정수, `wiki` 의 이름 규칙, `tidy` 는 참·거짓, `goal` 의 글·서버·모델·`tasks`(폴더와 브랜치를 쓸 수 있는가는 `folders.goal_problem` 이 Create 와 Save 때 따로 본다), `to` 는 다른 단계.
-  닿을 수 없는 단계·끝없이 도는 길은 보지 않는다.
+  그다음 길을 본다(v1.83.0): 첫 단계 말고는 보내는 단계가 있어야 하고(`No step sends the task to verify.` — 비운 `to` 의 바로 아래와 마지막 단계의 되돌리기도 보내는 것이다),
+  어느 단계에서나 마지막 단계로 가는 길이 있어야 한다(`From survey, plan, write there is no way to the last step.`).
+- 엔진은 길을 보지 않는다 — 읽을 수 있는 정의인가(`definition.broken`, `problem` 의 앞부분)만 본다. 그래서 길이 잘못된 흐름도 화면이 열리고 건을 버릴 수 있다.
 
 ## 명령 — 방 안의 `flow`
 
@@ -291,6 +293,8 @@ git clone -b flow/t-3-build-A <사본> result # 원본이 git 저장소가 아�
 단계가 끝난 뒤에 시작한다 — 투표의 바퀴 사이에도 그렇다. 투표에서는 참가자마다 방 하나를 결과·표·다음 바퀴마다 다시 깨운다
 (대화가 이어진다). 상한에서 멈춘 건은 사람 단계의 건처럼 다른 건을 막지 않는다. 바퀴의 문장은 도는 것과 사람을 기다리는 것을 함께 말한다 —
 `A room is working: #2 design B · Ended without sending: #2 design A · Waiting for your pick: #1 design · Waiting for you: 1 task(s)`.
+정의가 `definition.problem` 에 걸리는 흐름은 바퀴가 스스로 멈춘다(v1.83.0) — 일하는 방의 턴도 멈추고 `Stopped — No step sends the task to verify.` 라고 말한다. Start 를 눌러도
+첫 바퀴에서 같다.
 내지 않고 끝난 방이 여럿이면 첫 하나를 말한다(나머지는 건 옆의 칩과 참가자의 한 줄에 있다). 답을 기다리는 방이 있는 동안에는 끝난
 방을 적지 않는다.
 
@@ -429,7 +433,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 ## 화면
 
 - **보드 목록**: 흐름 줄(이름·Running/Stopped·`N need you`·Start/Stop, 아래에 단계 이름을 `→` 로 이은 줄, 바퀴의 한
-  문장·`N open`, 접힌 흐름의 방). `+ New flow` 는 초안 화면으로 간다(방을 만들지 않는다). 초안이 있으면 점선 줄 하나
+  문장·`N open`, 접힌 흐름의 방). `+ New flow` 는 초안 화면으로 간다(방을 만들지 않는다). 흐름과 초안은 늘 같은 탭에 열린다. 초안이 있으면 점선 줄 하나
   (이름 또는 `(unnamed flow)`, `Draft`, 검사의 한 문장, `Open`, `Discard`).
 - **흐름 화면** `/f/<이름>/`: 이름·Running/Stopped·Start/Stop·`Modify`(멈춰 있을 때만 — 돌고 있으면 눌리지 않고
   `Stop the flow to modify it.`)·`N open · N need you`, 바퀴의 한 문장(Stopped 에서는 감춘다 —
@@ -570,7 +574,8 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 
 ## 알림 (고치지 않는다)
 
-- 닿을 수 없는 단계, 끝없이 도는 길은 검사하지 않는다. 사람 단계가 없는 흐름이 되돌리기를 되풀이하면 끊는 것은 사람의 `Drop the task` 와 Stop 이다. 건을 한꺼번에 많이 넣으면 방도 그만큼 뜬다(일은 하나씩).
+- 마지막 단계로 가는 길이 있는데도 모델이 되돌리기를 되풀이하는 것은 막지 않는다. 사람 단계가 없는 흐름이 그러면 끊는 것은 사람의 `Drop the task` 와 Stop 이다. 건을 한꺼번에 많이 넣으면 방도 그만큼 뜬다(일은 하나씩).
+- 서로에게만 보내서 첫 단계에서 닿을 수 없는 단계들은 걸리지 않는다. 마지막 단계로 가는 길이 있으면 건이 거기 가지 않을 뿐이다.
 - 감사: Modify 로 고친 흐름의 옛 기록은 옛 정의가 낳은 것이다.
   첫 감사는 기록 전부를 읽는다(상한 없음). `<이름>-audit` 으로 만든 흐름을 감사하면 `<이름>-audit-audit` 이 된다. 감사 모델이 파일 도구로
   임시 폴더 밖에 닿는 것은 막지 않는다 — 격리가 아니다.

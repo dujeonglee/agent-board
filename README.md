@@ -58,7 +58,7 @@ AGENT_BOARD_PORT=8080 AGENT_BOARD_HOME=~/agent-board-data agent-board
 ![방](docs/images/board-room.png)
 
 `Open` 을 누르면 새 탭에 그 방의 agent-cli 웹 화면이 열린다.
-헤더의 `Open in this page` 를 켜면 지금 탭에서 연다.
+헤더의 `Open rooms in this page` 를 켜면 지금 탭에서 연다. 흐름은 늘 지금 탭에서 열린다.
 방 안에서 하는 일은 [agent-cli README](https://github.com/dujeonglee/agent-cli#readme) 를 본다.
 
 ### 3. 카드 읽기
