@@ -165,9 +165,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | GET | `/api/posts/{id}/tree` | 원본 글 워크스페이스 한 레벨 목록 (clone 트리 피커 — 보드가 fs 직접 읽음, 인스턴스 미기동도 동작) 심링크는 `{type: "link", size: 0, target}` 로 — 따라가지 않고 크기도 더하지 않는다(v1.43.0); 밖을 가리키는 링크 rel 로 펼치면 400 |
 | POST | `/api/posts` | 새 글 `{topic, endpoint?, knobs{model, …}, clone_from?, clone_paths?}` → 생성 (workspace 자동). `endpoint` 를 비우면 지금의 기본 서버를 글에 기록(서버 없음 400 `no_server`, 없는 이름 400 `endpoint_missing`). `knobs` 는 표(§17)로 검증(400 `bad_knob`), `model` 필수(400 `model_required`/`dialect_unbound` — 그 서버의 표로 판정). clone_from+clone_paths 면 원본에서 선택 파일 복사(§4 clone) **v1.42.0**: clone 은 행 삽입·mkdir·**작업 시작**까지만 하고 바로 돌려준다 — 응답·목록 행의 `cloning`(진행 중일 때 스냅샷, 아니면 `null`), 복사 실패(traversal 등)는 400 대신 작업이 `failed` 로 남긴다(§4). |
 | GET | `/api/posts/{id}/clone` | 복제 작업 스냅샷 (v1.42.0) `{state: running·done·failed, bytes_done, bytes_total, files_done, files_total, current, error}` — 작업이 없으면(복제가 아닌 글·끝난 지 10분·보드 재시작) 404. 모달 250 ms·카드 1 s 폴링 |
-| GET | `/api/folder?path=<경로>` | 이 컴퓨터의 폴더 (v1.71.0) `{name, path, files, bytes, repo}` — `repo` 는 git 저장소면 지금의 `{branch, commit}`(읽지 못하면 `commit` 이 null), 아니면 null(v1.75.0). 수는 새 글의 `clone_folder: <경로>`(사람만 — `Origin` 필수; 대화만 빼고 전부 복사, `clone_from` 과 함께 쓰면 400)가 복사할 것과 같은 수. 못 쓰는 폴더면 둘 다 409 와 그 문장([FLOW.md](FLOW.md)) |
-| GET | `/api/posts/{id}/files` | 대화(`.agent-cli`)만 뺀 작업 폴더의 `{files, bytes}` (v1.67.0) — 새 글의 `clone_files: true`(`clone_from` 에서 대화만 빼고 전부 복사, `clone_paths` 와 함께 쓰면 400)가 복사할 것과 같은 수. 폴더가 없으면 404 |
-| POST | `/api/posts/{id}/release` | `{topic}` — 흐름의 방을 보통 글로 (v1.67.0): 방을 내리고, 엔진이 쓴 `STEP.md` 를 지우고, 소속(`flow`)을 떼고 제목을 바꾸고 `auto_approve` 를 끄고 도구를 모두 켠다. 흐름의 방이 아니면 409. 흐름 인스턴스가 부른다(FLOW.md) |
+| GET | `/api/folder?path=<경로>` | 흐름의 일이 시작할 이 컴퓨터의 폴더의 판정 (v1.71.0) `{path, repo}` — `repo` 는 git 저장소면 지금의 `{branch, commit, branches}`(커밋을 checkout 했으면 `branch` 가 `""`, `branches` 는 로컬 브랜치의 이름들), 아니면 null. 못 쓰는 폴더거나 커밋이 없는 저장소면 409 와 그 문장([FLOW.md](FLOW.md)) |
 | DELETE | `/api/posts/{id}` | 글 삭제 + 그 글의 워크스페이스 디렉토리 삭제(보드 소유) |
 | POST | `/api/posts/{id}/open` | spawn-or-attach → 라우트 등록 → `{url}` 반환(프론트 리다이렉트). 복제 중이면 409 `{reason: "cloning"}`(재시작도 같음, v1.42.0) |
 | POST | `/api/posts/{id}/restart` | 강제 재시작 = stop + respawn → `{url}` 반환. **게이트 없음**(busy/viewer 무시 — 새로 설치한 agent-cli 반영 목적). **토큰 재사용**(열려 있던 뷰어 자동 재연결) + `--resume` 로 같은 세션 유지 |
@@ -212,9 +210,9 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
    않는다 — 링크 너머의 밖 파일을 고쳐 쓰지 않게. 트리 피커는 🔗(펼침 없음, 고를 수 있음).
    **모달을 닫은 뒤 실패**하면 카드는 롤백으로 사라지고 사유는 토스트 `Clone failed: <사유>`
    (모달이 그 글을 보여 주는 중이면 모달에만). 실패를 10분 넘겨 404 로만 보게 되면 범위 밖.
-- **작업 폴더는 언제나 보드가 정한다**(post_id 파생) → 쓰는 쪽의 임의 경로/traversal 위험 0, 공유 충돌 0. 사람이 적는 경로는 둘 —
-  `clone_folder`(v1.71.0)는 읽어서 복사할 뿐이고, 흐름의 새 일이 함께 쓸 저장소(v1.75.0, [FLOW.md](FLOW.md))에는 방들이 `flow/…` 브랜치로 커밋한다(보드는 닫힌 건의 빈 브랜치만 지운다). 목표의 폴더는 읽기만 하고, 방들은 흐름이 가진 git 사본(v1.81.0)에 커밋한다. 판정은 `clone.folder_at`(크기를 묻는 `GET /api/folder` 와 같다), 복사는
-  `clone_files` 와 같은 작업이다. 보드에는 로그인이 없으므로 보드에 닿는 사람은 보드가 읽을 수 있는 폴더를 복사할 수 있다.
+- **작업 폴더는 언제나 보드가 정한다**(post_id 파생) → 쓰는 쪽의 임의 경로/traversal 위험 0, 공유 충돌 0. 사람이 적는 경로는 흐름의
+  일과 목표가 시작할 폴더 하나다. 읽기만 하고, 방들은 흐름이 가진 git 사본(v1.81.0, [FLOW.md](FLOW.md))에 커밋한다. 판정은 `clone.folder_at`(`GET /api/folder`). 보드에는 로그인이
+  없으므로 보드에 닿는 사람은 보드가 읽을 수 있는 폴더를 가져올 수 있다.
 - **DIRECTIVE.md 는 보드가 기록하지 않음** — 세션별 지시는 agent-cli 세션 내 Directives
   드로어 또는 전역 `~/.agent-cli/DIRECTIVE.md` 로 관리(중복·열등한 폼 입력 제거, v1.6.0).
 
