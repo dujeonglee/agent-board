@@ -464,3 +464,23 @@ def test_a_preset_brings_how_a_step_ends(board, browser):
     assert page.input_value("input[data-rounds]") == "5"
     assert _wait(lambda: _saved(board)["steps"][0]["rounds"] == 5)
     assert _saved(board)["steps"][0]["ends"] == "vote"
+
+
+def test_what_a_preset_says_of_itself_is_shown_and_stays_out_of_the_flow(
+    board, browser
+):
+    page = _start_screen(board, browser)
+    row = page.locator(".preset", has_text="sw-improve")
+    shown = row.inner_text().splitlines()  # 줄마다 제 줄에
+    assert any(line.startswith("Use when: ") for line in shown)
+    assert any(line.startswith("Needs: ") for line in shown)
+    row.locator("button[data-act='preset']").click()
+    page.wait_for_selector("#draft .step", timeout=8000)
+    assert _wait(lambda: not page.locator("#create").is_disabled())
+    page.click("#create")
+    page.wait_for_url("**/f/sw-improve/", timeout=8000)
+    flow = json.loads(
+        (board.cfg.flows_root / "sw-improve" / "flow.json").read_text("utf-8")
+    )
+    assert "description" not in flow
+    assert all("does" not in s for s in flow["steps"])

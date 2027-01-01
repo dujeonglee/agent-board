@@ -87,7 +87,7 @@ button.on { border-color:var(--accent); color:var(--accent); font-weight:600; }
   flex-wrap:wrap; gap:4px 10px; align-items:center; min-width:0; }
 .preset .what { flex:1 1 260px; min-width:0; display:flex; flex-direction:column; gap:2px; }
 .preset .what b { overflow-wrap:anywhere; }
-.preset .what span { font-size:13px; overflow-wrap:anywhere; }
+.preset .what span { font-size:13px; overflow-wrap:anywhere; white-space:pre-line; }
 .preset.off .what { opacity:.55; }
 .fields { display:flex; flex-wrap:wrap; gap:10px; }
 .fields label { flex:1 1 220px; min-width:0; font-size:12px; color:var(--mute); display:flex; flex-direction:column; gap:3px; }
