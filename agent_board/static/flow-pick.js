@@ -221,8 +221,6 @@ window.FlowPick = (function () {
   function goalBox(F) {
     const g = F.goal || {};
     const off = F.goal ? "" : " disabled";
-    const how = (value, label) =>
-      `<label><input type="radio" name="goal-how" data-goal-how value="${value}"${(g.how || "copy") === value ? " checked" : ""}> ${label}</label>`;
     if (!F.goal) kept = null; // 나머지 칸도 처음 값으로 그린다
     if (g.folder) lookSoon(F);
     return (
@@ -233,13 +231,12 @@ window.FlowPick = (function () {
       `<label style="display:flex;gap:6px;align-items:center">Tasks per Start<input type="number" data-goal="tasks"${off} min="1" value="${esc(goalTasks(g))}" style="width:64px"></label></div>` +
       `<label style="display:block;margin-top:6px;font-size:13px">Its tasks start from<input type="text" data-goal="folder"${off} placeholder="An empty room" style="width:100%" value="${esc(g.folder || "")}"></label>` +
       '<div id="goal-folder" class="mute" style="font-size:13px"></div>' +
-      `<div id="goal-how" style="margin-top:6px;font-size:13px"${g.how === "share" ? "" : " hidden"}>${how("copy", "Copy it for every room")} ${how("share", "Rooms share it — each on its own branch")}</div>` +
       '<p class="mute" style="margin:8px 0 0;font-size:13px">With a goal, this flow writes its own tasks: when no task is open, the model reads the records and what the rooms see, and adds the next task — ' +
       "until it finds the goal reached or has made this many tasks since Start; then the flow stops. Each task starts from the result of the last accepted one.</p></section>"
     );
   }
 
-  // 적은 폴더를 보드가 어떻게 보는가의 한 줄 — 새 일 칸과 같은 판정(/api/folder). git 저장소면 함께 쓰기를 고를 수 있다
+  // 적은 폴더를 보드가 어떻게 보는가의 한 줄 — 새 일 칸과 같은 판정(/api/folder)
   let looking = null;
   function lookSoon(F) {
     clearTimeout(looking);
@@ -259,17 +256,15 @@ window.FlowPick = (function () {
       }
       const line = document.getElementById("goal-folder");
       if (!line || path !== (F.goal || {}).folder) return; // 그 사이 더 적었거나 화면이 바뀌었다
-      const share = path && F.goal.how === "share";
-      document.getElementById("goal-how").hidden = !share && !(got && got.repo);
-      if (got && share && !got.repo) why = "That folder is not a git repository, so rooms cannot share it.";
       line.className = why ? "err" : "mute";
       line.textContent = why || (got ? folderSaid(got.repo) : "");
     }, 400);
   }
 
   function folderSaid(repo) {
-    if (!repo) return "A folder — every room gets a copy of it.";
-    return repo.branch ? `A git repository on ${repo.branch}.` : "A git repository.";
+    if (!repo) return "A folder. The flow works in its own copy of its files, kept in git; this folder is not changed.";
+    const what = repo.branch ? `A git repository on ${repo.branch}.` : "A git repository.";
+    return `${what} The flow works in its own copy of what is committed; this folder is not changed.`;
   }
 
   // 그 칸(input·change 의 대상 ``t``)이면 고침을 F 에 옮긴다 → 그 칸이었는가. 글자 칸(`data-goal`)은 다시 그리지 않는다 — 커서를 빼앗지 않게
@@ -287,26 +282,17 @@ window.FlowPick = (function () {
     } else if (key === "tasks") {
       F.goal.tasks = Number(t.value);
     } else if (key === "folder") {
-      setFolder(F.goal, t.value.trim());
+      const folder = t.value.trim();
+      if (folder) F.goal.folder = folder;
+      else delete F.goal.folder;
       lookSoon(F);
     } else if (t.dataset.goalModel !== undefined) {
       const c = pickList(F.goal)[+t.value];
       if (c) Object.assign(F.goal, { endpoint: c.endpoint, model: c.model });
     } else if (t.dataset.goalThink !== undefined) {
       F.goal.thinking = t.checked ? "on" : "off";
-    } else if (t.dataset.goalHow !== undefined) {
-      if (F.goal && F.goal.folder) F.goal.how = t.value;
-      lookSoon(F);
     } else return false;
     return true;
-  }
-  // 폴더가 있을 때만 `folder` 와 `how` 가 있다
-  function setFolder(g, folder) {
-    if (folder) Object.assign(g, { folder, how: g.how || "copy" });
-    else {
-      delete g.folder;
-      delete g.how;
-    }
   }
 
   // 흐름 F 의 방과 감사와 목표가 쓰는 서버마다 `at_once` — 1 이면 정의에 없고, 하나도 없으면 열쇠가 없다

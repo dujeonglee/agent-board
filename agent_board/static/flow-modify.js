@@ -61,7 +61,7 @@
   // merge → vote"·"rounds 10 → 4"; 그리고 "rules edited",
   // "tools off ask → ask, edit_file", "auditor none → 서버 · 모델 (thinking on)", "rooms at once on omlx 1 → 2",
   // "wiki none → agent-cli", "tidy when a task closes on → off", "goal added"·"goal removed"·"goal text edited",
-  // "goal model 서버 · 모델 (thinking off) → …", "goal tasks per Start 10 → 3", "goal starts from an empty room → /my/project (share)"
+  // "goal model 서버 · 모델 (thinking off) → …", "goal tasks per Start 10 → 3", "goal starts from an empty room → /my/project"
   const toolsOff = (s) => [...(s.tools_off || [])].sort().join(", ") || "none";
   function changes() {
     const out = [];
@@ -110,7 +110,7 @@
     return out;
   }
   const goalModel = (g) => `${g.endpoint} · ${g.model} (thinking ${g.thinking || "off"})`;
-  const goalFolder = (g) => (g.folder ? `${g.folder} (${g.how})` : "an empty room");
+  const goalFolder = (g) => g.folder || "an empty room";
 
   function say(text) {
     document.getElementById("err").textContent = text;

@@ -10,7 +10,10 @@ from test_flow_modify import FLOW, _flow, _setup
 from test_flow_modify import _open as _open_modify
 
 TEXT, TASKS = "textarea[data-goal='text']", "input[data-goal='tasks']"
-FOLDER_SAID = "A folder — every room gets a copy of it."
+FOLDER_SAID = "A folder. The flow works in its own copy of its files, kept in git; this folder is not changed."
+REPO_SAID = (
+    "The flow works in its own copy of what is committed; this folder is not changed."
+)
 FOLDER, SAID = "input[data-goal='folder']", "#goal-folder"
 HOME = {"endpoint": "home", "model": "m", "thinking": "off"}
 GOAL = {"text": "Every page is true.", **HOME}
@@ -28,10 +31,9 @@ def test_the_draft_saves_a_goal_only_when_there_is_a_text(board, browser, tmp_pa
     assert _wait(lambda: _saved(board).get("goal") == GOAL)
     page.fill(TASKS, "3")
     page.fill(FOLDER, str(folder))
-    want = {**GOAL, "tasks": 3, "folder": str(folder), "how": "copy"}
+    want = {**GOAL, "tasks": 3, "folder": str(folder)}
     assert _wait(lambda: _saved(board)["goal"] == want)
     assert _wait(lambda: page.inner_text(SAID) == FOLDER_SAID)
-    assert page.locator("#goal-how").is_hidden()  # git 저장소가 아니다
     page.fill(FOLDER, str(folder / "gone"))
     assert _wait(lambda: "There is no folder at" in page.inner_text(SAID))
     page.fill(FOLDER, "")
@@ -45,21 +47,22 @@ def test_the_draft_saves_a_goal_only_when_there_is_a_text(board, browser, tmp_pa
     assert _wait(lambda: _saved(board).get("goal", {}).get("tasks") == 3)
 
 
-def test_a_repository_can_be_shared(board, browser, tmp_path):
+def test_a_repository_says_its_branch(board, browser, tmp_path):
     folder = (tmp_path / "project").resolve()
     subprocess.run(["git", "init", "-q", str(folder)], check=True)
     page = _open_draft(board, browser)
     page.fill(TEXT, GOAL["text"])
     page.fill(FOLDER, str(folder))
-    page.wait_for_selector("#goal-how", state="visible", timeout=8000)
-    said = page.inner_text(SAID)  # 커밋이 없는 저장소의 HEAD 는 읽지 못한다
-    assert said == "A git repository."
-    page.check("input[data-goal-how][value='share']")
-    assert _wait(lambda: _saved(board)["goal"]["how"] == "share")
+    # 커밋이 없는 저장소의 HEAD 는 읽지 못한다
+    assert _wait(lambda: page.inner_text(SAID) == f"A git repository. {REPO_SAID}")
+    (folder / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (folder / ".git" / "refs" / "heads" / "main").write_text("a" * 40 + "\n")
     page.reload(wait_until="load")
     page.wait_for_selector("#draft .step", timeout=8000)
-    assert page.locator("input[data-goal-how][value='share']").is_checked()
     assert page.input_value(FOLDER) == str(folder)
+    said = f"A git repository on main. {REPO_SAID}"
+    assert _wait(lambda: page.inner_text(SAID) == said)
+    assert _saved(board)["goal"] == {**GOAL, "folder": str(folder)}
 
 
 ADDED = "goal added (home · m (thinking off), 2 per Start, starts from an empty room)"
