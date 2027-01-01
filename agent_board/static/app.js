@@ -496,7 +496,7 @@
       const act = f.running ? "stop" : "start";
       row.querySelector(".flow-top").innerHTML =
         `<span class="flow-icon" aria-hidden="true">🔁</span>` +
-        `<a class="flow-name" href="${esc(f.url)}"${$sameTab.checked ? "" : ' target="_blank"'}>${esc(f.name)}</a>` +
+        `<a class="flow-name" href="${esc(f.url)}">${esc(f.name)}</a>` +
         `<span class="flow-spacer"></span>` +
         (f.need_you ? `<span class="flow-chip you">${f.need_you} need you</span>` : "") +
         `<span class="flow-chip ${st.cls}">${st.label}</span>` +
@@ -529,8 +529,7 @@
   }
 
   function openDraft() {
-    if ($sameTab.checked) location.href = "/flows/new";
-    else window.open("/flows/new", "_blank");
+    location.href = "/flows/new";
   }
 
   function roomBox(p) {

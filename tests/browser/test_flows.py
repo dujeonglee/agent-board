@@ -178,19 +178,25 @@ def test_a_stopped_row_hides_the_sentence_that_repeats_the_chip(board, browser):
         inst.close()
 
 
-def test_a_flow_and_the_draft_open_in_a_new_tab(board, browser):
+def test_a_flow_and_the_draft_open_in_this_tab(board, browser):
     inst = FakeInstance(board)
     try:
         ctx = browser.new_context()
         page = ctx.new_page()
-        page.goto(board.url, wait_until="load")
-        page.wait_for_selector(".flow[data-flow='t']", timeout=8000)
-        with ctx.expect_page() as opened:
-            page.click("a.flow-name")
-        assert opened.value.url == f"{board.url}f/t/"
-        with ctx.expect_page() as opened:
-            page.click("#new-flow")
-        assert opened.value.url == f"{board.url}flows/new"
-        assert page.url == board.url
+
+        def opens(press: str, where: str) -> None:
+            page.goto(board.url, wait_until="load")
+            page.wait_for_selector(press, timeout=8000)
+            assert not page.is_checked("#same-tab")  # 방만 고르는 체크박스다
+            page.click(press)
+            page.wait_for_url(board.url + where, timeout=8000)
+            assert len(ctx.pages) == 1
+
+        opens("a.flow-name", "f/t/")
+        opens("#new-flow", "flows/new")
+        draft = board.cfg.flows_root / ".draft" / "flow.json"
+        draft.parent.mkdir(exist_ok=True)
+        draft.write_text('{"name": "half", "steps": []}', encoding="utf-8")
+        opens(".flow-open", "flows/new")
     finally:
         inst.close()
