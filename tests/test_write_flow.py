@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 import uvicorn
-from test_flow_draft import client  # noqa: F401
+from test_flow_draft import asking, client  # noqa: F401
 
 from agent_board import writer
 from agent_board.instances import pid_alive
@@ -222,9 +222,9 @@ def test_the_words_and_the_model_come_first(client, answers) -> None:  # noqa: F
 # ── 멈춤 ──
 
 
-def test_the_run_ends_when_the_screen_leaves(client, answers, tmp_path) -> None:  # noqa: F811
-    """진짜 서버에서 — `TestClient` 는 도중에 끊지 못한다."""
-    answers(GOOD, sleep=60)
+@pytest.fixture
+def leave(client, answers, tmp_path):  # noqa: F811
+    """요청을 보내고 런이 뜬 뒤에 끊는다 → 그 런의 pid. 진짜 서버에서 — `TestClient` 는 도중에 끊지 못한다."""
     server = uvicorn.Server(uvicorn.Config(client.app, port=0, log_level="error"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -233,18 +233,30 @@ def test_the_run_ends_when_the_screen_leaves(client, answers, tmp_path) -> None:
         assert time.time() < end, "the board did not start"
         time.sleep(0.05)
     port = server.servers[0].sockets[0].getsockname()[1]
-    try:
+
+    def go(path: str, body: dict) -> int:
+        answers(GOOD, sleep=60)
         with pytest.raises(httpx.ReadTimeout):
-            httpx.post(
-                f"http://127.0.0.1:{port}/api/write-flow",
-                json={"text": "x", "writer": WHO},
-                timeout=5,
-            )
-        pid = int((tmp_path / "pid").read_text())
-        end = time.time() + 20
-        while pid_alive(pid):
-            assert time.time() < end, "the run goes on"
-            time.sleep(0.05)
-    finally:
-        server.should_exit = True
-        thread.join(20)
+            httpx.post(f"http://127.0.0.1:{port}{path}", json=body, timeout=5)
+        return int((tmp_path / "pid").read_text())
+
+    yield go
+    server.should_exit = True
+    thread.join(20)
+
+
+def ends(pid: int, seconds: float) -> bool:
+    end = time.time() + seconds
+    while pid_alive(pid):
+        if time.time() > end:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def test_the_run_ends_when_the_screen_leaves(leave) -> None:
+    assert ends(leave("/api/write-flow", {"text": "x", "writer": WHO}), 20)
+
+
+def test_a_text_is_written_to_the_end_when_the_screen_leaves(leave) -> None:
+    assert not ends(leave("/api/write-text", asking()), 3)
