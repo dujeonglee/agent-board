@@ -254,9 +254,12 @@ def ends(pid: int, seconds: float) -> bool:
     return True
 
 
-def test_the_run_ends_when_the_screen_leaves(leave) -> None:
-    assert ends(leave("/api/write-flow", {"text": "x", "writer": WHO}), 20)
-
-
-def test_a_text_is_written_to_the_end_when_the_screen_leaves(leave) -> None:
-    assert not ends(leave("/api/write-text", asking()), 3)
+@pytest.mark.parametrize(
+    "path,body",
+    [
+        ("/api/write-flow", {"text": "x", "writer": WHO}),
+        ("/api/write-text", asking()),
+    ],
+)
+def test_the_run_ends_when_the_screen_leaves(leave, path, body) -> None:
+    assert ends(leave(path, body), 20)

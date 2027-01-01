@@ -137,7 +137,7 @@ def write(
 ) -> str:
     """``target``(모델 단계의 번호, 또는 `goal`)의 글을 모델 ``who`` 가 다시 쓴다 → 그 글. 못 하면 :class:`WriterProblem`.
 
-    ``stop`` 이 켜지면 그만둔다 — 보드가 끝날 때."""
+    ``stop`` 이 켜지면 그만둔다."""
     if target == GOAL:
         what, now = "goal", (flow.get(GOAL) or {}).get("text")
         first = "Write the goal in a line or two first."

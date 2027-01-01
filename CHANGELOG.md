@@ -14,6 +14,7 @@
 ### Changed
 
 - 딸려 오는 프리셋 둘의 `description` 이 네 줄이 되었다: 용도, `Use when:`, `Not for:`, `Needs:`. 시작 화면에 줄마다 보인다.
+- `Write the prompt from this` 와 `Write the goal from this` 를 누르고 화면을 떠나면 그 런도 끝난다. 전에는 받을 화면이 없어도 끝까지 돌았다.
 
 ### 알아 둘 것
 

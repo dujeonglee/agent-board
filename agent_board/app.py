@@ -730,14 +730,11 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(e)) from None
         return {"url": f"/f/{name}/"}
 
-    @app.post("/api/write-flow")
-    async def write_flow(body: WriteFlow, request: Request):
-        """사람의 글로 흐름을 짜거나 프리셋을 고른다 → ``{preset, flow}``(`writer.write_flow`). 못 하면 409 와 그 문장.
-        화면이 요청을 끊거나(Stop, 떠난 화면) 보드가 끝나면 그 런을 끝낸다. 아무것도 저장하지 않는다 — 화면이 초안에 넣는다."""
+    async def _written(request: Request, work, *ask):
+        """쓰는 일 ``work`` 를 제 스레드에서 → 그 답. 못 하면 409 와 그 문장. 화면이 요청을 끊거나(Stop, 떠난 화면) 보드가 끝나면
+        그 런을 끝낸다."""
         stop = threading.Event()
-        job = asyncio.get_running_loop().run_in_executor(
-            writers, writer.write_flow, config, body.text, body.writer, stop
-        )
+        job = asyncio.get_running_loop().run_in_executor(writers, work, *ask, stop)
         try:
             while not (await asyncio.wait({job}, timeout=LEFT_S))[0]:
                 if closing.is_set() or await request.is_disconnected():
@@ -748,18 +745,19 @@ def create_app(
         finally:
             stop.set()
 
+    @app.post("/api/write-flow")
+    async def write_flow(body: WriteFlow, request: Request):
+        """사람의 글로 흐름을 짜거나 프리셋을 고른다 → ``{preset, flow}``(`writer.write_flow`).
+        아무것도 저장하지 않는다 — 화면이 초안에 넣는다."""
+        ask = (config, body.text, body.writer)
+        return await _written(request, writer.write_flow, *ask)
+
     @app.post("/api/write-text")
-    async def write_text(body: WriteText):
-        """모델 단계 하나의 글을 프롬프트로, 또는 흐름의 목표를 다 쓴 글로 → ``{text}``. 못 하면 409 와 그 문장.
+    async def write_text(body: WriteText, request: Request):
+        """모델 단계 하나의 글을 프롬프트로, 또는 흐름의 목표를 다 쓴 글로 → ``{text}``.
         아무것도 저장하지 않는다 — 화면이 칸에 넣고(Undo 를 위해 앞 글을 쥔 채) 보통의 저장으로 저장한다."""
-        ask = (config, body.flow, body.target, body.writer, closing)
-        try:
-            text = await asyncio.get_running_loop().run_in_executor(
-                writers, writer.write, *ask
-            )
-        except writer.WriterProblem as e:
-            raise HTTPException(status_code=409, detail=str(e)) from None
-        return {"text": text}
+        ask = (config, body.flow, body.target, body.writer)
+        return {"text": await _written(request, writer.write, *ask)}
 
     # ── 흐름 프리셋 (v1.60.0) — 초안의 시작값. 목록은 두 폴더(딸려 온 것·내 것)에서, 쓰기는 브라우저의 요청만 ──
     @app.get("/api/presets")
