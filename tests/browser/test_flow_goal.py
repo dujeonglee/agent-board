@@ -9,6 +9,8 @@ from test_flow_draft import _saved, _wait
 from test_flow_modify import FLOW, _flow, _setup
 from test_flow_modify import _open as _open_modify
 
+from agent_board.flow import look, serve
+
 TEXT, TASKS = "textarea[data-goal='text']", "input[data-goal='tasks']"
 FOLDER_SAID = "A folder. The flow works in its own copy of its files, kept in git; this folder is not changed."
 REPO_SAID = (
@@ -87,3 +89,19 @@ def test_modify_adds_and_removes_the_goal(board, browser):
     assert "goal removed" in page.inner_text("#confirm")
     page.click("button[data-act='save']")
     assert _wait(lambda: "goal" not in _flow(board))
+
+
+def test_the_goal_text_folds(browser):
+    """흐름 화면의 목표 글 — 세 줄까지, 누르면 전부."""
+    lines = "\n".join(f"line {n}" for n in range(8))
+    page = browser.new_page()
+    page.set_content(look.page("t", "t", serve.goal_text({"goal_text": lines}), ""))
+    tall = lambda: page.evaluate("document.querySelector('.clip').offsetHeight")
+    folded = tall()
+    assert page.inner_text(".more") == "Show all"
+    page.click(".goal summary")
+    assert page.inner_text(".more") == "Show less"
+    assert tall() > 2 * folded
+    page.click(".goal summary")
+    assert tall() == folded
+    page.close()

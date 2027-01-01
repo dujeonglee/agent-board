@@ -348,6 +348,19 @@ def test_the_screens_say_who_wrote_the_task(make) -> None:
     assert page.count("<span class='chip'>AI</span>") == 1  # 닫힌 건에만
 
 
+def test_the_flow_screen_shows_the_goal(make) -> None:
+    lab = make(_flow(text="Every page\nis <true>."))
+    shown = "<span class='clip'>Every page\nis &lt;true&gt;.</span>"
+    line = "<p class='sentence mute'>Goal: 0 of 10 tasks made since Start.</p>"
+    page = serve.flow_page(lab.inst.state(), "/f/t")
+    assert f"{line}<details class='goal'><summary>{shown}" in page
+    lab.inst.sentence = lab.lap()
+    page = serve.flow_page(lab.inst.state(), "/f/t")  # 다음 일을 쓰는 동안에도
+    assert shown in page and page.count("Goal: writing the next task…") == 1
+    lab.bench.write_flow(copy.deepcopy(FLOW))
+    assert "class='goal'" not in serve.flow_page(lab.inst.state(), "/f/t")
+
+
 # ── 폴더가 있는 목표 ──
 
 LINE = {"endpoint": "local", "model": "m", "thinking": "off"}

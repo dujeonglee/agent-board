@@ -256,7 +256,7 @@ class Instance:
         audit = self.audit.line() if self.audit.auditor() else ""
         branches = self.dropped.line()
         commit, tidy = self.tidy.committed(), self.tidy.line()
-        goal = self.goal.line(view)
+        goal, aim = self.goal.line(view), self.goal.aim()
         return {
             **view,
             **seen,
@@ -266,6 +266,7 @@ class Instance:
             **({"tidy": tidy} if tidy else {}),
             **({"audit": audit} if audit else {}),
             **({"goal": goal} if goal else {}),
+            **({"goal_text": aim["text"]} if aim else {}),
             "need_you": view["need_you"] + len({*seen["waiting"], *seen["ended"]}),
             "sentence": self.sentence,
         }
@@ -801,6 +802,17 @@ def models_list(step: dict) -> str:
     )
 
 
+def goal_text(s: dict) -> str:
+    """목표의 글 — 처음 세 줄만 보이고, 누르면 전부다(접는 것은 `look` 의 CSS)."""
+    text = s.get("goal_text")
+    if not text:
+        return ""
+    return (
+        f"<details class='goal'><summary><span class='clip'>{escape(text)}</span>"
+        "<span class='more'><span>Show all</span><span>Show less</span></span></summary></details>"
+    )
+
+
 def flow_page(
     s: dict,
     base: str,
@@ -816,6 +828,14 @@ def flow_page(
     ``asking`` 이면 Delete 의 확인 칸(이름을 적는다) — 쓰는 동안 다시 그리지 않는다. ``preset`` 이면 같은 이름의 내
     프리셋이 있어 버튼 글이 ``Replace preset <이름>``. ``saved`` 는 고치기(`/modify`, 보드가 받는다)를 저장하고 돌아온
     것 — 다시 뜰 방의 수, 멈춰 있는 동안 한 문장으로 보인다. ``posts`` 는 새 일이 시작할 수 있는 글들."""
+
+    def line(key: str) -> str:
+        """한 줄 — 도는 정리와 감사와 목표는 바퀴의 문장이 말한다."""
+        said = s.get(key)
+        if not said or said in s["sentence"]:
+            return ""
+        return f"<p class='sentence mute'>{escape(said)}</p>"
+
     run = "Running" if s["running"] else "Stopped"
     switch = "stop" if s["running"] else "start"
     counts = f"{s['open']} open" + (
@@ -843,12 +863,9 @@ def flow_page(
             if saved is not None and not s["running"]
             else ""
         )
-        # 도는 정리와 감사와 목표는 바퀴의 문장이 말한다
-        + "".join(
-            f"<p class='sentence mute'>{escape(s[k])}</p>"
-            for k in ("goal", "wiki", "branches", "commit", "tidy", "audit")
-            if s.get(k) and s[k] not in s["sentence"]
-        )
+        + line("goal")
+        + goal_text(s)
+        + "".join(line(k) for k in ("wiki", "branches", "commit", "tidy", "audit"))
     )
     stopped = (
         ""
