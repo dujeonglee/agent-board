@@ -136,11 +136,11 @@ class Ledger:
         )
 
     def copied_from(self, n: int, path: str) -> None:
-        """새 건의 글이 사람이 적은 폴더 ``path`` 의 사본이다 — :meth:`new_case` 와 같은 트랜잭션에서."""
+        """새 건이 시작한 글이나 저장소가 사람이 적은 폴더 ``path`` 의 사본이다 — :meth:`new_case` 와 같은 트랜잭션에서."""
         self.db.execute("INSERT INTO folders (case_n, path) VALUES (?, ?)", (n, path))
 
     def folder(self, n: int) -> str | None:
-        """폴더의 사본인 글에서 시작한 건이면 그 폴더."""
+        """폴더의 사본에서 시작한 건이면 그 폴더."""
         row = self.db.execute("SELECT path FROM folders WHERE case_n = ?", (n,))
         return next((r[0] for r in row), None)
 
@@ -168,7 +168,7 @@ class Ledger:
     def last_folder(self) -> dict | None:
         """가장 최근에 만든 건이 폴더에서 시작했으면 ``{path, shared}`` — ``shared`` 는 복사하지 않고 함께 쓰는가."""
         row = self.db.execute(
-            "SELECT COALESCE(repos.path, folders.path) AS path, repos.path IS NOT NULL AS shared "
+            "SELECT COALESCE(folders.path, repos.path) AS path, folders.path IS NULL AS shared "
             "FROM cases LEFT JOIN repos ON repos.case_n = n LEFT JOIN folders ON folders.case_n = n "
             "ORDER BY n DESC LIMIT 1"
         ).fetchone()

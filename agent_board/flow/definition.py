@@ -21,7 +21,7 @@
 닫힐 때 그 wiki 를 정리한다(`tidy`).
 
 흐름의 `goal`(없어도 된다)은 사람이 적은 목표다 — `text`, 다음 일을 쓰는 모델 `endpoint`·`model`·`thinking`, Start 한 번에 만들 일의 수
-`tasks`(1 이상의 정수, 없으면 10), 첫 일이 시작할 폴더 `folder`(없으면 빈 방)와 그것을 쓰는 법 `how`(`copy` 또는 `share`).
+`tasks`(1 이상의 정수, 없으면 10), 첫 일이 시작할 폴더 `folder`(없으면 빈 방).
 열린 일이 없으면 그 모델이 다음 일을 만들고, 끝나면 흐름이 멈춘다(`flow.goal`).
 
 프리셋(초안의 시작값)은 같은 모양에서 `name`·`auditor`·`at_once`·`wiki`·`tidy`·`goal` 과 모델 줄의 서버·모델을 뺀 것이다 — :func:`as_preset`,
@@ -38,7 +38,7 @@ from collections.abc import Callable
 from html import escape
 from string import ascii_uppercase
 
-from agent_board.flow_env import NAME, SHARE
+from agent_board.flow_env import NAME
 
 FLOW_FILE = "flow.json"  # 흐름의 폴더에 이 파일이 있으면 흐름이다
 MODEL, HUMAN, CLOSED = "model", "human", "closed"  # 단계를 누가 하는가 / 닫힌 건의 상태
@@ -53,7 +53,6 @@ AT_ONCE = "at_once"  # 정의의 열쇠 — 서버 이름 → 이 흐름의 방�
 WIKI = "wiki"  # 정의의 열쇠이자 방의 노브 — 이 흐름의 모든 방이 읽고 메모를 남기는 wiki
 TIDY = "tidy"  # 정의의 열쇠 — 건이 닫힐 때 그 wiki 를 정리하는가, 없으면 한다
 GOAL = "goal"  # 정의의 열쇠 — 목표
-COPY = "copy"  # 목표의 폴더를 쓰는 법(`how`) — 방마다 사본, 아니면 `SHARE`
 GOAL_TASKS = 10  # Start 한 번에 목표가 만드는 일의 수의 기본값
 AUDIT_SUFFIX = "-audit"  # 감사가 쓰는 프리셋의 이름 = 흐름의 이름 + 이것
 #: 판정 때 모델 줄에 채우는 서버·모델 — 프리셋에는 없다(컴퓨터마다 다르다). 고르면 초안이 보드 기본값으로 채운다
@@ -159,8 +158,6 @@ def _goal_problem(goal) -> str | None:
     folder = goal.get("folder", "")
     if not isinstance(folder, str):
         return "The goal's folder is a path."
-    if folder and goal.get("how") not in (COPY, SHARE):
-        return f"The goal's folder is used by {COPY} or {SHARE}."
     return None
 
 

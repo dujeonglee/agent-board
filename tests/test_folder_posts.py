@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 import time
 from pathlib import Path
 
 import pytest
 from test_app import BOARD_URL, _client
-from test_flow_engine import FLOW
 
 from agent_board import clone, osdep
 
@@ -189,29 +187,3 @@ def test_a_failed_copy_leaves_no_post(board, project, monkeypatch) -> None:
     job = _job(c, post_id)
     assert (job["state"], job["error"]) == ("failed", "disk full")
     assert store.list_posts() == [] and not cfg.workspace_for(post_id).exists()
-
-
-def _aims(cfg, name: str, folder: Path, how: str) -> None:
-    """목표가 ``folder`` 를 ``how`` 로 쓰는 흐름."""
-    goal = {"text": "x", "endpoint": "local", "model": "m"}
-    goal |= {"folder": str(folder), "how": how}
-    place = cfg.flows_root / name
-    place.mkdir(parents=True)
-    (place / "flow.json").write_text(json.dumps({**FLOW, "name": name, "goal": goal}))
-
-
-def test_a_flow_copies_the_folder_of_its_goal(board, project, tmp_path) -> None:
-    """흐름의 인스턴스는 브라우저가 아니다 — 사람이 목표에 적은, 복사하는 폴더만 된다."""
-    cfg, _store, c = board
-    (tmp_path / "way-in").symlink_to(project)  # 적은 글자가 아니라 같은 폴더인가
-    (tmp_path / "shared").mkdir()
-    (tmp_path / "other").mkdir()
-    _aims(cfg, "gone", tmp_path / "gone", "copy")
-    _aims(cfg, "one", tmp_path / "way-in", "copy")
-    _aims(cfg, "two", tmp_path / "shared", "share")
-    r = _make(c, str(project), headers=None)
-    assert r.status_code == 200
-    assert _job(c, r.json()["post_id"])["state"] == "done"
-    for path in (tmp_path / "other", tmp_path / "shared", project / "src"):
-        assert _make(c, str(path), headers=None).status_code == 403
-    assert _make(c, str(tmp_path / "gone"), headers=None).status_code == 403

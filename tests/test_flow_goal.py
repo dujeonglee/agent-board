@@ -9,6 +9,7 @@ import copy
 import html
 import json
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -25,7 +26,7 @@ from test_flow_repo import project  # noqa: F401
 from test_flow_wiki import WITH
 from test_repo import commit, git
 
-from agent_board import clone
+from agent_board import repo
 from agent_board.flow import serve
 from agent_board.flow.goal import Stuck, judge
 
@@ -411,16 +412,18 @@ def work(tmp_path: Path, monkeypatch) -> Iterator:
 
 
 def _shared(folder: Path, flow: dict = MINE) -> dict:
-    return _flow(flow, folder=str(folder), how="share")
+    return _flow(flow, folder=str(folder))
 
 
 def _works(folder: Path, branch: str, start: str, *names: str) -> str:
-    """방이 할 일 — ``start`` 에서 브랜치를 갈라 파일마다 커밋 하나. 저장소의 checkout 은 main 그대로다 → 마지막 커밋."""
-    git(folder, "checkout", "-q", "-b", f"flow/t-{branch}", start)
-    last = start
-    for name in names:
-        last = commit(folder, name)
-    git(folder, "checkout", "-q", "main")
+    """방이 할 일 — ``start`` 에서 브랜치를 갈라 worktree 에서 파일마다 커밋 하나 → 마지막 커밋."""
+    with tempfile.TemporaryDirectory() as tmp:
+        room = Path(tmp) / "work"
+        git(folder, "worktree", "add", "-q", str(room), "-b", f"flow/t-{branch}", start)
+        last = start
+        for name in names:
+            last = commit(room, name)
+        git(folder, "worktree", "remove", str(room))
     return last
 
 
@@ -431,6 +434,8 @@ def test_the_first_task_starts_at_the_repository(work, project) -> None:  # noqa
     before = git(project, "worktree", "list")
     case = w.task()
     assert (case["repo"]["branch"], case["repo"]["start"]) == ("main", head)
+    assert Path(case["repo"]["path"]).parent == w.lab.dir / "repos"
+    assert git(project, "branch", "--list", "flow/*") == ""
     run = w.runs()[0]
     assert run["files"]["files.txt"] == "a.txt  1\n"
     assert str(w.temp) in run["args"][-1]
@@ -441,11 +446,12 @@ def test_the_first_task_starts_at_the_repository(work, project) -> None:  # noqa
 @pytest.mark.parametrize("flow", [MINE, MODELS])
 def test_the_next_task_starts_at_the_last_result(work, project, flow) -> None:  # noqa: F811
     w = work(_shared(project, flow))
-    start = w.task()["repo"]["start"]
-    made = _works(project, "1-write-A", start, "b.txt")
+    here = w.task()["repo"]
+    copy_ = Path(here["path"])
+    made = _works(copy_, "1-write-A", here["start"], "b.txt")
     w.lab.send("write", 1)
     if flow is MODELS:
-        made = _works(project, "1-check-A", made, "c.txt")
+        made = _works(copy_, "1-check-A", made, "c.txt")
         file = w.lab.note(w.lab.tmp / "h", "Could not finish.")
         w.lab.ok("accept", file, step="check", case=1)
         result = "flow/t-1-check-A"
@@ -463,16 +469,17 @@ def test_the_next_task_starts_at_the_last_result(work, project, flow) -> None:  
 
 def test_a_dropped_or_empty_task_leaves_the_result_before_it(work, project) -> None:  # noqa: F811
     w = work(_shared(project))
-    start = w.task()["repo"]["start"]
-    made = _works(project, "1-write-A", start, "b.txt")
+    here = w.task()["repo"]
+    copy_ = Path(here["path"])
+    made = _works(copy_, "1-write-A", here["start"], "b.txt")
     w.lab.send("write", 1)
     w.lab.human(1, "accept")
     assert w.task()["repo"]["start"] == made
-    _works(project, "2-write-A", made, "bad.txt")
+    _works(copy_, "2-write-A", made, "bad.txt")
     w.lab.send("write", 2)
     w.lab.human(2, "drop", note="Wrong.")
     assert w.task()["repo"]["start"] == made
-    _works(project, "3-write-A", made)  # 커밋이 없다
+    _works(copy_, "3-write-A", made)  # 커밋이 없다
     w.lab.send("write", 3)
     w.lab.human(3, "accept")
     case = w.task()
@@ -496,8 +503,9 @@ def test_a_persons_task_is_not_a_result(work, project) -> None:  # noqa: F811
 def test_another_folder_starts_anew(work, project, tmp_path_factory) -> None:  # noqa: F811
     """목표의 폴더를 바꾸면 옛 폴더의 결과에서 시작하지 않는다 — 같은 이름의 브랜치가 거기 있어도."""
     w = work(_shared(project))
-    start = w.task()["repo"]["start"]
-    _works(project, "1-write-A", start, "b.txt")
+    here = w.task()["repo"]
+    start = here["start"]
+    _works(Path(here["path"]), "1-write-A", start, "b.txt")
     w.lab.send("write", 1)
     (w.lab.dir / "state" / "started").unlink()
     w.lab.human(1, "accept")
@@ -515,40 +523,53 @@ def _shown(case: dict) -> tuple[list[str], list[str]]:
     return lines, re.findall(r"<pre>(.*?)</pre>", said, re.DOTALL)
 
 
-def test_what_the_screens_say_of_the_folder(work, project) -> None:  # noqa: F811
-    """목표의 일 뒤의 새 일 칸의 시작값과, 일 화면의 줄과 명령."""
-    w = work(_shared(project))
-    case = w.task()
-    start = case["repo"]["start"]
-    first = (
-        f"Repository: {project} · started from main ({start[:7]}) · nothing is copied"
-    )
-    assert _shown(case)[0][0] == first
-    assert w.lab.view()["last_folder"] == {"path": str(project), "shared": True}
-    _works(project, "1-write-A", start, "b.txt")
-    w.lab.send("write", 1)
-    w.lab.human(1, "accept")
-    (take, clear) = _shown(w.lab.view_case(1))[1]
-    git_ = f"git -C '{project}'"
-    assert take.splitlines()[1:] == [f"{git_} merge flow/t-1-write-A"]
-    assert "worktree prune" in clear
-
-
-def test_a_folder_that_is_no_repository_stops_it(work, tmp_path_factory) -> None:
-    folder = tmp_path_factory.mktemp("plain")
+@pytest.mark.parametrize("kind", ["project", "plain"])
+def test_what_the_screens_say_of_the_folder(work, kind, request) -> None:
+    """목표의 일 뒤의 새 일 칸의 시작값과, 일 화면의 줄과 명령 — 명령은 그대로 돌려 본다."""
+    folder = request.getfixturevalue(kind).resolve()
     w = work(_shared(folder))
-    assert w.stuck() == "that folder is not a git repository"
-    assert w.runs() == []
+    case = w.task()
+    copy_, start = case["repo"]["path"], case["repo"]["start"]
+    first = f"Repository: {copy_} · the flow's copy of {folder} · started from main ({start[:7]})"
+    assert _shown(case)[0][0] == first
+    assert w.lab.view()["last_folder"] == {"path": str(folder), "shared": False}
+    _works(Path(copy_), "1-write-A", start, "b.txt")
+    w.lab.send("write", 1)
+    assert _shown(w.lab.view_case(1))[1] == []
+    w.lab.human(1, "accept")
+    lines, (take,) = _shown(w.lab.view_case(1))
+    assert lines[-1] == f"Result: branch flow/t-1-write-A in {copy_}"
+    out = w.temp.parent / "out"
+    out.mkdir()
+    head, *commands = take.splitlines()
+    if kind == "project":
+        assert head == f"# take the result into the branch you are on in {folder}"
+        out = folder
+    else:
+        assert head == "# get the files of the result in a new folder named result"
+    for command in commands:
+        _program, *args = shlex.split(command)
+        git(out, *args)
+    there = folder if kind == "project" else out / "result"
+    assert (there / "a.txt").exists() and (there / "b.txt").exists()
+    assert kind == "project" or not (folder / "b.txt").exists()
+
+
+def test_a_folder_that_is_no_repository_becomes_one(work, tmp_path_factory) -> None:
+    folder = tmp_path_factory.mktemp("plain").resolve()
+    (folder / "a.txt").write_text("first")
+    w = work(_shared(folder))
+    here = w.task()["repo"]
+    assert here["branch"] == "main" and here["folder"] == str(folder)
+    assert git(Path(here["path"]), "show", f"{here['start']}:a.txt") == "first"
+    assert w.runs()[0]["files"]["files.txt"] == "a.txt  5\n"
+    assert [p.name for p in folder.iterdir()] == ["a.txt"]
 
 
 def test_a_folder_that_is_gone_stops_it(work, tmp_path_factory) -> None:
     folder = tmp_path_factory.mktemp("plain") / "gone"
     w = work(_shared(folder))
     assert w.stuck() == f"There is no folder at {folder}"
-
-
-def _copies(folder: Path) -> dict:
-    return _flow(MINE, folder=str(folder), how="copy")
 
 
 @pytest.fixture
@@ -559,87 +580,137 @@ def plain(tmp_path_factory) -> Path:
     return folder
 
 
+def _accepted(w: Work, n: int, here: dict, *names: str) -> str:
+    """건 ``n`` 의 방이 커밋하고 사람이 받아들인다 → 그 커밋."""
+    made = _works(Path(here["path"]), f"{n}-write-A", here["start"], *names)
+    w.lab.send("write", n)
+    w.lab.human(n, "accept")
+    return made
+
+
 def test_a_folder_is_copied_once_and_results_go_on(work, plain) -> None:
-    """첫 일은 폴더의 사본에서, 그다음은 앞 일의 결과 글에서 — 지운 글이면 그 앞의 것."""
-    w = work(_copies(plain))
-
-    def accepted(n: int, text: str) -> str:
-        w.lab.woken("write/A")
-        room = w.lab.room("write/A")
-        (w.board.ws(room) / "a.txt").write_text(text)
-        w.lab.send("write", n)
-        w.lab.human(n, "accept")
-        return room
-
-    source = w.task()["files"]["source"]
-    assert w.board.plain() == {source: "notes"}
-    assert w.board.files(source) == {"a.txt": "first"}
-    assert str(plain) in w.runs()[0]["args"][-1]
-    assert w.runs()[0]["files"]["files.txt"] == "a.txt  5\n"
-    one = accepted(1, "one!")
+    """첫 일은 폴더의 사본에서, 그다음은 앞 일의 결과에서 — 그 브랜치를 지웠으면 그 앞의 것."""
+    w = work(_shared(plain))
+    first = w.task()["repo"]
+    assert w.board.plain() == {}
+    one = _accepted(w, 1, first, "b.txt")
+    (plain / "late.txt").write_text("결과가 있으면 원본을 보지 않는다")
     case = w.task()
-    assert case["n"] == 2 and case["files"]["source"] == one
-    assert str(w.board.ws(one)) in w.runs()[1]["args"][-1]
-    assert w.runs()[1]["files"]["files.txt"] == "a.txt  4\n"
+    assert case["n"] == 2 and case["repo"]["start"] == one
+    assert w.runs()[1]["files"]["files.txt"] == "a.txt  5\nb.txt  1\n"
     assert w.lab.view()["last_folder"] == {"path": str(plain), "shared": False}
-    two = accepted(2, "two")
-    assert w.task()["files"]["source"] == two
+    two = _accepted(w, 2, case["repo"], "c.txt")
+    assert w.task()["repo"]["start"] == two
     w.lab.human(3, "drop", note="No.")
-    w.board.store.delete(two)
-    assert w.task()["files"]["source"] == one
-    assert (plain / "a.txt").read_text() == "first"
-    assert set(w.board.plain()) == {source, one}
+    git(Path(first["path"]), "branch", "-D", "flow/t-2-write-A")
+    assert w.task()["repo"]["start"] == one
+    assert w.board.plain() == {}
+    assert sorted(p.name for p in plain.iterdir()) == ["a.txt", "late.txt"]
+
+
+@pytest.mark.parametrize("kind", ["project", "plain"])
+def test_without_a_result_it_starts_at_the_folder_as_it_is_now(
+    work, kind, request
+) -> None:
+    folder = request.getfixturevalue(kind)
+    w = work(_shared(folder))
+    first = w.task()["repo"]
+    w.lab.human(1, "drop", note="No.")
+    if kind == "project":
+        commit(folder, "late.txt")
+    else:
+        (folder / "late.txt").write_text("x")
+    again = w.task()["repo"]
+    assert again["path"] == first["path"] and again["start"] != first["start"]
+    assert "late.txt" in w.runs()[1]["files"]["files.txt"]
 
 
 def test_another_folder_is_copied_anew(work, plain, tmp_path_factory) -> None:
-    w = work(_copies(plain))
-    w.task()
-    w.lab.woken("write/A")
-    w.lab.send("write", 1)
+    w = work(_shared(plain))
+    here = w.task()["repo"]
     (w.lab.dir / "state" / "started").unlink()
-    w.lab.human(1, "accept")
+    _accepted(w, 1, here, "b.txt")
     w.lab.lap()
     other = tmp_path_factory.mktemp("other").resolve()
-    w.lab.write_flow(_copies(other))
+    w.lab.write_flow(_shared(other))
     w.lab.inst.switch(True)
-    source = w.task()["files"]["source"]
-    assert w.board.plain()[source] == other.name
+    there = w.task()["repo"]
+    assert there["folder"] == str(other) and there["path"] != here["path"]
+    assert len(list((w.lab.dir / "repos").iterdir())) == 2
 
 
 def test_a_failed_copy_stops_it(work, plain, monkeypatch) -> None:
     def broken(*a, **k):
         raise OSError("disk full")
 
-    monkeypatch.setattr(clone, "clone_paths", broken)
-    w = work(_copies(plain))
+    monkeypatch.setattr(repo, "run", broken)
+    w = work(_shared(plain))
     goal = w.lab.inst.goal
     w.lab.until(lambda: goal.marks()["problem"] and not goal.server, "not stuck")
-    assert goal.marks()["problem"] == "could not copy the folder: disk full"
+    assert goal.marks()["problem"] == f"could not copy {plain}: disk full"
+    assert list((w.lab.dir / "repos").iterdir()) == []
     assert w.board.plain() == {} and w.lab.view()["open"] == 0
 
 
 @pytest.mark.parametrize("how", ["stop", "person"])
-def test_a_copy_without_a_task_is_removed(work, plain, monkeypatch, how) -> None:
+def test_a_copy_without_a_task(work, plain, monkeypatch, how) -> None:
     """복사하는 동안 Stop 했거나 사람이 일을 넣었다."""
-    begun, go, real = threading.Event(), threading.Event(), clone.clone_paths
+    begun, go, real = threading.Event(), threading.Event(), repo.run
 
-    def slow(*a, **k):
-        begun.set()
-        assert go.wait(10)
-        return real(*a, **k)
+    def slow(*args, **how):
+        if "update-index" in args:
+            begun.set()
+            assert go.wait(10)
+        return real(*args, **how)
 
-    monkeypatch.setattr(clone, "clone_paths", slow)
-    w = work(_copies(plain))
+    monkeypatch.setattr(repo, "run", slow)
+    w = work(_shared(plain))
     inst = w.lab.inst
     inst.switch(True)
     before = inst.goal.marks()
     w.lab.lap()
     assert begun.wait(10)
+    assert inst.state()["goal"] == "Goal: copying the folder…"
+    assert w.lab.lap() == "Goal: copying the folder…"
     if how == "stop":
         inst.goal.halt.set()
     else:
         w.lab.new("# Mine")
     go.set()
     inst.goal.thread.join(timeout=10)
-    assert w.board.plain() == {} and inst.goal.marks() == before
+    assert inst.goal.marks() == before
     assert w.lab.view()["open"] == (how == "person")
+    assert len(list((w.lab.dir / "repos").iterdir())) == (how == "person")
+
+
+def test_an_old_way_to_use_the_folder_is_not_read(work, project) -> None:  # noqa: F811
+    w = work(_flow(MINE, folder=str(project), how="share"))
+    assert Path(w.task()["repo"]["path"]).parent == w.lab.dir / "repos"
+
+
+def test_more_rooms_at_once_all_start(work, plain) -> None:
+    """모델 셋인 단계를 하나씩 돌리다 셋으로 늘렸다 — 방이 시작할 것은 사람이 지울 수 있는 글이 아니다."""
+    step = {**STEP, "name": "write", "models": [LINE] * 3, "ends": "merge"}
+    flow = {"name": "t", "steps": [step, {"name": "you", "by": "human"}]}
+    w = work(_shared(plain, flow))
+    w.task()
+    w.lab.woken("write/A")
+    assert w.board.plain() == {}
+    w.lab.write_flow({**_shared(plain, flow), "at_once": {"local": 3}})
+    for who in "BC":
+        w.lab.woken(f"write/{who}")
+
+
+def test_the_result_has_what_a_person_had_the_room_commit(work, plain) -> None:
+    """Accept 전에 기다리는 방이 커밋을 더했다."""
+    w = work(_shared(plain))
+    here = w.task()["repo"]
+    _works(Path(here["path"]), "1-write-A", here["start"], "b.txt")
+    w.lab.send("write", 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        room = Path(tmp) / "work"
+        git(Path(here["path"]), "worktree", "add", "-q", str(room), "flow/t-1-write-A")
+        last = commit(room, "more.txt")
+        git(Path(here["path"]), "worktree", "remove", str(room))
+    w.lab.human(1, "accept")
+    assert w.task()["repo"]["start"] == last

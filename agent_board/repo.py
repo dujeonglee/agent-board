@@ -109,9 +109,11 @@ def call(
 ) -> str:
     """git 명령 하나 → 그 출력. 못 하면 ``OSError`` 와 까닭.
 
-    ``seconds`` 는 시간 상한, 없으면 :data:`GIT_S`. ``given`` 은 표준 입력. ``stop`` 이 켜지면 명령을 끝낸다."""
+    ``seconds`` 는 시간 상한, 없으면 :data:`GIT_S`. ``given`` 은 표준 입력. ``stop`` 이 켜지면 명령을 끝내고, 켜져 있으면 시작하지 않는다."""
     seconds = seconds or GIT_S
     stop = stop or threading.Event()
+    if stop.is_set():
+        raise OSError("git was stopped")
     # 입력은 파일로 준다 — `communicate` 는 시간이 지나 다시 부르면 남은 입력을 넘기지 않는다
     with tempfile.TemporaryFile() as text:
         text.write(given)

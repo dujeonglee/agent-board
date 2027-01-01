@@ -38,12 +38,14 @@ def test_only_the_instance_adds_one(bench) -> None:  # noqa: F811
     file = bench.note(bench.tmp / "h", "x")
     said = bench.refused("goal", "why", file, step="build", case=1)
     assert "only the flow's instance" in said
-    assert "usage: flow goal WHY" in goal(bench, "repo", "/x", ok=False)
+    assert "usage: flow goal WHY" in goal(bench, "/x", "/y", ok=False)
 
 
-def test_a_copy_records_the_post_and_the_folder(bench) -> None:  # noqa: F811
-    goal(bench, "copy", "abc", "/my/project")
-    assert bench.view_case(1)["files"]["source"] == "abc"
+def test_a_goal_task_records_the_folder_and_its_copy(bench, project) -> None:  # noqa: F811
+    head = git(project, "rev-parse", "HEAD")
+    goal(bench, "/my/project", str(project), "main", head)
+    here = bench.view_case(1)["repo"]
+    assert (here["folder"], here["path"]) == ("/my/project", str(project))
     last = bench.view()["last_folder"]
     assert last == {"path": "/my/project", "shared": False}
 
@@ -51,7 +53,7 @@ def test_a_copy_records_the_post_and_the_folder(bench) -> None:  # noqa: F811
 def test_rooms_start_at_the_given_commit(bench, project) -> None:  # noqa: F811
     first = git(project, "rev-parse", "HEAD")
     commit(project, "later")
-    goal(bench, "repo", str(project), "flow/t-9-build-A", first)
+    goal(bench, "/my/project", str(project), "flow/t-9-build-A", first)
     shared = bench.view_case(1)["repo"]
     assert (shared["branch"], shared["start"]) == ("flow/t-9-build-A", first)
     assert f"-b flow/t-1-read-A {first}\n" in section(bench, "read/A", 1)
@@ -60,6 +62,6 @@ def test_rooms_start_at_the_given_commit(bench, project) -> None:  # noqa: F811
 def test_a_taken_branch_name_adds_nothing(bench, project) -> None:  # noqa: F811
     _branch(project, "1-read-A")
     head = git(project, "rev-parse", "HEAD")
-    said = goal(bench, "repo", str(project), "main", head, ok=False)
+    said = goal(bench, "/my/project", str(project), "main", head, ok=False)
     assert "already has the branch flow/t-1-read-A" in said
     assert bench.view()["open"] == 0

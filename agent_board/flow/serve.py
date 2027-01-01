@@ -29,6 +29,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import threading
@@ -69,7 +70,7 @@ from agent_board.flow.dispatch import (
     rooms,
     rooms_among,
 )
-from agent_board.flow.goal import WRITING, Goal
+from agent_board.flow.goal import Goal
 from agent_board.flow.ledger import Ledger, kind
 from agent_board.flow.look import page
 from agent_board.flow.record import Record
@@ -441,7 +442,7 @@ class Instance:
             *done,
             *([TIDYING] if self.tidy.server else []),
             *([AUDITING] if self.audit.server else []),
-            *([WRITING] if self.goal.server else []),
+            *([self.goal.doing] if self.goal.server else []),
             *([f"Waiting for your pick: {', '.join(picks)}"] if picks else []),
             *([f"Waiting for you: {yours} task(s)"] if yours else []),
         ]
@@ -1085,7 +1086,7 @@ def files_lines(c: dict, name: str, steps: list[dict], posts: list[dict] | None)
 
 
 def repo_lines(c: dict) -> str:
-    """저장소를 함께 쓰는 건 — 저장소와 시작한 곳, 방마다의 브랜치, 닫힌 뒤에는 결과의 브랜치와 사람이 할 명령.
+    """저장소를 함께 쓰는 건 — 저장소(폴더의 사본이면 그 폴더도)와 시작한 곳, 방마다의 브랜치, 닫힌 뒤에는 결과의 브랜치와 사람이 할 명령.
 
     닫힌 뒤의 결과와 명령은 커밋이 있는 브랜치의 것만이다 — 시작한 커밋 그대로인 것은 바퀴가 지운다. 저장소가 없어졌으면 알 수
     없으므로 모두 보인다."""
@@ -1095,8 +1096,15 @@ def repo_lines(c: dict) -> str:
     where, now, start = shared["path"], shared["now"], shared["start"][:7]
     start = f"{shared['branch']} ({start})" if shared["branch"] else f"commit {start}"
     there = (Path(where) / ".git").is_dir()
+    source = shared.get("folder")
+    started = f"started from {start}"
     lines = [
-        f"Repository: {where} · started from {start} · nothing is copied"
+        f"Repository: {where} · "
+        + (
+            f"the flow's copy of {source} · {started}"
+            if source
+            else f"{started} · nothing is copied"
+        )
         + ("" if there else " · it is not there now")
     ]
 
@@ -1122,7 +1130,10 @@ def repo_lines(c: dict) -> str:
             result = None
         elif result:
             lines.append(f"Result: branch {result} in {where}")
-        commands = repo_commands(where, kept, result) if kept or result else ""
+        if source:
+            commands = copy_commands(source, where, result) if result else ""
+        elif kept or result:
+            commands = repo_commands(where, kept, result)
     return "".join(f"<div>{escape(line)}</div>" for line in lines) + commands
 
 
@@ -1140,6 +1151,24 @@ def repo_commands(where: str, branches: list[dict], result: str | None) -> str:
     blocks = [*([take] if result else []), clear]
     texts = ["\n".join(b) for b in blocks]
     return "".join(f"<pre>{escape(text)}</pre>" for text in texts)
+
+
+def copy_commands(source: str, copy: str, result: str) -> str:
+    """닫힌 건의 결과를 사본에서 꺼내는 명령 — 원본이 git 저장소면 거기로 합치고, 아니면 새 폴더에 푼다. 사본은 흐름의 것이라 사람이
+    치울 것이 없다."""
+    at = shlex.quote(Path(copy).as_posix())
+    if (Path(source) / ".git").is_dir():
+        git = repo.git(source)
+        text = (
+            f"# take the result into the branch you are on in {source}\n"
+            f"{git} fetch {at} {result}\n{git} merge FETCH_HEAD"
+        )
+    else:
+        text = (
+            "# get the files of the result in a new folder named result\n"
+            f"git clone -b {result} {at} result"
+        )
+    return f"<pre>{escape(text)}</pre>"
 
 
 def changes_lines(
