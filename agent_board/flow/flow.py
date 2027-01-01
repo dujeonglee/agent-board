@@ -59,8 +59,8 @@ from agent_board.flow.rounds import (
     base,
     births,
     branch,
-    files_at,
     moved,
+    passed_at,
     rounds,
     since,
     started_at,
@@ -469,7 +469,7 @@ def cmd_note(args: list[str]) -> None:
 
 def passed_on(events: list[dict]) -> dict | None:
     """지금의 브랜치인 방."""
-    at = files_at(ORDER, events)
+    at = passed_at(ORDER, events)
     return at and dict(zip(("step", "entrant", "since"), at, strict=True))
 
 

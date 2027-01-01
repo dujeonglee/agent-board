@@ -115,7 +115,7 @@ def test_a_step_that_closes_passes_its_files() -> None:
     log.merge("build")
     log.add("build", "send", "design")
     log.add("design", "accept", "closed")
-    assert log.files()[0] == "design"
+    assert log.passed()[0] == "design"
 
 
 def test_the_branch_of_the_room_that_closed_is_the_result(bench, project) -> None:  # noqa: F811

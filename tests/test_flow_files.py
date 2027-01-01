@@ -1,4 +1,4 @@
-"""건이 지나가는 동안 넘어가는 방의 계산(`rounds.since`·`files_at`) — 다음 방은 그 방의 브랜치에서 갈라진다."""
+"""건이 지나가는 동안 넘어가는 방의 계산(`rounds.since`·`passed_at`) — 다음 방은 그 방의 브랜치에서 갈라진다."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from test_flow_merge import Rooms
 
-from agent_board.flow.rounds import files_at, since
+from agent_board.flow.rounds import passed_at, since
 
 LINE = {"endpoint": "local", "model": "m", "thinking": "off"}
 FAR = {**LINE, "endpoint": "far", "model": "big"}
@@ -83,8 +83,8 @@ class Log:
             return self.add("design", "send", "build", f"Recommended: {rounds[-1][0]}")
         return None
 
-    def files(self):
-        return files_at(ORDER, self.events)
+    def passed(self):
+        return passed_at(ORDER, self.events)
 
     def since(self, step: str) -> int:
         return since(ORDER, step, self.events)
@@ -95,17 +95,17 @@ class Log:
 
 def test_a_merge_and_a_person_pass_only_text() -> None:
     log = Log()
-    assert log.files() is None and log.since("read") == 0
+    assert log.passed() is None and log.since("read") == 0
     log.merge()
-    assert log.files() is None
+    assert log.passed() is None
     log.vote("BB")
-    at = log.files()
+    at = log.passed()
     log.add("build", "send", "you")
-    assert log.files() == ("build", "A", log.since("build")) != at
+    assert log.passed() == ("build", "A", log.since("build")) != at
     log.add("human", "note")
     log.add("human", "send", "read", "Picked: B. — a person's own words")
     log.merge()
-    assert log.files()[:2] == ("build", "A")
+    assert log.passed()[:2] == ("build", "A")
 
 
 @pytest.mark.parametrize(("votes", "won"), [(["BB"], "B"), (["AB", "AA"], "A")])
@@ -113,16 +113,16 @@ def test_a_vote_passes_the_room_of_the_result(votes, won) -> None:
     log = Log()
     entered = log.merge()
     log.vote(*votes)
-    assert log.files() == ("design", won, entered)
+    assert log.passed() == ("design", won, entered)
 
 
 def test_a_pick_passes_the_room_of_the_picked_result() -> None:
     log = Log()
     entered = log.merge()
     log.vote("AB", "AB")
-    assert log.files() is None
+    assert log.passed() is None
     log.add("human", "send", "build", "Picked: B.\n\nresult")
-    assert log.files() == ("design", "B", entered)
+    assert log.passed() == ("design", "B", entered)
 
 
 def test_a_closed_task_keeps_what_passed() -> None:
@@ -130,9 +130,9 @@ def test_a_closed_task_keeps_what_passed() -> None:
     log.merge()
     log.vote("BB")
     log.add("build", "send", "you")
-    at = log.files()
+    at = log.passed()
     log.add("human", "accept", "closed")
-    assert log.files() == at
+    assert log.passed() == at
 
 
 def test_since_changes_only_when_the_step_is_entered_forward() -> None:
@@ -144,7 +144,7 @@ def test_since_changes_only_when_the_step_is_entered_forward() -> None:
     assert (log.since("design"), log.since("build")) == (first, built)
     again = log.vote("AB", "AA")  # 바퀴 사이에도 그대로, 앞으로 가면 새 방
     assert (log.since("design"), log.since("build")) == (first, again)
-    assert log.files() == ("design", "A", first)
+    assert log.passed() == ("design", "A", first)
 
 
 def test_the_old_room_can_be_the_one_the_new_one_starts_from() -> None:
@@ -166,7 +166,7 @@ def test_the_old_room_can_be_the_one_the_new_one_starts_from() -> None:
         {"id": i, "note": "x", **dict(zip(keys, e, strict=True))}
         for i, e in enumerate(events, 1)
     ]
-    assert files_at(flow, events) == ("build", "A", 3)
+    assert passed_at(flow, events) == ("build", "A", 3)
     assert since(flow, "build", events) == 8
 
 
@@ -178,7 +178,7 @@ def test_on_any_path_what_passes_is_a_room_that_was_made(seed: int) -> None:
     for _ in range(30):
         step = log.at
         names = {"read": "AB", "design": "AB", "build": "A"}.get(step, "")
-        passed = log.files()
+        passed = log.passed()
         assert passed is None or passed in rooms
         rooms |= {(step, e, log.since(step)) for e in names}
         was = {s: log.since(s) for s in ORDER}

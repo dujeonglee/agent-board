@@ -16,7 +16,7 @@ from test_flow_merge import Rooms
 from test_repo import commit, git, made
 
 from agent_board import repo
-from agent_board.flow.rounds import births, branch, files_at, since, started_at
+from agent_board.flow.rounds import births, branch, passed_at, since, started_at
 
 
 @pytest.fixture
@@ -76,7 +76,7 @@ def test_a_returned_room_started_where_it_started() -> None:
     log.merge()
     built = log.vote("BB")
     log.add("build", "send", "design")
-    assert files_at(ORDER, log.events) == ("build", "A", built)
+    assert passed_at(ORDER, log.events) == ("build", "A", built)
     assert started_at(ORDER, "design", log.events) is None  # 시작한 커밋
     assert started_at(ORDER, "build", log.events)[:2] == ("design", "B")
 

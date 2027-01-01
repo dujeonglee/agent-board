@@ -101,7 +101,7 @@ def _sender(stay: list[dict]) -> str | None:
     return None if end["by"] == HUMAN else from_party(end["by"])[1]
 
 
-def files_at(order: list[str], events: list[dict]) -> tuple[str, str, int] | None:
+def passed_at(order: list[str], events: list[dict]) -> tuple[str, str, int] | None:
     """다음 방이 갈라질 방 — (단계, 참가자, 그때의 :func:`since`). 아직 넘긴 방이 없으면 None(시작한 커밋)."""
     for stay in reversed(visits(events)[:-1]):
         who = _sender(stay)
@@ -131,10 +131,10 @@ def births(order: list[str], step: str, events: list[dict]) -> list[int]:
 def started_at(
     order: list[str], step: str, events: list[dict]
 ) -> tuple[str, str, int] | None:
-    """``step`` 의 지금 방이 어느 방에서 갈라졌는가 — 그 방이 생긴 때의 :func:`files_at`. 뒤로 되돌아온 방에서는 지금의
-    :func:`files_at` 과 다르다(그것은 뒤 단계의 방이다)."""
+    """``step`` 의 지금 방이 어느 방에서 갈라졌는가 — 그 방이 생긴 때의 :func:`passed_at`. 뒤로 되돌아온 방에서는 지금의
+    :func:`passed_at` 과 다르다(그것은 뒤 단계의 방이다)."""
     born = births(order, step, events)[-1]
-    return files_at(order, [e for e in events if e["id"] <= born])
+    return passed_at(order, [e for e in events if e["id"] <= born])
 
 
 def branch(flow: str, n: int, step: str, entrant: str, nth: int = 1) -> str:
