@@ -29,6 +29,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import threading
@@ -69,7 +70,7 @@ from agent_board.flow.dispatch import (
     rooms,
     rooms_among,
 )
-from agent_board.flow.goal import WRITING, Goal
+from agent_board.flow.goal import Goal
 from agent_board.flow.ledger import Ledger, kind
 from agent_board.flow.look import page
 from agent_board.flow.record import Record
@@ -255,7 +256,7 @@ class Instance:
         audit = self.audit.line() if self.audit.auditor() else ""
         branches = self.dropped.line()
         commit, tidy = self.tidy.committed(), self.tidy.line()
-        goal = self.goal.line(view)
+        goal, aim = self.goal.line(view), self.goal.aim()
         return {
             **view,
             **seen,
@@ -265,6 +266,7 @@ class Instance:
             **({"tidy": tidy} if tidy else {}),
             **({"audit": audit} if audit else {}),
             **({"goal": goal} if goal else {}),
+            **({"goal_text": aim["text"]} if aim else {}),
             "need_you": view["need_you"] + len({*seen["waiting"], *seen["ended"]}),
             "sentence": self.sentence,
         }
@@ -441,7 +443,7 @@ class Instance:
             *done,
             *([TIDYING] if self.tidy.server else []),
             *([AUDITING] if self.audit.server else []),
-            *([WRITING] if self.goal.server else []),
+            *([self.goal.doing] if self.goal.server else []),
             *([f"Waiting for your pick: {', '.join(picks)}"] if picks else []),
             *([f"Waiting for you: {yours} task(s)"] if yours else []),
         ]
@@ -800,6 +802,17 @@ def models_list(step: dict) -> str:
     )
 
 
+def goal_text(s: dict) -> str:
+    """목표의 글 — 처음 세 줄만 보이고, 누르면 전부다(접는 것은 `look` 의 CSS)."""
+    text = s.get("goal_text")
+    if not text:
+        return ""
+    return (
+        f"<details class='goal'><summary><span class='clip'>{escape(text)}</span>"
+        "<span class='more'><span>Show all</span><span>Show less</span></span></summary></details>"
+    )
+
+
 def flow_page(
     s: dict,
     base: str,
@@ -815,6 +828,14 @@ def flow_page(
     ``asking`` 이면 Delete 의 확인 칸(이름을 적는다) — 쓰는 동안 다시 그리지 않는다. ``preset`` 이면 같은 이름의 내
     프리셋이 있어 버튼 글이 ``Replace preset <이름>``. ``saved`` 는 고치기(`/modify`, 보드가 받는다)를 저장하고 돌아온
     것 — 다시 뜰 방의 수, 멈춰 있는 동안 한 문장으로 보인다. ``posts`` 는 새 일이 시작할 수 있는 글들."""
+
+    def line(key: str) -> str:
+        """한 줄 — 도는 정리와 감사와 목표는 바퀴의 문장이 말한다."""
+        said = s.get(key)
+        if not said or said in s["sentence"]:
+            return ""
+        return f"<p class='sentence mute'>{escape(said)}</p>"
+
     run = "Running" if s["running"] else "Stopped"
     switch = "stop" if s["running"] else "start"
     counts = f"{s['open']} open" + (
@@ -842,12 +863,9 @@ def flow_page(
             if saved is not None and not s["running"]
             else ""
         )
-        # 도는 정리와 감사와 목표는 바퀴의 문장이 말한다
-        + "".join(
-            f"<p class='sentence mute'>{escape(s[k])}</p>"
-            for k in ("goal", "wiki", "branches", "commit", "tidy", "audit")
-            if s.get(k) and s[k] not in s["sentence"]
-        )
+        + line("goal")
+        + goal_text(s)
+        + "".join(line(k) for k in ("wiki", "branches", "commit", "tidy", "audit"))
     )
     stopped = (
         ""
@@ -1085,7 +1103,7 @@ def files_lines(c: dict, name: str, steps: list[dict], posts: list[dict] | None)
 
 
 def repo_lines(c: dict) -> str:
-    """저장소를 함께 쓰는 건 — 저장소와 시작한 곳, 방마다의 브랜치, 닫힌 뒤에는 결과의 브랜치와 사람이 할 명령.
+    """저장소를 함께 쓰는 건 — 저장소(폴더의 사본이면 그 폴더도)와 시작한 곳, 방마다의 브랜치, 닫힌 뒤에는 결과의 브랜치와 사람이 할 명령.
 
     닫힌 뒤의 결과와 명령은 커밋이 있는 브랜치의 것만이다 — 시작한 커밋 그대로인 것은 바퀴가 지운다. 저장소가 없어졌으면 알 수
     없으므로 모두 보인다."""
@@ -1095,8 +1113,15 @@ def repo_lines(c: dict) -> str:
     where, now, start = shared["path"], shared["now"], shared["start"][:7]
     start = f"{shared['branch']} ({start})" if shared["branch"] else f"commit {start}"
     there = (Path(where) / ".git").is_dir()
+    source = shared.get("folder")
+    started = f"started from {start}"
     lines = [
-        f"Repository: {where} · started from {start} · nothing is copied"
+        f"Repository: {where} · "
+        + (
+            f"the flow's copy of {source} · {started}"
+            if source
+            else f"{started} · nothing is copied"
+        )
         + ("" if there else " · it is not there now")
     ]
 
@@ -1122,7 +1147,10 @@ def repo_lines(c: dict) -> str:
             result = None
         elif result:
             lines.append(f"Result: branch {result} in {where}")
-        commands = repo_commands(where, kept, result) if kept or result else ""
+        if source:
+            commands = copy_commands(source, where, result) if result else ""
+        elif kept or result:
+            commands = repo_commands(where, kept, result)
     return "".join(f"<div>{escape(line)}</div>" for line in lines) + commands
 
 
@@ -1140,6 +1168,24 @@ def repo_commands(where: str, branches: list[dict], result: str | None) -> str:
     blocks = [*([take] if result else []), clear]
     texts = ["\n".join(b) for b in blocks]
     return "".join(f"<pre>{escape(text)}</pre>" for text in texts)
+
+
+def copy_commands(source: str, copy: str, result: str) -> str:
+    """닫힌 건의 결과를 사본에서 꺼내는 명령 — 원본이 git 저장소면 거기로 합치고, 아니면 새 폴더에 푼다. 사본은 흐름의 것이라 사람이
+    치울 것이 없다."""
+    at = shlex.quote(Path(copy).as_posix())
+    if (Path(source) / ".git").is_dir():
+        git = repo.git(source)
+        text = (
+            f"# take the result into the branch you are on in {source}\n"
+            f"{git} fetch {at} {result}\n{git} merge FETCH_HEAD"
+        )
+    else:
+        text = (
+            "# get the files of the result in a new folder named result\n"
+            f"git clone -b {result} {at} result"
+        )
+    return f"<pre>{escape(text)}</pre>"
 
 
 def changes_lines(

@@ -142,7 +142,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | PUT | `/api/draft` | 초안을 통째로 저장(JSON 객체) → `{check, picture}`. `check` = 빠진 것 한 문장(정의의 판정 → 같은 이름의 흐름) 또는 null |
 | DELETE | `/api/draft` | Discard (사람만 — `Origin` 필수) |
 | POST | `/api/draft/create` | Create flow (사람만 — `Origin` 필수) → `{url}`(그 흐름 화면), 못 하면 409 와 그 문장 |
-| POST | `/api/draft/write-prompt` | `{step}` → 그 모델 단계의 글을 초안의 `writer`(프롬프트를 쓰는 모델)로 프롬프트로 `{prompt}`(`agent-cli run` 한 번), 못 하면 409 와 그 문장. 초안 파일은 고치지 않는다 |
+| POST | `/api/write-text` | (v1.81.0) `{flow, target, writer}` → `{text}` — 고치는 중인 정의 `flow` 의 글 하나(`target` 은 모델 단계의 번호, 또는 `"goal"`)를 `writer`(서버·모델·사고)가 다 쓴 글로(`agent-cli run` 한 번), 못 하면 409 와 그 문장. 아무것도 저장하지 않는다 |
 | GET | `/api/presets` | 흐름 프리셋 목록 (v1.60.0, [FLOW.md](FLOW.md)) `[{name, yours, description, steps, problem, flow}]` — 딸려 온 것과 `flows/.presets/`(같은 이름이면 내 것) |
 | DELETE | `/api/presets/{name}` | 내 프리셋 지우기 (사람만 — `Origin` 필수) → 파일을 `flows/.trash/` 로. 딸려 온 것·없는 것은 409 와 그 문장 |
 | POST | `/f/{name}/task` | 새 일 — 흐름 인스턴스로 넘긴다. 폼의 `how=share`(적은 저장소를 방들이 함께 쓴다, v1.75.0)면 사람만(`Origin` 필수), 그 밖에는 있던 규칙 그대로 |
@@ -213,7 +213,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
    **모달을 닫은 뒤 실패**하면 카드는 롤백으로 사라지고 사유는 토스트 `Clone failed: <사유>`
    (모달이 그 글을 보여 주는 중이면 모달에만). 실패를 10분 넘겨 404 로만 보게 되면 범위 밖.
 - **작업 폴더는 언제나 보드가 정한다**(post_id 파생) → 쓰는 쪽의 임의 경로/traversal 위험 0, 공유 충돌 0. 사람이 적는 경로는 둘 —
-  `clone_folder`(v1.71.0)는 읽어서 복사할 뿐이고, 흐름의 새 일이 함께 쓸 저장소(v1.75.0, [FLOW.md](FLOW.md))에는 방들이 `flow/…` 브랜치로 커밋한다(보드는 닫힌 건의 빈 브랜치만 지우고, 목표의 모델에게 보일 커밋은 저장소에 흔적 없이 임시 폴더에 푼다). 판정은 `clone.folder_at`(크기를 묻는 `GET /api/folder` 와 같다), 복사는
+  `clone_folder`(v1.71.0)는 읽어서 복사할 뿐이고, 흐름의 새 일이 함께 쓸 저장소(v1.75.0, [FLOW.md](FLOW.md))에는 방들이 `flow/…` 브랜치로 커밋한다(보드는 닫힌 건의 빈 브랜치만 지운다). 목표의 폴더는 읽기만 하고, 방들은 흐름이 가진 git 사본(v1.81.0)에 커밋한다. 판정은 `clone.folder_at`(크기를 묻는 `GET /api/folder` 와 같다), 복사는
   `clone_files` 와 같은 작업이다. 보드에는 로그인이 없으므로 보드에 닿는 사람은 보드가 읽을 수 있는 폴더를 복사할 수 있다.
 - **DIRECTIVE.md 는 보드가 기록하지 않음** — 세션별 지시는 agent-cli 세션 내 Directives
   드로어 또는 전역 `~/.agent-cli/DIRECTIVE.md` 로 관리(중복·열등한 폼 입력 제거, v1.6.0).

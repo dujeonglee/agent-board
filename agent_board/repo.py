@@ -1,5 +1,5 @@
 """이 컴퓨터의 git 저장소 — 읽기는 git 을 실행하지 않고 파일로만 한다(보드·엔진·흐름 화면이 함께 쓴다). 못 읽으면 None.
-git 을 실행하는 것은 둘뿐이다: 닫힌 건의 빈 브랜치를 지울 때(:func:`drop_empty`)와 커밋 하나의 파일을 다른 폴더에 풀 때(:func:`unpack`).
+git 을 실행하는 길은 :func:`call` 하나다: 닫힌 건의 빈 브랜치를 지울 때(:func:`drop_empty`), 커밋 하나의 파일을 다른 폴더에 풀 때(:func:`unpack`).
 
 읽는 것은 둘이다: 지금 checkout 한 브랜치와 커밋(:func:`head`), 어떤 브랜치가 있는가와 그 커밋(:func:`commit_of`).
 커밋이 하나도 없는 저장소와 ref 를 `reftable` 형식으로 두는 저장소는 읽지 못한다."""
@@ -11,12 +11,18 @@ import re
 import shlex
 import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
+
+from agent_board import osdep
 
 HASH = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # SHA-1, SHA-256
 HEADS = "refs/heads/"
 GIT_S = 30  # git 명령 하나의 시간 상한
 UNPACK_S = 120  # 커밋을 푸는 명령의 상한 — 저장소가 크면 오래 걸린다
+LOOK_S = 0.1  # 명령이 끝났는지, 멈추라고 했는지 보는 간격
+END_S = 10  # 끝내라고 한 git 이 스스로 정리하기를 기다리는 상한
 
 
 def _hash(text: str) -> str | None:
@@ -64,17 +70,19 @@ def drop_empty(folder: Path, branches: list[str], start: str) -> None:
     if not (folder / ".git").is_dir():
         raise OSError("the repository is not there now")
     ours = {f"branch {HEADS}{b}" for b in branches}
-    for record in _run(folder, "worktree", "list", "--porcelain").split("\n\n"):
+    for record in run(folder, "worktree", "list", "--porcelain").split("\n\n"):
         path, *rest = record.splitlines() or [""]
         path = path.removeprefix("worktree ")
         if ours.intersection(rest) and not Path(path).exists():
-            _run(folder, "worktree", "remove", path)
+            run(folder, "worktree", "remove", path)
     empty = [b for b in branches if commit_of(folder, b) == start]
     if empty:
-        _run(folder, "branch", "-D", *empty)
+        run(folder, "branch", "-D", *empty)
 
 
-def unpack(folder: Path, commit: str, out: Path) -> None:
+def unpack(
+    folder: Path, commit: str, out: Path, stop: threading.Event | None = None
+) -> None:
     """``commit`` 의 파일을 빈 폴더 ``out`` 에 푼다. 못 하면 ``OSError`` 와 까닭.
 
     임시 인덱스를 써서 저장소에는 아무것도 적지 않는다 — worktree 는 저장소에 기록을 남기고, `git archive` 는 `export-ignore` 인
@@ -82,30 +90,68 @@ def unpack(folder: Path, commit: str, out: Path) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
         for step in (("read-tree", commit), ("checkout-index", "-a")):
-            _run(folder, f"--work-tree={out}", *step, seconds=UNPACK_S, env=index)
+            tree = f"--work-tree={out}"
+            run(folder, tree, *step, seconds=UNPACK_S, env=index, stop=stop)
 
 
-def _run(
-    folder: Path, *args: str, seconds: int = 0, env: dict[str, str] | None = None
+def run(folder: Path, *args: str, **how) -> str:
+    """저장소 ``folder`` 에 git 명령 하나(:func:`call`). `.git` 을 못 박는다 — git 이 스스로 찾으면 위쪽 폴더의 저장소를 고칠 수 있다."""
+    return call(f"--git-dir={folder / '.git'}", *args, cwd=folder, **how)
+
+
+def call(
+    *args: str,
+    cwd: Path,
+    seconds: float = 0,
+    env: dict[str, str] | None = None,
+    given: bytes = b"",
+    stop: threading.Event | None = None,
 ) -> str:
-    """git 명령 하나 → 그 출력. `.git` 을 못 박는다 — git 이 스스로 찾으면 위쪽 폴더의 저장소를 고칠 수 있다.
-    ``seconds`` 는 시간 상한, 없으면 :data:`GIT_S`."""
+    """git 명령 하나 → 그 출력. 못 하면 ``OSError`` 와 까닭.
+
+    ``seconds`` 는 시간 상한, 없으면 :data:`GIT_S`. ``given`` 은 표준 입력. ``stop`` 이 켜지면 명령을 끝내고, 켜져 있으면 시작하지 않는다."""
     seconds = seconds or GIT_S
-    try:
-        out = subprocess.run(
-            ["git", f"--git-dir={folder / '.git'}", *args],
-            cwd=folder,
+    stop = stop or threading.Event()
+    if stop.is_set():
+        raise OSError("git was stopped")
+    # 입력은 파일로 준다 — `communicate` 는 시간이 지나 다시 부르면 남은 입력을 넘기지 않는다
+    with tempfile.TemporaryFile() as text:
+        text.write(given)
+        text.seek(0)
+        with subprocess.Popen(
+            ["git", *args],
+            cwd=cwd,
             env={**os.environ, **(env or {})},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=seconds,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise OSError(f"git did not finish in {seconds} seconds") from None
-    if out.returncode:
-        raise OSError(" ".join(out.stderr.split()))
-    return out.stdout
+            stdin=text,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **osdep.group_popen_kwargs(),
+        ) as child:
+            out, err = _wait(child, seconds, stop)
+    if child.returncode:
+        raise OSError(" ".join(err.decode("utf-8", "replace").split()))
+    return out.decode("utf-8", "replace")
+
+
+def _wait(
+    child: subprocess.Popen, seconds: float, stop: threading.Event
+) -> tuple[bytes, bytes]:
+    """끝까지 기다린다 → (출력, 오류 출력). 멈추라고 하거나 시간을 넘기면 끝내고 ``OSError``."""
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            return child.communicate(timeout=LOOK_S)
+        except subprocess.TimeoutExpired:
+            pass
+        if stop.is_set():
+            why = "git was stopped"
+        elif time.monotonic() > until:
+            why = f"git did not finish in {seconds} seconds"
+        else:
+            continue
+        osdep.terminate(child.pid)
+        try:
+            child.wait(timeout=END_S)
+        except subprocess.TimeoutExpired:
+            osdep.kill(child.pid)
+        raise OSError(why)

@@ -7,36 +7,22 @@
 
 - ``check``: 정의의 판정(``definition.problem``) → 없으면 같은 이름의 흐름(폴더). 검사 줄·초안 줄·Create 가 함께 쓴다.
 - ``create``: 검사가 None 일 때만, 흐름의 폴더와 공용 폴더(``shared/``)를 만들고 ``flow.json`` 을 옮기고 ``.draft`` 폴더를 지운다.
-- ``write_prompt``: 모델 단계 하나의 "하고자 하는 일" 을 ``writer`` 로 한 번 물어 프롬프트로 바꾼다 —
-  묻는 법은 옆 실행(:func:`agent_board.side_run.run`) 하나다.
 """
 
 from __future__ import annotations
 
 import json
-import threading
 from pathlib import Path
-from string import Template
 
-from agent_board import osdep, side_run
+from agent_board import osdep
 from agent_board.config import Config
-from agent_board.flow.definition import (
-    FLOW_FILE,
-    HUMAN,
-    closes,
-    destinations,
-    problem,
-)
+from agent_board.flow.definition import FLOW_FILE, problem
 from agent_board.flow_env import SHARED_DIR
 
 WRITER = "writer"  # 초안에만 있는 열쇠 — 프롬프트를 쓰는 모델
 DRAFT = (
     ".draft"  # 초안의 폴더 — 이름 규칙(점으로 시작할 수 없다)에 맞지 않아 흐름이 아니다
 )
-QUERY = Path(__file__).resolve().parent / "flow" / "write_prompt.md"
-WRITE_S = 300  # 프롬프트 작성 한 번의 시간 상한
-# 파일을 쓰는 턴과 끝내는 턴 — 산문만 쓴 턴은 런을 끝내지 않아 여유를 둔다
-WRITE_TURNS = 5
 
 
 class DraftProblem(Exception):
@@ -102,91 +88,3 @@ def create(config: Config) -> str:
     )
     discard(config)
     return flow["name"]
-
-
-def query(flow: dict, i: int) -> str:
-    """단계 i 의 프롬프트를 쓰게 하는 질의 — 패키지의 글(`write_prompt.md`)을 이 흐름으로 채운다."""
-    steps = flow["steps"]
-    step = steps[i]
-    places = destinations(steps, i)
-
-    def line(n: int, s: dict) -> str:
-        who = "a person" if s.get("by") == HUMAN else "a model"
-        to = ", ".join(destinations(steps, n)) or "nothing (the task ends here)"
-        if closes(steps, n):
-            to = f"{to}, or closes it" if s.get("to") else "nothing: it closes the task"
-        return f"{n + 1}. {s.get('name') or '(unnamed)'}, done by {who}, sends the task to {to}"
-
-    goes_to = ", ".join(places) or "nothing"
-    if closes(steps, i):
-        send = "`flow accept FILE` closes the task."
-        criteria = ""
-        goes_to = "nothing: it closes the task"
-        if places:
-            back = "flow send <step> FILE" if len(places) > 1 else "flow send FILE"
-            goes_to = f"{', '.join(places)}, or closes it"
-            send += f" `{back}` sends it back to: {', '.join(places)}."
-            criteria = (
-                "- when to close the task, and when to send it back to: "
-                f"{', '.join(places)}."
-            )
-    elif len(places) > 1:
-        send = f"`flow send <step> FILE`, where <step> is one of: {', '.join(places)}."
-        criteria = (
-            "- for each place it can send the task to, when to send it there: "
-            + ", ".join(places)
-            + "."
-        )
-    else:
-        send = "`flow send FILE` sends the task on."
-        criteria = ""
-    return Template(QUERY.read_text(encoding="utf-8")).substitute(
-        flow=flow.get("name") or "(unnamed)",
-        steps="\n".join(line(n, s) for n, s in enumerate(steps)),
-        rules=str(flow.get("rules") or "").strip() or "(none)",
-        step=step.get("name") or f"step {i + 1}",
-        places=goes_to,
-        text=str(step.get("prompt") or "").strip(),
-        send=send,
-        criteria=criteria,
-    )
-
-
-def write_prompt(config: Config, i: int, stop: threading.Event) -> str:
-    """초안의 단계 i 의 글을 프롬프트를 쓰는 모델(``writer``)로 프롬프트로 바꾼다 → 그 글. 못 하면 `DraftProblem`.
-
-    읽을 것은 주지 않고, 모델이 쓴 ``prompt.md`` 가 프롬프트다. ``stop`` 이 켜지면 그만둔다 — 보드가 끝날 때."""
-    flow = load(config)
-    steps = flow.get("steps") if flow else None
-    if not isinstance(steps, list) or not 0 <= i < len(steps):
-        raise DraftProblem("There is no such step in the draft.")
-    step = steps[i]
-    if not isinstance(step, dict) or step.get("by") == HUMAN:
-        raise DraftProblem("Only a model step has a prompt.")
-    if not str(step.get("prompt") or "").strip():
-        raise DraftProblem("Write what the step should do first.")
-    writer = flow.get(WRITER)
-    if (
-        not isinstance(writer, dict)
-        or not writer.get("endpoint")
-        or not writer.get("model")
-    ):
-        raise DraftProblem("Choose the prompt writer's server and model first.")
-    try:
-        answer = side_run.run(
-            config.agent_cli_bin,
-            writer,
-            query(flow, i),
-            turns=WRITE_TURNS,
-            seconds=WRITE_S,
-            stop=stop,
-            files={},
-            tools=("write_file",),
-            writes="prompt.md",
-        )
-    except side_run.NoAnswer as e:
-        raise DraftProblem(f"The model gave no prompt: {e}.") from None
-    text = answer.strip()
-    if not text:
-        raise DraftProblem("The model gave no prompt: the answer is empty.")
-    return text

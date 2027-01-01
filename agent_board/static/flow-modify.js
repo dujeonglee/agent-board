@@ -6,9 +6,10 @@
   "use strict";
   const $root = document.getElementById("modify");
   const NAME = $root.dataset.flow;
-  const { esc, picker, edit, entrant, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, goalBox, editGoal, goalTasks } = window.FlowPick;
+  const { esc, picker, edit, entrant, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, goalBox, editGoal, goalTasks, writerPicker, editWriter, writeBox, typed, clickWrite } = window.FlowPick;
   let ORIG = null; // 불러온 정의 — 바뀐 것을 보이는 데만 쓴다
   let F = null; // 고치는 정의
+  let W = null; // 글을 써 주는 모델(Prompt writer) — 이 화면에만 있다. 정의가 아니라 저장하지 않는다
   let RUNNING = false;
 
   // 단계 i 의 갈 곳 — `to`, 비면 바로 아래 단계 하나, 마지막 단계면 없음(definition.destinations 와 같은 규칙)
@@ -30,6 +31,7 @@
       `<div class="bar"><h1>Modify ${esc(NAME)}</h1><span class="chip ${RUNNING ? "run" : "stop"}">${RUNNING ? "Running" : "Stopped"}</span></div>` +
       '<p class="mute" style="margin:0 0 8px">You can change each step\'s models (server, model, thinking, angle), how several models end, the tools that are off, the prompt, the rules, the auditor, the rooms at once, the wiki and the goal. ' +
       "To change the steps themselves, make a new flow.</p>" +
+      `<section><div class="fields">${writerPicker(W)}</div></section>` +
       goalBox(F) +
       '<section><div class="steps">';
     F.steps.forEach((s, i) => {
@@ -40,7 +42,7 @@
         `<span class="mute" style="font-size:13px">${esc(leadsTo(i))}</span></div>` +
         (you
           ? '<div class="mute" style="font-size:13px">Nothing to change.</div>'
-          : picker(s, i) + tools(s, i) + `<textarea data-s="${i}" data-k="prompt">${esc(s.prompt || "")}</textarea>`) +
+          : picker(s, i) + tools(s, i) + `<textarea data-s="${i}" data-k="prompt">${esc(s.prompt || "")}</textarea>` + writeBox(F, i)) +
         "</div>";
     });
     h +=
@@ -61,7 +63,7 @@
   // merge → vote"·"rounds 10 → 4"; 그리고 "rules edited",
   // "tools off ask → ask, edit_file", "auditor none → 서버 · 모델 (thinking on)", "rooms at once on omlx 1 → 2",
   // "wiki none → agent-cli", "tidy when a task closes on → off", "goal added"·"goal removed"·"goal text edited",
-  // "goal model 서버 · 모델 (thinking off) → …", "goal tasks per Start 10 → 3", "goal starts from an empty room → /my/project (share)"
+  // "goal model 서버 · 모델 (thinking off) → …", "goal tasks per Start 10 → 3", "goal starts from an empty room → /my/project"
   const toolsOff = (s) => [...(s.tools_off || [])].sort().join(", ") || "none";
   function changes() {
     const out = [];
@@ -110,7 +112,7 @@
     return out;
   }
   const goalModel = (g) => `${g.endpoint} · ${g.model} (thinking ${g.thinking || "off"})`;
-  const goalFolder = (g) => (g.folder ? `${g.folder} (${g.how})` : "an empty room");
+  const goalFolder = (g) => g.folder || "an empty room";
 
   function say(text) {
     document.getElementById("err").textContent = text;
@@ -179,13 +181,17 @@
     const t = e.target;
     if (editAtOnce(F, t) || editWiki(F, t) || (t.dataset.goal && editGoal(F, t))) return hideConfirm();
     if (t.dataset.angle !== undefined || t.dataset.rounds !== undefined) edit(F.steps, t);
-    else if (t.dataset.k) F.steps[+t.dataset.s][t.dataset.k] = t.value;
+    else if (t.dataset.k) {
+      F.steps[+t.dataset.s][t.dataset.k] = t.value;
+      typed(t.dataset.s, t.value); // 글자 칸은 프롬프트뿐이다
+    }
     else if (t.dataset.f) F[t.dataset.f] = t.value;
     else return;
     hideConfirm();
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
+    if (editWriter(W, t)) return;
     if (editAuditor(F, t) || (!t.dataset.goal && editGoal(F, t))) return render(); // 확인도 함께 닫힌다
     if (!t.dataset.pick && !t.dataset.think && !t.dataset.tool && t.dataset.ends === undefined) return;
     edit(F.steps, t);
@@ -193,8 +199,9 @@
     hideConfirm();
   });
   document.addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-act],[data-model-add],[data-model-del],[data-open-tools]");
+    const t = e.target.closest("[data-act],[data-gen],[data-undo],[data-model-add],[data-model-del],[data-open-tools]");
     if (!t || !$root.contains(t)) return;
+    if (clickWrite(F, t, W, () => true, render)) return;
     if (t.dataset.step) {
       edit(F.steps, t);
       return render();
@@ -211,6 +218,7 @@
     const got = await fetch("/api/flows/" + encodeURIComponent(NAME)).then((r) => r.json());
     ORIG = got.flow;
     F = JSON.parse(JSON.stringify(got.flow));
+    W = { ...window.FlowPick.def(), thinking: "off" };
     RUNNING = got.running;
     render();
   }

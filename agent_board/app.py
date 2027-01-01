@@ -47,15 +47,13 @@ from agent_board import (
     sessions,
     side_run,
     wikis,
+    writer,
 )
 from agent_board import clone as clone_mod
 from agent_board.clone_jobs import CloneJobs
 from agent_board.config import Config
 from agent_board.flow import bundle
 from agent_board.flow.definition import (
-    COPY,
-    FLOW_FILE,
-    GOAL,
     MODEL,
     TOOLS_OFF,
     WIKI,
@@ -288,8 +286,12 @@ class Release(BaseModel):
     topic: str  # 보통 글이 된 방의 제목
 
 
-class WritePrompt(BaseModel):
-    step: int  # 초안의 단계 번호(0 부터)
+class WriteText(BaseModel):
+    """써 주기 — 고치는 중인 정의, 쓸 글(모델 단계의 번호(0 부터) 또는 목표), 쓰는 모델."""
+
+    flow: dict
+    target: int | Literal["goal"]
+    writer: dict
 
 
 class TidyWith(BaseModel):
@@ -640,7 +642,7 @@ def create_app(
                 await router.aclose()  # release the router's httpx client
             await flows.aclose()  # 인스턴스는 남는다 — 방처럼 보드가 내려가도 돈다
 
-    # 프롬프트 써 주기(`drafts.write_prompt`)와 wiki 정리(`side_run.tidy`)의 스레드들과, 보드가 끝난다는 표시
+    # 써 주기(`writer.write`)와 wiki 정리(`side_run.tidy`)의 스레드들과, 보드가 끝난다는 표시
     writers, closing = ThreadPoolExecutor(), threading.Event()
     flows = Flows(config)
     app = FastAPI(title="agent-board", lifespan=lifespan)
@@ -660,7 +662,7 @@ def create_app(
         return await flows.rows()
 
     def _need_origin(request: Request) -> None:
-        """사람만 하는 요청(초안의 Create·Discard, Delete flow, 폴더에서 글 만들기 — 목표가 복사하는 폴더는 빼고) — 브라우저의 요청이어야 한다(`Origin` 이 꼭 있다)."""
+        """사람만 하는 요청(초안의 Create·Discard, Delete flow, 폴더에서 글 만들기) — 브라우저의 요청이어야 한다(`Origin` 이 꼭 있다)."""
         why = refusal(
             request.method,
             request.headers.get("host"),
@@ -727,17 +729,18 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(e)) from None
         return {"url": f"/f/{name}/"}
 
-    @app.post("/api/draft/write-prompt")
-    async def draft_write_prompt(body: WritePrompt):
-        """모델 단계 하나의 글을 그 단계의 서버·모델로 프롬프트로 → ``{prompt}``. 못 하면 409 와 그 문장.
-        초안 파일에는 쓰지 않는다 — 화면이 칸에 넣고(Undo 를 위해 앞 글을 쥔 채) 보통의 저장으로 저장한다."""
+    @app.post("/api/write-text")
+    async def write_text(body: WriteText):
+        """모델 단계 하나의 글을 프롬프트로, 또는 흐름의 목표를 다 쓴 글로 → ``{text}``. 못 하면 409 와 그 문장.
+        아무것도 저장하지 않는다 — 화면이 칸에 넣고(Undo 를 위해 앞 글을 쥔 채) 보통의 저장으로 저장한다."""
+        ask = (config, body.flow, body.target, body.writer, closing)
         try:
             text = await asyncio.get_running_loop().run_in_executor(
-                writers, drafts.write_prompt, config, body.step, closing
+                writers, writer.write, *ask
             )
-        except drafts.DraftProblem as e:
+        except writer.WriterProblem as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
-        return {"prompt": text}
+        return {"text": text}
 
     # ── 흐름 프리셋 (v1.60.0) — 초안의 시작값. 목록은 두 폴더(딸려 온 것·내 것)에서, 쓰기는 브라우저의 요청만 ──
     @app.get("/api/presets")
@@ -1311,23 +1314,6 @@ def create_app(
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
 
-    def _goal_copies(text: str) -> bool:
-        """어느 흐름의 목표가 복사해 쓰는 폴더인가 (v1.80.0) — 사람이 Create·Modify 로 적은 것이라, 그 흐름의 인스턴스가
-        브라우저 없이 글로 만들 수 있다. 적힌 글자가 아니라 판정이 돌려준 경로로 견준다."""
-        try:
-            folder = clone_mod.folder_at(text, own)
-        except ValueError:
-            return False
-        for name in flows.names():
-            goal = (json_file.read(flows.folder(name) / FLOW_FILE) or {}).get(GOAL)
-            if goal and goal.get("folder") and goal.get("how") == COPY:
-                try:
-                    if clone_mod.folder_at(goal["folder"], own) == folder:
-                        return True
-                except ValueError:
-                    continue
-        return False
-
     async def _counted(folder: Path) -> dict:
         """대화만 뺀 그 폴더의 ``{files, bytes}`` — 복사할 것과 같은 수."""
 
@@ -1374,8 +1360,7 @@ def create_app(
                 raise HTTPException(
                     status_code=400, detail="clone_folder takes no clone_from"
                 )
-            if not await asyncio.to_thread(_goal_copies, body.clone_folder):
-                _need_origin(request)
+            _need_origin(request)
             folder = await _folder(body.clone_folder)
         spec = await asyncio.get_event_loop().run_in_executor(
             None, knobs_spec.load, config.agent_cli_bin

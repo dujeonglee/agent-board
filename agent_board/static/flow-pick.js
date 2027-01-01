@@ -214,6 +214,106 @@ window.FlowPick = (function () {
     return true;
   }
 
+  // ── 써 주기 ── 사람이 한두 줄로 적은 글을 `Prompt writer` 가 다 쓴 글로(POST /api/write-text). 모델 단계의 프롬프트와 목표에 있다.
+  // 쓰는 모델은 흐름의 것이 아니다 — 새 흐름 화면은 초안에, 고치기 화면은 그 화면에만 둔다
+  function writerPicker(w) {
+    return (
+      '<label>Prompt writer<span style="display:flex;gap:6px;align-items:center">' +
+      `<select data-writer style="width:auto;flex:1 1 200px;min-width:0">${options(w)}</select>` +
+      `<span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-writer-think${w.thinking === "on" ? " checked" : ""}>Thinking</span>` +
+      "</span></label>"
+    );
+  }
+
+  // 그 줄의 칸(change 의 대상 ``t``)이면 고침을 w 에 옮긴다 → 그 칸이었는가
+  function editWriter(w, t) {
+    if (t.dataset.writer !== undefined) {
+      const c = pickList(w)[+t.value];
+      if (c) Object.assign(w, { endpoint: c.endpoint, model: c.model });
+    } else if (t.dataset.writerThink !== undefined) {
+      w.thinking = t.checked ? "on" : "off";
+    } else return false;
+    return true;
+  }
+
+  // 글마다의 기억 — 열쇠는 단계 객체, 목표면 정의(목표 객체는 글을 고칠 때마다 새것이다). 저장하지 않는다
+  const before = new Map(); // 쓰기 전의 글(Undo 한 번)
+  const writing = new Set();
+  const failed = new Map(); // 쓰지 못한 까닭의 한 문장
+  // 정의 F 의 글 하나 — target 은 모델 단계의 번호, 또는 "goal"
+  function textAt(F, target) {
+    if (target === "goal") return { key: F, get: () => (F.goal || {}).text || "", put: (text) => setGoalText(F, text) };
+    const s = F.steps[target];
+    return { key: s, get: () => s.prompt || "", put: (text) => (s.prompt = text) };
+  }
+
+  // 글 칸 아래의 버튼과 한 문장
+  function writeBox(F, target) {
+    const { key, get } = textAt(F, target);
+    const [what, whose] = target === "goal" ? ["goal", "the goal"] : ["prompt", "what the step should do"];
+    const busy = writing.has(key);
+    return (
+      '<div class="btns">' +
+      (busy
+        ? "<button disabled>Writing…</button>"
+        : `<button data-gen="${target}"${get().trim() ? "" : " disabled"}>Write the ${what} from this</button>`) +
+      (before.has(key) && !busy ? `<button data-undo="${target}">Undo</button>` : "") +
+      (failed.has(key)
+        ? `<span class="err">${esc(failed.get(key))}</span>`
+        : `<span class="mute" style="font-size:12px">Write ${whose} in a line or two; the prompt writer turns it into a full ${what} you can edit.</span>`) +
+      "</div>"
+    );
+  }
+
+  // 글 칸에 적었다 — 빈 글이면 버튼이 꺼진다
+  function typed(target, text) {
+    const button = document.querySelector(`[data-gen="${target}"]`);
+    if (button) button.disabled = !text.trim();
+  }
+
+  // 누른 것 ``t`` 가 써 주기나 Undo 면 한다 → 그 버튼이었는가. ``draw(changed)`` 는 화면을 다시 그린다 — 글이 바뀌었으면 참이다.
+  // ``still()`` 이 거짓이면 그 사이 정의를 버렸다: 답도 버린다
+  function clickWrite(F, t, writer, still, draw) {
+    const value = t.dataset.gen ?? t.dataset.undo;
+    if (value === undefined) return false;
+    const target = value === "goal" ? value : +value;
+    if (t.dataset.gen !== undefined) write(F, target, writer, still, draw);
+    else {
+      const { key, put } = textAt(F, target);
+      put(before.get(key));
+      before.delete(key);
+      draw(true);
+    }
+    return true;
+  }
+
+  async function write(F, target, writer, still, draw) {
+    const { key, get, put } = textAt(F, target);
+    writing.add(key);
+    failed.delete(key);
+    draw(false);
+    let got = null;
+    try {
+      const r = await fetch("/api/write-text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flow: F, target, writer }),
+      });
+      const b = await r.json().catch(() => ({}));
+      if (r.ok) got = b.text;
+      else failed.set(key, String(b.detail || "HTTP " + r.status));
+    } catch (e) {
+      failed.set(key, String(e));
+    }
+    writing.delete(key);
+    if (!still() || !(key === F || F.steps.includes(key))) return; // 단계를 지웠어도 버린다
+    if (got !== null) {
+      before.set(key, get());
+      put(got);
+    }
+    draw(got !== null);
+  }
+
   // 흐름 F 의 목표 — 글이 비면 정의에 열쇠가 없다. 나머지 칸은 글을 적은 뒤에 켜진다
   const GOAL_TASKS = 10; // definition.GOAL_TASKS
   const goalTasks = (g) => g.tasks ?? GOAL_TASKS;
@@ -221,25 +321,23 @@ window.FlowPick = (function () {
   function goalBox(F) {
     const g = F.goal || {};
     const off = F.goal ? "" : " disabled";
-    const how = (value, label) =>
-      `<label><input type="radio" name="goal-how" data-goal-how value="${value}"${(g.how || "copy") === value ? " checked" : ""}> ${label}</label>`;
     if (!F.goal) kept = null; // 나머지 칸도 처음 값으로 그린다
     if (g.folder) lookSoon(F);
     return (
       `<section><h2>Goal</h2><textarea data-goal="text" aria-label="Goal" placeholder="No goal">${esc(g.text || "")}</textarea>` +
+      writeBox(F, "goal") +
       '<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:6px;font-size:13px">' +
       `<select data-goal-model${off} aria-label="Model that writes the next task" style="width:auto;flex:1 1 200px;min-width:0">${options(F.goal || DEFAULT)}</select>` +
       `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-goal-think${off}${g.thinking === "on" ? " checked" : ""}>Thinking</label>` +
       `<label style="display:flex;gap:6px;align-items:center">Tasks per Start<input type="number" data-goal="tasks"${off} min="1" value="${esc(goalTasks(g))}" style="width:64px"></label></div>` +
       `<label style="display:block;margin-top:6px;font-size:13px">Its tasks start from<input type="text" data-goal="folder"${off} placeholder="An empty room" style="width:100%" value="${esc(g.folder || "")}"></label>` +
       '<div id="goal-folder" class="mute" style="font-size:13px"></div>' +
-      `<div id="goal-how" style="margin-top:6px;font-size:13px"${g.how === "share" ? "" : " hidden"}>${how("copy", "Copy it for every room")} ${how("share", "Rooms share it — each on its own branch")}</div>` +
       '<p class="mute" style="margin:8px 0 0;font-size:13px">With a goal, this flow writes its own tasks: when no task is open, the model reads the records and what the rooms see, and adds the next task — ' +
       "until it finds the goal reached or has made this many tasks since Start; then the flow stops. Each task starts from the result of the last accepted one.</p></section>"
     );
   }
 
-  // 적은 폴더를 보드가 어떻게 보는가의 한 줄 — 새 일 칸과 같은 판정(/api/folder). git 저장소면 함께 쓰기를 고를 수 있다
+  // 적은 폴더를 보드가 어떻게 보는가의 한 줄 — 새 일 칸과 같은 판정(/api/folder)
   let looking = null;
   function lookSoon(F) {
     clearTimeout(looking);
@@ -259,54 +357,48 @@ window.FlowPick = (function () {
       }
       const line = document.getElementById("goal-folder");
       if (!line || path !== (F.goal || {}).folder) return; // 그 사이 더 적었거나 화면이 바뀌었다
-      const share = path && F.goal.how === "share";
-      document.getElementById("goal-how").hidden = !share && !(got && got.repo);
-      if (got && share && !got.repo) why = "That folder is not a git repository, so rooms cannot share it.";
       line.className = why ? "err" : "mute";
       line.textContent = why || (got ? folderSaid(got.repo) : "");
     }, 400);
   }
 
   function folderSaid(repo) {
-    if (!repo) return "A folder — every room gets a copy of it.";
-    return repo.branch ? `A git repository on ${repo.branch}.` : "A git repository.";
+    if (!repo) return "A folder. The flow works in its own copy of its files, kept in git; this folder is not changed.";
+    const what = repo.branch ? `A git repository on ${repo.branch}.` : "A git repository.";
+    return `${what} The flow works in its own copy of what is committed; this folder is not changed.`;
+  }
+
+  function setGoalText(F, text) {
+    if (text.trim()) F.goal = { ...(F.goal || kept || { ...DEFAULT, thinking: "off" }), text };
+    else if (F.goal) {
+      kept = F.goal;
+      delete F.goal;
+    }
   }
 
   // 그 칸(input·change 의 대상 ``t``)이면 고침을 F 에 옮긴다 → 그 칸이었는가. 글자 칸(`data-goal`)은 다시 그리지 않는다 — 커서를 빼앗지 않게
   function editGoal(F, t) {
     const key = t.dataset.goal;
     if (key === "text") {
-      if (t.value.trim()) F.goal = { ...(F.goal || kept || { ...DEFAULT, thinking: "off" }), text: t.value };
-      else if (F.goal) {
-        kept = F.goal;
-        delete F.goal;
-      }
+      setGoalText(F, t.value);
+      typed("goal", t.value);
       document.querySelectorAll("[data-goal-model],[data-goal-think],[data-goal=tasks],[data-goal=folder]").forEach((el) => {
         el.disabled = !F.goal;
       });
     } else if (key === "tasks") {
       F.goal.tasks = Number(t.value);
     } else if (key === "folder") {
-      setFolder(F.goal, t.value.trim());
+      const folder = t.value.trim();
+      if (folder) F.goal.folder = folder;
+      else delete F.goal.folder;
       lookSoon(F);
     } else if (t.dataset.goalModel !== undefined) {
       const c = pickList(F.goal)[+t.value];
       if (c) Object.assign(F.goal, { endpoint: c.endpoint, model: c.model });
     } else if (t.dataset.goalThink !== undefined) {
       F.goal.thinking = t.checked ? "on" : "off";
-    } else if (t.dataset.goalHow !== undefined) {
-      if (F.goal && F.goal.folder) F.goal.how = t.value;
-      lookSoon(F);
     } else return false;
     return true;
-  }
-  // 폴더가 있을 때만 `folder` 와 `how` 가 있다
-  function setFolder(g, folder) {
-    if (folder) Object.assign(g, { folder, how: g.how || "copy" });
-    else {
-      delete g.folder;
-      delete g.how;
-    }
   }
 
   // 흐름 F 의 방과 감사와 목표가 쓰는 서버마다 `at_once` — 1 이면 정의에 없고, 하나도 없으면 열쇠가 없다
@@ -336,5 +428,5 @@ window.FlowPick = (function () {
     return true;
   }
 
-  return { esc, load, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, goalBox, editGoal, goalTasks, pickList, options, picker, edit, entrant, def: () => DEFAULT };
+  return { esc, load, tools, wikiBox, editWiki, tidies, auditorPicker, editAuditor, atOnce, atOnceBox, editAtOnce, goalBox, editGoal, goalTasks, writerPicker, editWriter, writeBox, typed, clickWrite, pickList, options, picker, edit, entrant, def: () => DEFAULT };
 })();

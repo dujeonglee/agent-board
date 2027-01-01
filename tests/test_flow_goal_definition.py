@@ -23,15 +23,13 @@ GOAL = {"text": "Every page is true.", "endpoint": "local", "model": "m"}
     "change,said",
     [
         ({}, None),
-        ({"tasks": 1, "folder": "/x", "how": "share"}, None),
-        ({"folder": "/x", "how": "copy"}, None),
+        ({"tasks": 1, "folder": "/x"}, None),
         ({"folder": ""}, None),
         ({"text": " "}, "The goal needs a text."),
         ({"model": ""}, "The goal needs a server and a model."),
         ({"tasks": 0}, "The goal's tasks per Start is a whole number from 1."),
         ({"tasks": True}, "The goal's tasks per Start is a whole number from 1."),
         ({"folder": 3}, "The goal's folder is a path."),
-        ({"folder": "/x"}, "The goal's folder is used by copy or share."),
     ],
 )
 def test_what_a_goal_needs(change, said) -> None:
