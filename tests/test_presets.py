@@ -100,8 +100,10 @@ NO_WIKI = (
 
 def test_wiki_builder_says_what_to_do_without_a_wiki(tmp_path):
     first = _by_name(tmp_path)["wiki-builder"]["flow"]["rules"].splitlines()[0]
-    assert first.startswith("The wiki is the folder STEP.md names as the wiki")
-    assert NO_WIKI not in first
+    assert first == (
+        "The wiki is the folder STEP.md names as the wiki under `Where files live`. "
+        f"It is not the flow's shared folder. {NO_WIKI}"
+    )
 
 
 def test_both_folders_and_yours_wins_on_the_same_name(tmp_path):
