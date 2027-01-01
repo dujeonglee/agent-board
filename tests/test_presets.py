@@ -92,6 +92,20 @@ def test_the_board_brings_sw_improve_and_it_passes_with_a_server_and_model(tmp_p
     assert "description" not in p["flow"]  # 고르는 화면에만 — 초안으로 옮기지 않는다
 
 
+NO_WIKI = (
+    "When STEP.md names no wiki, this flow has no wiki: say so in your report and do nothing else. "
+    "Do not choose a folder yourself."
+)
+
+
+def test_wiki_builder_says_what_to_do_without_a_wiki(tmp_path):
+    first = _by_name(tmp_path)["wiki-builder"]["flow"]["rules"].splitlines()[0]
+    assert first == (
+        "The wiki is the folder STEP.md names as the wiki under `Where files live`. "
+        f"It is not the flow's shared folder. {NO_WIKI}"
+    )
+
+
 def test_both_folders_and_yours_wins_on_the_same_name(tmp_path):
     _mine(tmp_path, "release-notes", _preset_of(FLOW))
     _mine(tmp_path, "sw-improve", {**_preset_of(FLOW), "description": "mine"})
