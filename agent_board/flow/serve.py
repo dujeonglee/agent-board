@@ -16,7 +16,7 @@
 
 `state/started` 가 "배차를 도는가" 의 스위치다. 없으면(Stopped) 방을 깨우지 않는다 — 화면과 사람의 명령은 된다.
 Stop 은 지금 하는 일도 멈춘다: 일하는 방의 턴을 멈추고(방 화면의 ■ 와 같은 `POST /api/stop`, 방의 포트로 직접), 도는
-감사는 다음 바퀴가 끝낸다.
+감사는 다음 바퀴가 끝낸다. 정의가 맞지 않는 흐름(`definition.problem`)은 바퀴가 이 스위치를 끄고 까닭을 말한다.
 
 화면의 값은 모두 엔진의 `flow view`·`flow view-case`(JSON)에서 오고, 사람의 명령은 `flow` 를 그대로 부른다
 (`FLOW_STEP=human`) — 이 파일에는 판정 규칙이 없다. 그림은 `definition.picture` 하나(초안 화면과 같은 것).
@@ -52,6 +52,7 @@ from agent_board.flow.definition import (
     from_party,
     party,
     picture,
+    problem,
     room_title,
 )
 from agent_board.flow.dispatch import (
@@ -125,7 +126,8 @@ class Instance:
         # 화면의 링크·폼 주소 앞에 붙는다("" 이면 `/` 기준)
         self.base = base.rstrip("/")
         self.sentence = "Starting"
-        self.stop_note = ""  # Stop 이 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
+        # 정의가 맞지 않아 멈춘 까닭, 지금 하던 일을 멈추지 못한 것 — 다음 Start 까지 한 문장에 남는다
+        self.stop_note = ""
         self.wiki_note = ""  # Start 가 wiki 의 폴더를 만들지 못한 것 — 다음 Start 까지 한 줄로 남는다
         self.wake = threading.Event()
         # 이 인스턴스가 깨운 방 → (깨운 때(monotonic), 그때의 할 일(`flow next` 의 말), 다시 깨운 것인가). 메모리에만 —
@@ -332,6 +334,15 @@ class Instance:
         self.switch(False)
         self.stop_note = "; ".join(self.stop_rooms())
 
+    def refused(self) -> bool:
+        """켜져 있는 흐름의 정의가 맞지 않으면(`definition.problem`) 멈추고 그 문장을 멈춤 메모에 둔다 — 막 Start 한 흐름도, 전부터
+        돌던 흐름도."""
+        why = problem(json.loads((self.dir / FLOW_FILE).read_text(encoding="utf-8")))
+        if why:
+            self.stop()
+            self.stop_note = " · ".join(x for x in (why, self.stop_note) if x)
+        return bool(why)
+
     def end_jobs(self) -> None:
         """도는 정리·감사·목표를 끝낸다 — 모두에 먼저 알리고 기다린다(하나씩 하면 기다리는 때가 더해진다)."""
         for job in self.jobs:
@@ -344,10 +355,11 @@ class Instance:
         """한 바퀴 → 그 문장: 지금 도는 것과 사람을 기다리는 것을 함께(` · `)."""
         self.tidy.look()
         view = self.engine("view")
-        if not view["running"]:
+        running = view["running"] and not self.refused()
+        if not running:
             self.end_jobs()
         self.goal.look(view)
-        if not view["running"]:
+        if not running:
             return f"Stopped — {self.stop_note}" if self.stop_note else "Stopped"
         cases = [c for col in view["steps"] for c in col["cases"]]
         picks = [f"#{c['n']} {c['state']}" for c in cases if c.get("pick")]

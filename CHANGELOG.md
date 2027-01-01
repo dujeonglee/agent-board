@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.83.0] - 2027-01-01
+
+> **끝까지 갈 수 없는 흐름은 만들 수도 돌릴 수도 없다.** 어느 단계도 보내지 않는 단계가 있거나(`No step sends the task to verify.`), 어느 단계에서 마지막 단계로 가는 길이 없으면
+> (`From survey, plan, write there is no way to the last step.`) 그 문장으로 거절한다.
+>
+> **이미 만든 그런 흐름은 멈춘다.** Start 를 눌러도 곧 멈추고 `Stopped — No step sends the task to verify.` 라고 말한다. 화면과 기록은 그대로 열리고 Drop 과 Delete 도 된다.
+> `flows/<이름>/flow.json` 의 `to` 를 손으로 고치면 다시 돌릴 수 있다.
+>
+> **이미 떠 있는 흐름은 흐름 인스턴스를 다시 띄워야 바뀐다.** `flows/<이름>/serve.json` 의 `pid` 를 끝내면(POSIX 는 `kill <pid>`) 보드가 다음에
+> 그 흐름을 볼 때 새 판으로 띄운다. 그때까지 그런 흐름은 Stop 으로 멈춘다.
+
+### Added
+
+- 흐름의 길 검사 — 초안의 검사 줄, `Create flow`, Modify 의 `Save`, 프리셋 목록(그런 프리셋은 고를 수 없다), 배차 바퀴가 같은 판정 하나(`definition.problem`)를 쓴다.
+
+### Changed
+
+- 첫 화면의 흐름 이름, `+ New flow`, 초안의 `Open` 은 늘 같은 탭에 열린다.
+- 첫 화면의 체크박스는 방에만 쓰고, 글이 `Open rooms in this page` 로 바뀌었다. 켜 둔 값은 그대로다.
+
+### 알아 둘 것
+
+- 같은 탭에서 흐름을 여는 동안에는 첫 화면이 없어 방의 알림도 없다. 알림을 받으려면 첫 화면을 다른 탭에 열어 둔다.
+- 마지막 단계로 가는 길이 있는데도 모델이 되돌리기를 되풀이하는 것은 막지 않는다.
+
 ## [1.82.1] - 2027-01-01
 
 ### Fixed

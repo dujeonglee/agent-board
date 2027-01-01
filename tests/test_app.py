@@ -653,7 +653,7 @@ class TestUiWired:
         # 🧵 작업 칩 (v1.46.0)
         assert "badge jobs" in js and "p.jobs" in js
         # open in new tab by default + "현재 페이지에서 열기" toggle
-        assert 'id="same-tab"' in html and "Open in this page" in html
+        assert 'id="same-tab"' in html and "Open rooms in this page" in html
         assert "window.open" in js
         assert "build a library" in html  # topic placeholder
         assert "글 하나 = agent-cli 세션" not in html  # hint removed
