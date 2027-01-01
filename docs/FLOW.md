@@ -525,7 +525,8 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 - 폴더 둘: 딸려 오는 것 `agent_board/flow/presets/`, 사용자의 것 `flows/.presets/`(`Save as preset` 과 감사가 쓴다). 같은 이름이면
   사용자의 것만 보이고, 그것을 지우면 딸려 온 것이 다시 보인다.
 - 딸려 오는 것: `sw-improve`(코드를 고친다), `code-review`(고치지 않고 리뷰한다, v1.85.0), `doc-writer`(저장소의 문서 하나를 쓴다, v1.85.0), `research-report`(물음 하나를 조사해 보고서를 쓴다, v1.85.0),
-  `wiki-builder`(git 저장소 하나의 wiki 를 쌓고 고친다). `wiki-builder` 만 모델이 건을 닫고 나머지는 사람이 닫는다. 프리셋은 `wiki` 를 담지 않으므로 `wiki-builder` 를 고른 뒤에는 `Wiki` 칸에 이름을 적는다.
+  `wiki-builder`(git 저장소 하나의 wiki 를 쌓고 고친다). 일의 글이 여러 파일에 걸친 주제를 이름하면 그 주제의 문서 하나를 쓰고, 그 문서의 `Covers` 경로는 폴더다(v1.85.1).
+  `wiki-builder` 만 모델이 건을 닫고 나머지는 사람이 닫는다. 프리셋은 `wiki` 를 담지 않으므로 `wiki-builder` 를 고른 뒤에는 `Wiki` 칸에 이름을 적는다.
 - 판정: 이름을 파일 이름으로, 모델 줄마다 서버·모델을 자리 채움 값으로 넣은 뒤 `definition.problem` 그대로. 문제가 있으면
   시작 화면의 그 줄이 흐리고 그 문장이 붙고 `Start` 가 꺼진다.
 - 고르면: `name` = 프리셋 이름, 모델 줄마다 보드의 기본 서버·기본 모델(빈 초안의 첫 단계와 같은 규칙), `thinking`·`angle`·`ends`·`rounds`·
