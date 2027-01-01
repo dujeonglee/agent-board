@@ -1895,24 +1895,8 @@ class TestPortField:
 BUILD_ROOM = {"name": "t", "step": "build", "entrant": "A", "case": 3}
 
 
-class TestWorkingFolder:
-    """v1.67.0: 흐름이 쓰는 셋 — 대화만 뺀 복제, 그 수와 크기, 흐름의 방을 보통 글로."""
-
-    @staticmethod
-    def _source(cfg, store):
-        post = store.create_post(topic="source")
-        ws = cfg.workspace_for(post.post_id)
-        (ws / "src").mkdir(parents=True)
-        (ws / "src" / "main.py").write_text("print('hi')")
-        (ws / ".env").write_text("A=1")
-        talk = ws / ".agent-cli" / "sessions" / "1"
-        talk.mkdir(parents=True)
-        (talk / "history.jsonl").write_text("{}\n")
-        return post.post_id
-
-    @staticmethod
-    def _names(ws):
-        return sorted(p.relative_to(ws).as_posix() for p in ws.rglob("*"))
+class TestRoomOfAFlow:
+    """흐름의 방의 소속은 준 그대로다."""
 
     def _clone(self, c, **body):
         body = {"topic": "x", "knobs": {"model": "m"}, **body}

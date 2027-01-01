@@ -73,13 +73,13 @@ def rounds(stay: list[dict]) -> list[Round]:
     return out
 
 
-# ── 글의 작업 폴더에서 시작한 건 — "지금의 폴더" 하나를 갖고, 방은 그 복사본에서 시작한다 ──
+# ── 폴더에서 시작한 건 — 앞으로 들어올 때마다 새 방이고, 그 방은 넘어온 방의 브랜치에서 갈라진다 ──
 
 
 def since(order: list[str], step: str, events: list[dict]) -> int:
     """건이 ``step`` 에 마지막으로 **앞으로** 들어온 사건의 id — 없으면 0(첫 단계의 시작, 뒤로만 온 단계).
 
-    그 단계의 방이 어느 복사본인가다: 앞으로 들어오면 값이 바뀌고(새 방), 뒤로 오거나 한 방문의 바퀴 사이에서는 그대로다
+    그 단계의 방이 어느 방인가다: 앞으로 들어오면 값이 바뀌고(새 방), 뒤로 오거나 한 방문의 바퀴 사이에서는 그대로다
     (있던 방). ``order`` 는 정의의 단계 이름들."""
     at = order.index(step)
     for e in reversed(events):
@@ -89,7 +89,7 @@ def since(order: list[str], step: str, events: list[dict]) -> int:
 
 
 def _sender(stay: list[dict]) -> str | None:
-    """방문을 끝낸 `send` 나 `accept` 가 파일을 넘기는 참가자 — 머지와 사람 단계는 글만 넘긴다(None).
+    """방문을 끝낸 `send` 나 `accept` 가 브랜치를 넘기는 참가자 — 머지와 사람 단계는 글만 넘긴다(None).
 
     정의를 보지 않고 사건만으로 가른다 — 흐름 고치기가 단계의 모델 수나 끝내는 법을 바꿔도 지난 방문의 뜻은 그대로다."""
     end = stay[-1]
@@ -101,7 +101,7 @@ def _sender(stay: list[dict]) -> str | None:
 
 
 def files_at(order: list[str], events: list[dict]) -> tuple[str, str, int] | None:
-    """지금의 폴더인 방 — (단계, 참가자, 그때의 :func:`since`). 아직 파일을 넘긴 단계가 없으면 None(고른 글)."""
+    """다음 방이 갈라질 방 — (단계, 참가자, 그때의 :func:`since`). 아직 넘긴 방이 없으면 None(시작한 커밋)."""
     for stay in reversed(visits(events)[:-1]):
         who = _sender(stay)
         if who:
@@ -111,7 +111,7 @@ def files_at(order: list[str], events: list[dict]) -> tuple[str, str, int] | Non
     return None
 
 
-# ── 저장소를 함께 쓰는 건 — 방마다 브랜치 하나. 이름도 시작점도 적어 두지 않고 사건에서 계산한다 ──
+# ── 그 방마다 브랜치 하나. 이름도 시작점도 적어 두지 않고 사건에서 계산한다 ──
 
 
 def births(order: list[str], step: str, events: list[dict]) -> list[int]:

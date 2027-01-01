@@ -343,7 +343,7 @@ def case_on_turn() -> dict:
 
 
 def branch_ready(case: dict) -> None:
-    """저장소를 함께 쓰는 건의 방은 자기 브랜치가 있어야 건을 넘기거나 닫는다 — 없으면 다음 방이 갈라질 곳도, 결과도 없다."""
+    """폴더에서 시작한 건의 방은 자기 브랜치가 있어야 건을 넘기거나 닫는다 — 없으면 다음 방이 갈라질 곳도, 결과도 없다."""
     shared = LEDGER.repo(case["n"]) if MODELS else None
     if shared:
         mine = my_branch(case["n"], ENTRANT or next(iter(MODELS)))

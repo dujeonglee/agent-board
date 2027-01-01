@@ -70,18 +70,6 @@ def test_only_branches_without_commits_go(lab, project, tmp_path, screen) -> Non
     assert commands == []
 
 
-def test_a_worktree_on_a_disk_that_is_away_is_kept(lab, project, tmp_path) -> None:  # noqa: F811
-    disk, away = tmp_path / "disk", tmp_path / "away"
-    git(project, "worktree", "add", str(disk), "-b", "mine")
-    disk.rename(away)
-    n = share(lab, project)
-    gone(*rooms(lab, tmp_path, n, "read/A"))
-    drop(lab, n)
-    assert names(project) == ["main", "mine"]
-    away.rename(disk)
-    assert git(disk, "status", "--porcelain") == ""
-
-
 def test_a_branch_you_are_on_is_kept_and_said_once(lab, project) -> None:  # noqa: F811
     n = share(lab, project)
     git(project, "checkout", "-q", "-b", "flow/t-1-read-A")

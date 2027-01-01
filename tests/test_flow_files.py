@@ -109,14 +109,14 @@ def test_a_merge_and_a_person_pass_only_text() -> None:
 
 
 @pytest.mark.parametrize(("votes", "won"), [(["BB"], "B"), (["AB", "AA"], "A")])
-def test_a_vote_passes_the_folder_of_the_result(votes, won) -> None:
+def test_a_vote_passes_the_room_of_the_result(votes, won) -> None:
     log = Log()
     entered = log.merge()
     log.vote(*votes)
     assert log.files() == ("design", won, entered)
 
 
-def test_a_pick_passes_the_folder_of_the_picked_result() -> None:
+def test_a_pick_passes_the_room_of_the_picked_result() -> None:
     log = Log()
     entered = log.merge()
     log.vote("AB", "AB")
@@ -125,7 +125,7 @@ def test_a_pick_passes_the_folder_of_the_picked_result() -> None:
     assert log.files() == ("design", "B", entered)
 
 
-def test_a_closed_task_keeps_its_folder() -> None:
+def test_a_closed_task_keeps_what_passed() -> None:
     log = Log()
     log.merge()
     log.vote("BB")
@@ -178,8 +178,8 @@ def test_on_any_path_what_passes_is_a_room_that_was_made(seed: int) -> None:
     for _ in range(30):
         step = log.at
         names = {"read": "AB", "design": "AB", "build": "A"}.get(step, "")
-        files = log.files()
-        assert files is None or files in rooms
+        passed = log.files()
+        assert passed is None or passed in rooms
         rooms |= {(step, e, log.since(step)) for e in names}
         was = {s: log.since(s) for s in ORDER}
         back = False

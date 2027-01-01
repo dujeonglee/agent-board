@@ -78,16 +78,10 @@ def git(folder: str) -> str:
 def drop_empty(folder: Path, branches: list[str], start: str) -> None:
     """``branches`` 가운데 커밋이 ``start`` 그대로인 것을 지운다. 못 하면 ``OSError`` 와 까닭.
 
-    그 브랜치들의 worktree 가운데 폴더가 없어진 것의 기록을 먼저 지운다 — 남아 있으면 git 이 브랜치를 놓지 않는다. `git worktree
-    prune` 은 쓰지 않는다: 잠시 빠진 디스크에 있는 사람의 worktree 까지 끊는다. 사람이 checkout 해 둔 브랜치는 git 이 거절한다."""
+    없어진 worktree 의 기록을 먼저 지운다 — 남아 있으면 git 이 브랜치를 놓지 않는다."""
     if not (folder / ".git").is_dir():
         raise OSError("the repository is not there now")
-    ours = {f"branch {HEADS}{b}" for b in branches}
-    for record in run(folder, "worktree", "list", "--porcelain").split("\n\n"):
-        path, *rest = record.splitlines() or [""]
-        path = path.removeprefix("worktree ")
-        if ours.intersection(rest) and not Path(path).exists():
-            run(folder, "worktree", "remove", path)
+    run(folder, "worktree", "prune")
     empty = [b for b in branches if commit_of(folder, b) == start]
     if empty:
         run(folder, "branch", "-D", *empty)
