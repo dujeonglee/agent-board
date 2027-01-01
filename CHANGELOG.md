@@ -6,7 +6,7 @@
 > (`From survey, plan, write there is no way to the last step.`) 그 문장으로 거절한다.
 >
 > **이미 만든 그런 흐름은 멈춘다.** Start 를 눌러도 곧 멈추고 `Stopped — No step sends the task to verify.` 라고 말한다. 화면과 기록은 그대로 열리고 Drop 과 Delete 도 된다.
-> 고치는 법: 흐름이 멈춘 채로 `flows/<이름>/flow.json` 에서 보내야 할 단계의 `to` 에 그 단계 이름을 더하고 Start 를 누른다. Modify 는 `to` 를 고치지 못한다.
+> `flows/<이름>/flow.json` 의 `to` 를 손으로 고치면 다시 돌릴 수 있다.
 >
 > **이미 떠 있는 흐름은 흐름 인스턴스를 다시 띄워야 바뀐다.** `flows/<이름>/serve.json` 의 `pid` 를 끝내면(POSIX 는 `kill <pid>`) 보드가 다음에
 > 그 흐름을 볼 때 새 판으로 띄운다. 그때까지 그런 흐름은 Stop 으로 멈춘다.
