@@ -176,3 +176,21 @@ def test_a_stopped_row_hides_the_sentence_that_repeats_the_chip(board, browser):
         assert page.locator(".flow[data-flow='t'] .flow-sub").inner_text() == "2 open"
     finally:
         inst.close()
+
+
+def test_a_flow_and_the_draft_open_in_a_new_tab(board, browser):
+    inst = FakeInstance(board)
+    try:
+        ctx = browser.new_context()
+        page = ctx.new_page()
+        page.goto(board.url, wait_until="load")
+        page.wait_for_selector(".flow[data-flow='t']", timeout=8000)
+        with ctx.expect_page() as opened:
+            page.click("a.flow-name")
+        assert opened.value.url == f"{board.url}f/t/"
+        with ctx.expect_page() as opened:
+            page.click("#new-flow")
+        assert opened.value.url == f"{board.url}flows/new"
+        assert page.url == board.url
+    finally:
+        inst.close()
