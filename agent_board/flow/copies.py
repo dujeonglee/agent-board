@@ -14,10 +14,13 @@ import hashlib
 import os
 import tempfile
 import threading
+import urllib.parse
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from agent_board import osdep, repo
+from agent_board.flow.dispatch import Refused, board
 
 REPOS = "repos"  # 흐름의 폴더 안, 사본들의 자리
 PART = ".part"  # 만드는 중인 사본의 이름 끝
@@ -35,6 +38,32 @@ OURS = {
 }
 
 
+# 사본은 한 번에 하나만 만든다 — 사람의 일과 목표가 함께 같은 사본을 만들면 서로의 것을 지운다. 흐름마다 인스턴스가 하나라 프로세스 안의 잠금이면 된다
+LOCK = threading.Lock()
+
+
+def look(board_url: str, folder: str) -> tuple[Path, tuple[str, str] | None]:
+    """사람이 적은 폴더 → (원본, :func:`bring` 에 줄 지금의 (브랜치, 커밋)). 판정은 보드의 것이다 — 못 쓰면 `Refused` 와 그 문장."""
+    ask = "/api/folder?" + urllib.parse.urlencode({"path": folder})
+    found = board(board_url, "GET", ask)
+    source, head = Path(found["path"]), found["repo"]
+    if head and not head["commit"]:
+        raise Refused(f"could not find the current commit of {source}")
+    return source, head and (head["branch"], head["commit"])
+
+
+@contextmanager
+def _alone(stop: threading.Event) -> Iterator[None]:
+    """:data:`LOCK` 을 잡은 동안 — 기다리다가도 ``stop`` 이 켜지면 그만둔다."""
+    while not LOCK.acquire(timeout=repo.LOOK_S):
+        if stop.is_set():
+            raise OSError("it was stopped")
+    try:
+        yield
+    finally:
+        LOCK.release()
+
+
 def place(flow_dir: Path, source: Path) -> Path:
     """원본 ``source`` 의 사본의 자리 — 이름이 같은 폴더들은 경로의 해시로 갈린다. 이름은 파일 이름의 길이 상한 때문에 자른다."""
     key = hashlib.sha256(os.fsencode(source)).hexdigest()[:8]
@@ -47,7 +76,13 @@ def bring(
     """원본의 지금 모습을 사본에 가져온다 → (사본, 브랜치, 커밋). 못 하거나 ``stop`` 이 켜지면 ``OSError`` 와 까닭.
 
     ``now`` 는 원본이 git 저장소면 지금의 (브랜치, 커밋) — 브랜치 없이 커밋을 checkout 했으면 브랜치는 "". 저장소가 아니면 None."""
-    copy = place(flow_dir, source)
+    with _alone(stop):
+        return _bring(place(flow_dir, source), source, now, stop)
+
+
+def _bring(
+    copy: Path, source: Path, now: tuple[str, str] | None, stop: threading.Event
+) -> tuple[Path, str, str]:
     part = copy.with_name(copy.name + PART)
     osdep.remove_tree(part)  # 인스턴스가 갑자기 죽었으면 남아 있다
     new = not copy.is_dir()

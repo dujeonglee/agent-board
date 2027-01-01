@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +24,7 @@ from agent_board.flow.after import After
 from agent_board.flow.audit import case_text, summary
 from agent_board.flow.compare import legible, walk
 from agent_board.flow.definition import CLOSED, FLOW_FILE, GOAL, HUMAN, goal_tasks
-from agent_board.flow.dispatch import Refused, board, command
+from agent_board.flow.dispatch import Refused, command
 from agent_board.flow.ledger import Ledger, kind
 from agent_board.flow.tidy import Tidy
 from agent_board.flow_env import CLI_ENV
@@ -251,8 +250,7 @@ class Goal(After):
         """다음 일이 시작하는 자리 — 지금의 폴더에서 목표가 만든 일들의 결과를 새것부터 보고, 없으면 폴더의 지금 모습이다."""
         if not aim.get("folder"):
             return Begin()
-        found = self.look_at(aim["folder"])
-        source, head = Path(found["path"]), found["repo"]
+        source, now = self.look_at(aim["folder"])
         copy = copies.place(self.dir, source)
         with Ledger.reading(self.dir) as ledger:
             accepted = [
@@ -266,9 +264,6 @@ class Goal(After):
             if commit:
                 break
         else:
-            if head and not head["commit"]:
-                raise Stuck(f"could not find the current commit of {source}")
-            now = (head["branch"], head["commit"]) if head else None
             self.doing = COPYING
             try:
                 copy, branch, commit = copies.bring(self.dir, source, now, self.halt)
@@ -277,11 +272,10 @@ class Goal(After):
             self.doing = WRITING
         return Begin((str(source), str(copy), branch, commit), copy, commit)
 
-    def look_at(self, folder: str) -> dict:
-        """사람이 적은 폴더에 대한 보드의 판정 — 못 쓰는 폴더면 그 문장으로 멈춘다."""
-        ask = "/api/folder?" + urllib.parse.urlencode({"path": folder})
+    def look_at(self, folder: str) -> tuple[Path, tuple[str, str] | None]:
+        """목표의 폴더(:func:`copies.look`) — 못 쓰면 그 문장으로 멈춘다."""
         try:
-            return board(self.board, "GET", ask)
+            return copies.look(self.board, folder)
         except Refused:
             raise
         except OSError:

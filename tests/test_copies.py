@@ -224,6 +224,34 @@ def test_stop_leaves_nothing(flow, kind, request, tmp_path, monkeypatch) -> None
         os.kill(int(pid.read_text()), 0)
 
 
+@pytest.mark.parametrize("kind", ["project", "notes"])
+def test_two_at_once_make_one_copy(flow, kind, request) -> None:
+    """사람의 일과 목표가 함께 같은 사본을 처음 만든다."""
+    source = request.getfixturevalue(kind)
+    together, made_ = threading.Barrier(2), []
+
+    def work() -> None:
+        together.wait()
+        made_.append(bring(flow, source))
+
+    both = [threading.Thread(target=work) for _ in range(2)]
+    for one in both:
+        one.start()
+    for one in both:
+        one.join(timeout=20)
+    assert len(made_) == 2 and made_[0] == made_[1]
+    assert left(flow) == [made_[0][0].name]
+
+
+def test_waiting_for_another_copy_can_be_stopped(flow, notes) -> None:
+    stop = threading.Event()
+    with copies.LOCK:
+        threading.Timer(0.2, stop.set).start()
+        with pytest.raises(OSError, match="it was stopped"):
+            bring(flow, notes, stop)
+    assert bring(flow, notes)[1] == "main"
+
+
 def test_two_folders_of_one_name(flow, notes, tmp_path) -> None:
     other = tmp_path / "else" / notes.name
     other.mkdir(parents=True)
