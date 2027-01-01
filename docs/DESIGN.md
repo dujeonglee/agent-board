@@ -142,6 +142,7 @@ CREATE INDEX idx_posts_recent ON posts(last_opened_at DESC, created_at DESC);
 | PUT | `/api/draft` | 초안을 통째로 저장(JSON 객체) → `{check, picture}`. `check` = 빠진 것 한 문장(정의의 판정 → 같은 이름의 흐름) 또는 null |
 | DELETE | `/api/draft` | Discard (사람만 — `Origin` 필수) |
 | POST | `/api/draft/create` | Create flow (사람만 — `Origin` 필수) → `{url}`(그 흐름 화면), 못 하면 409 와 그 문장 |
+| POST | `/api/write-flow` | (v1.84.0) `{text, writer}` → `{preset, flow}` — 사람의 글로 흐름을 짜거나 프리셋을 고른다([FLOW.md](FLOW.md)), 못 하면 409 와 그 문장. 요청이 끊기면 그 런을 끝낸다. 아무것도 저장하지 않는다 |
 | POST | `/api/write-text` | (v1.81.0) `{flow, target, writer}` → `{text}` — 고치는 중인 정의 `flow` 의 글 하나(`target` 은 모델 단계의 번호, 또는 `"goal"`)를 `writer`(서버·모델·사고)가 다 쓴 글로(`agent-cli run` 한 번), 못 하면 409 와 그 문장. 아무것도 저장하지 않는다 |
 | GET | `/api/presets` | 흐름 프리셋 목록 (v1.60.0, [FLOW.md](FLOW.md)) `[{name, yours, description, steps, problem, flow}]` — 딸려 온 것과 `flows/.presets/`(같은 이름이면 내 것) |
 | DELETE | `/api/presets/{name}` | 내 프리셋 지우기 (사람만 — `Origin` 필수) → 파일을 `flows/.trash/` 로. 딸려 온 것·없는 것은 409 와 그 문장 |
