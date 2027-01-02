@@ -412,7 +412,7 @@ git clone -b flow/t-3-build-A <사본> result # 원본이 git 저장소가 아�
 
 **보드는 모델과 직접 말하지 않는다. 물을 것이 있으면 새 임시 폴더에서 `agent-cli run` 을 한 번 돌리고 그 답의 글을 읽는다**
 (`side_run.run`). 쓰는 곳은 감사, 목표, "프롬프트 자동 작성" 셋이다. wiki 정리(`side_run.tidy`)와 커밋(`side_run.commit`, 30 초까지)도 같은 길로 `agent-cli wiki tidy`·`wiki commit` 을 돌리고, 그 마지막 줄을
-그대로 보인다.
+그대로 보인다. Wiki 화면의 점검(`side_run.check`, 10 초까지)은 `agent-cli wiki check` 의 답을 그대로 싣는다.
 
 ```
 agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record-turns --no-auditor --wiki "" --tools-off <남길 것 밖의 도구 전부> --no-auto-approve "<질의>"
@@ -527,6 +527,7 @@ agent-cli run --endpoint E --model M --thinking on|off --max-turns N --no-record
 - 딸려 오는 것: `sw-improve`(코드를 고친다), `code-review`(고치지 않고 리뷰한다, v1.85.0), `doc-writer`(저장소의 문서 하나를 쓴다, v1.85.0), `research-report`(물음 하나를 조사해 보고서를 쓴다, v1.85.0),
   `best-of-three`(작은 일을 모델 셋이 저마다 하고 투표로 하나를 고른다, v1.85.2), `test-builder`(테스트가 없는 동작에 테스트를 더한다, v1.85.2),
   `wiki-builder`(git 저장소 하나의 wiki 를 쌓고 고친다). 일의 글이 여러 파일에 걸친 주제를 이름하면 그 주제의 문서 하나를 쓰고, 그 문서의 `Covers` 경로는 폴더다(v1.85.1).
+  문서끼리 어긋난 말과 빠진 링크도 찾아 고친다(v1.87.0).
   `wiki-builder` 와 `test-builder` 는 모델이 건을 닫고 나머지는 사람이 닫는다. 프리셋은 `wiki` 를 담지 않으므로 `wiki-builder` 를 고른 뒤에는 `Wiki` 칸에 이름을 적는다.
 - 판정: 이름을 파일 이름으로, 모델 줄마다 서버·모델을 자리 채움 값으로 넣은 뒤 `definition.problem` 그대로. 문제가 있으면
   시작 화면의 그 줄이 흐리고 그 문장이 붙고 `Start` 가 꺼진다.

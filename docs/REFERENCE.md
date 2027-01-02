@@ -163,6 +163,11 @@ v1.33 까지는 보드가 스케줄러였다(DB 테이블 + 워크스페이스 �
   채워진다(비우고 만들면 다음에도 비어 있다). **흐름**: 새 흐름과 Modify 의 `Wiki` 칸과 `Tidy it when a task closes`([FLOW.md](FLOW.md)).
 - **Wiki 화면**: 머리줄의 `Wiki`(`/wiki`). 왼쪽에 wiki 의 목록, 오른쪽에 문서, 기다리는 메모의 수, 정리 기록(새것 20개까지), 쓰는 흐름과 글. 문서는 읽기만 한다 —
   고치려면 폴더의 파일을 고친다. 글의 wiki 는 첫 메모와 함께, 흐름의 wiki 는 그 흐름을 Start 할 때 생긴다.
+- **그린 문서**(v1.87.0): 문서를 펼치면 마크다운을 그려서 보인다. 다른 문서로 가는 링크를 누르면 그 문서가 펼쳐지고, 없는 문서를 가리키면 눌리지 않는 점선 밑줄이다.
+  웹 주소는 새 탭에서 열리고, 그 밖의 링크와 그림 파일은 글만 보인다. 글 속의 HTML 은 실행되지 않고 글자로 보인다. ` ```mermaid ` 블록은 그림으로 그리고, 그릴 수 없으면 원문 아래에
+  `This diagram could not be drawn.` 이라고 적는다.
+- **점검**(v1.87.0, agent-cli ≥ 10.200.0): `Check` 절이 화면을 읽을 때마다 `agent-cli wiki check` 를 돌려 목차와 문서와 링크가 맞는지 보인다. 모델을 쓰지 않는다. 노란 줄은 고칠 것,
+  흐린 줄은 참고이고, 둘 다 없으면 `Nothing to fix.` 다.
 - **정리**(메모를 문서에 넣는 일): `Tidy with` 로 모델을 고르고 `Tidy now`. 고른 모델은 그 wiki 에 저장되어 흐름의 자동 정리도 쓴다. 끝나면 agent-cli 가 말한
   한 줄을 그대로 보인다. 30분이 넘으면 멈춘다 — 그때까지 넣은 메모는 문서에 남는다. 보드를 끄면 도는 정리도 끝난다.
 - **이력**(v1.79.0, agent-cli ≥ 10.199.0): 흐름의 건이 닫힐 때마다 그 흐름의 wiki 를 커밋한다. wiki 폴더가 git 저장소가 된다([FLOW.md](FLOW.md)).
@@ -344,6 +349,7 @@ v1.33 까지는 보드가 스케줄러였다(DB 테이블 + 워크스페이스 �
 | ≥ 10.197.0 | **흐름에 필수 (v1.76.0)** — 노브 `tools_off`. 그 미만이면 흐름의 새 방이 만들어지지 않는다(`unknown knob 'tools_off'`). 보통 글은 그대로다. 올린 뒤 보드를 다시 시작해야 한다 |
 | ≥ 10.198.1 | wiki (v1.77.0) — 노브 `wiki`, `agent-cli wiki tidy`. 10.198.0 에도 둘 다 있지만 새 wiki 의 첫 정리가 목차에서 멈춘다. 10.198.0 미만이면 `Wiki` 칸이 새 글에 없고, wiki 를 적은 흐름의 새 방이 만들어지지 않는다(`unknown knob 'wiki'`). wiki 없는 글과 흐름의 방은 그대로다. **흐름의 감사와 `Write the prompt from this` 도 이 판이 필요하다 (v1.78.0)** — wiki 를 쓰지 않아도 그렇고, 10.198.0 미만이면 두 일이 답을 얻지 못한다. 올린 뒤 보드를 다시 시작해야 한다 |
 | ≥ 10.199.0 | 흐름의 건이 닫힐 때 wiki 를 커밋한다(v1.79.0) — `agent-cli wiki commit`. 그 미만이면 커밋만 없고 흐름 화면이 `Could not commit <wiki>: agent-cli 10.199.0 or newer is needed.` 라고 말한다. 나머지는 그대로다 |
+| ≥ 10.200.0 | Wiki 화면의 `Check`(v1.87.0) — `agent-cli wiki check`. 그 미만이면 그 자리에 `Could not check <wiki>: agent-cli 10.200.0 or newer is needed.` 라고 말한다. 나머지는 그대로다 |
 | ≥ 10.144.0 | **필수 (v1.48.0)** — 서버별 설정(`config.json` 의 `endpoints`)·`--endpoint`·`web.json` 의 `endpoint`. 그 미만은 새 모양 설정을 읽지 못해 방이 뜨지 않는다 — admin 맨 위 안내 |
 
 모델 백엔드(omlx-server 등)는 agent-cli 설정을 그대로 사용한다.
