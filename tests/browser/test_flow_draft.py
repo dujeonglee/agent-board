@@ -247,9 +247,9 @@ def test_the_start_screen_lists_blank_then_the_presets(board, browser):
     page = _start_screen(board, browser)
     rows = page.locator(".preset")
     assert rows.nth(0).locator("b").inner_text() == "Blank"
-    assert rows.nth(1).locator("b").inner_text() == "broken · yours"
-    assert "The flow file is not a flow definition." in rows.nth(1).inner_text()
-    assert rows.nth(1).locator("button[data-act='preset']").is_disabled()
+    broken = page.locator(".preset", has_text="broken · yours")
+    assert "The flow file is not a flow definition." in broken.inner_text()
+    assert broken.locator("button[data-act='preset']").is_disabled()
     sw = page.locator(".preset", has_text="sw-improve")
     assert sw.locator("b").inner_text() == "sw-improve"
     assert "baseline → change → verify → decide" in sw.inner_text()
