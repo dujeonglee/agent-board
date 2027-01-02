@@ -1,5 +1,5 @@
 """옆 실행 — 보드가 `agent-cli` 를 새 임시 폴더에서 한 번 돌리는 길. :func:`run` 은 모델에게 한 번 묻고 그 답의 글을,
-:func:`tidy` 와 :func:`commit` 은 wiki 를 정리하고 커밋하고 그 결과의 한 줄을 돌려준다.
+:func:`tidy` 와 :func:`commit` 은 wiki 를 정리하고 커밋하고 그 결과의 한 줄을, :func:`check` 는 wiki 에서 고칠 것을 돌려준다.
 
 보드(`writer`, Wiki 화면)와 흐름 인스턴스(`flow.audit`·`flow.tidy`·`flow.goal`)가 함께 쓴다. 폴더와 프로세스는 부른 스레드 하나가 처음부터 끝까지
 갖고, 다른 스레드는 ``stop`` 만 켠다. 폴더는 격리가 아니다 — 켜 둔 파일 도구가
@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tempfile
 import threading
@@ -19,6 +20,7 @@ from agent_board import knobs_spec, osdep
 END_S = 10  # 끝내라고 한 런이 스스로 정리하기를 기다리는 상한
 TIDY_S = 1800  # wiki 정리 한 번의 시간 상한 — 메모 하나에 런이 하나씩 돈다
 COMMIT_S = 30  # wiki 커밋 한 번의 시간 상한 — 모델을 부르지 않는다
+CHECK_S = 10  # wiki 점검 한 번의 시간 상한 — 화면이 기다린다
 LOOK_S = 0.1  # 런이 끝났는지, 멈추라고 했는지 보는 간격
 
 
@@ -109,6 +111,22 @@ def commit(cli: str, name: str, message: str) -> str:
     if code == 2:
         return f"Could not commit {name}: agent-cli 10.199.0 or newer is needed."
     return said or f"Could not commit {name}: agent-cli said nothing (exit {code})."
+
+
+def check(cli: str, name: str) -> dict:
+    """있는 wiki ``name`` 을 점검한다(`agent-cli wiki check`) → ``{"problems": [문장], "notes": [문장]}``, 명령이 준 그대로. 못 했으면 그
+    한 문장이 고칠 것이다. 종료 코드 2 는 :func:`commit` 처럼 이 명령을 모르는 옛 agent-cli 다."""
+    try:
+        cmd = [cli, "wiki", "check", name, "--json"]
+        code, said = _alone(cmd, CHECK_S, threading.Event())
+        if code != 2:
+            return json.loads(said)
+        why = "agent-cli 10.200.0 or newer is needed"
+    except NoAnswer as e:
+        why = str(e)
+    except ValueError:  # 명령이 죽었다 — 그 마지막 줄
+        why = f"agent-cli said {said or 'nothing'} (exit {code})"
+    return {"problems": [f"Could not check {name}: {why}."], "notes": []}
 
 
 def _alone(cmd: list[str], seconds: float, stop: threading.Event) -> tuple[int, str]:
