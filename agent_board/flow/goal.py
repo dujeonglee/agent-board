@@ -4,7 +4,7 @@
 - 그 일은 목표의 폴더와 브랜치에서 시작한 목표의 일 가운데 결과를 남기고 닫힌 가장 최근 것의 결과에서 시작하고, 없으면 목표의 폴더에서
   시작한다(:meth:`Goal.begins`). 모델도 같은 자리를 읽는다. 폴더가 없는 목표면 빈 방이다.
 - 멈춤은 `state/goal.json` 하나에 있고 Start 가 새로 쓴다(:meth:`Goal.begin`). `done` 은 끝났다는 까닭, `problem` 은 다음 일을 얻지 못한
-  까닭 — 둘 중 하나가 있거나 `tasks` 건을 만들었으면 목표가 끝난 것이고, 흐름이 스스로 멈춘다(:meth:`Goal.over`). `from` 은 Start 때까지 목표가 만든 일의 수다: 이번에 만든 수는 장부에서 센다.
+  까닭 — 둘 중 하나가 있거나 `tasks` 건을 만들었으면(0 이면 세지 않는다) 목표가 끝난 것이고, 흐름이 스스로 멈춘다(:meth:`Goal.over`). `from` 은 Start 때까지 목표가 만든 일의 수다: 이번에 만든 수는 장부에서 센다.
 - 도중에 끝낸 것은 아무것도 적지 않는다. 묻는 동안 사람이 일을 넣었으면 그 답은 버리고, 그 일이 닫힌 뒤 새 기록으로 다시 묻는다.
 """
 
@@ -40,6 +40,7 @@ CLOSINGS = {"accept": "accepted", "drop": "dropped"}
 COPYING = "Goal: copying the folder…"
 WRITING = "Goal: writing the next task…"
 MADE = Template("Goal: $made of $tasks made since Start.")
+MADE_ANY = Template("Goal: $made made since Start.")  # `tasks` 가 0 — 제한 없음
 REACHED = Template("Goal reached: $why")
 LIMIT = Template("Goal: $tasks made. Press Start to go on.")
 STUCK = Template("Goal: no next task — $why. Press Start to ask again.")
@@ -53,6 +54,10 @@ WIKI = Template(
     "- `$folder`: the flow's wiki, what earlier rooms learned. Start with its `index.md` when there is one; "
     "do not change it.\n"
 )
+
+
+def counted(n: int) -> str:
+    return f"{n} task{'' if n == 1 else 's'}"
 
 
 class Stuck(Exception):
@@ -165,8 +170,8 @@ class Goal(After):
 
     def ended(self, aim: dict) -> bool:
         """이번 Start 의 목표가 끝났는가 — 닿았거나, 다음 일을 얻지 못했거나, 다 만들었다."""
-        marks = self.marks()
-        return bool(marks["done"] or marks["problem"] or self.made() >= goal_tasks(aim))
+        marks, most = self.marks(), goal_tasks(aim)
+        return bool(marks["done"] or marks["problem"] or 0 < most <= self.made())
 
     def over(self) -> bool:
         """목표가 끝났고 남은 일이 없는가 — 흐름을 멈출 때다."""
@@ -313,7 +318,8 @@ class Goal(After):
             return REACHED.substitute(why=marks["done"])
         if marks["problem"]:
             return STUCK.substitute(why=marks["problem"])
-        tasks = f"{most} task{'' if most == 1 else 's'}"
+        if most == 0:
+            return MADE_ANY.substitute(made=counted(made))
         if made >= most and not view["open"]:
-            return LIMIT.substitute(tasks=tasks)
-        return MADE.substitute(made=made, tasks=tasks)
+            return LIMIT.substitute(tasks=counted(most))
+        return MADE.substitute(made=made, tasks=counted(most))
