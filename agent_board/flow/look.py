@@ -115,6 +115,18 @@ button.on { border-color:var(--accent); color:var(--accent); font-weight:600; }
 .wiki .item span { overflow-wrap:anywhere; }
 .wiki select { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line);
   border-radius:6px; padding:3px 6px; max-width:100%; }
+.wiki .check { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
+.wiki .check li { border-left:3px solid var(--line); padding:3px 10px; overflow-wrap:anywhere; }
+.wiki .check .fix { background:var(--you); border-color:var(--you-line); }
+.md { overflow-wrap:anywhere; }
+.md h1, .md h2, .md h3, .md h4 { font-size:15px; margin:12px 0 4px; }
+.md h1 { font-size:17px; }
+.md code { background:var(--code); border-radius:3px; padding:0 4px; font:12.5px ui-monospace, Menlo, monospace; }
+.md pre code { padding:0; }
+.md table { display:block; overflow-x:auto; border-collapse:collapse; }
+.md th, .md td { border:1px solid var(--line); padding:3px 8px; text-align:left; }
+.md .dead { color:var(--mute); text-decoration:underline dotted; }
+.md .diagram { overflow-x:auto; margin:6px 0; }
 """
 
 

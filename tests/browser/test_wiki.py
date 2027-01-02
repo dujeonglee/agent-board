@@ -73,8 +73,8 @@ def test_the_page_shows_a_wiki_and_opens_its_pages(board, browser, shop):
     assert "1 page · 1 note waiting · not used by any flow or post" in said
     assert "Not tidied yet." in said and "read before you start one." in said
     page.click("[data-page='ports.md'] > summary")
-    assert _wait(lambda: "# Ports" in page.inner_text("[data-page='ports.md'] pre"))
-    assert "<img src=x" in page.inner_text("[data-page='ports.md'] pre")  # 글 그대로
+    assert _wait(lambda: "Ports" == page.inner_text("[data-page='ports.md'] .md h1"))
+    assert "<img src=x" in page.inner_text("[data-page='ports.md'] .md")  # 글 그대로
     assert page.title() != "bad"
     page.click("nav a[href='#other']")
     assert _wait(lambda: page.inner_text("#wiki h1") == "other")
@@ -115,7 +115,7 @@ def test_a_person_chooses_a_model_and_tidies(board, browser, shop, monkeypatch):
     assert page.inner_text("#said") == "Tidied shop: 1 note in."
     assert button.inner_text() == "Tidy now" and asked == ["shop"]
     assert "Added ports." in page.inner_text(".entry")
-    assert page.inner_text("[data-page='ports.md'] pre") == "# New ports"
+    assert page.inner_text("[data-page='ports.md'] .md h1") == "New ports"
 
 
 # ── 흐름 ──

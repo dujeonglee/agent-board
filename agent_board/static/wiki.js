@@ -1,4 +1,4 @@
-// Wiki 화면 (v1.77.0) — agent-cli 가 쌓는 wiki 의 문서·기다리는 메모·정리 기록을 보이고, 정리에 쓸 모델을 고르고, 정리를 시킨다.
+// Wiki 화면 (v1.77.0) — agent-cli 가 쌓는 wiki 의 문서(그리는 것은 `wiki-draw.js`)·점검·기다리는 메모·정리 기록을 보이고, 정리에 쓸 모델을 고르고, 정리를 시킨다.
 // 읽는 것은 /api/wikis 뿐이다. 고른 wiki 는 주소의 `#<이름>`. 정리가 도는 동안에만 2초마다 다시 읽는다 — 끝난 메모의 기록이 하나씩 나타난다.
 (function () {
   "use strict";
@@ -48,13 +48,21 @@
     );
   }
 
+  // `agent-cli wiki check` 의 문장 그대로 — 고칠 것은 강조하고 참고는 흐리게
+  function check() {
+    const { problems, notes } = W.check;
+    if (!problems.length && !notes.length) return mute("Nothing to fix.");
+    const rows = (said, kind) => said.map((s) => `<li class="${kind}">${esc(s)}</li>`).join("");
+    return `<ul class="check">${rows(problems, "fix")}${rows(notes, "mute")}</ul>`;
+  }
+
   function pages() {
     if (!W.pages.length) return mute("No pages yet. The first tidy writes them from the notes.");
     return W.pages
       .map(
         (p) =>
           `<details data-page="${esc(p.file)}"${open.has(p.file) ? " open" : ""}><summary><b>${esc(p.file)}</b> <span class="mute">${esc(p.line)}</span></summary>` +
-          `<pre>${esc(open.get(p.file) || "")}</pre></details>`
+          '<div class="md"></div></details>'
       )
       .join("");
   }
@@ -77,8 +85,26 @@
       `<span class="mute">${w.tidying ? "Tidying…" : w.notes ? count(w.notes, "note") : ""}</span></a>`;
     $root.innerHTML =
       `<div class="wiki"><nav>${LIST.map(row).join("")}</nav><div>` +
-      (W ? head() + tidy() + section("Tidy log", log()) + section("Pages", pages()) : `<p class="err">${esc(err)}</p>`) +
+      (W ? head() + tidy() + section("Check", check()) + section("Tidy log", log()) + section("Pages", pages()) : `<p class="err">${esc(err)}</p>`) +
       "</div></div>";
+    const files = W ? W.pages.map((p) => p.file) : [];
+    for (const [file, text] of open) spot(file)?.querySelector(".md").append(window.WikiDraw.body(text, files, render));
+  }
+
+  const spot = (file) => $root.querySelector(`[data-page="${CSS.escape(file)}"]`);
+
+  // 문서를 펼친다 — 글을 읽은 뒤에. 그사이 사라졌으면 화면을 다시 읽는다
+  async function unfold(file) {
+    const url = at("/pages/" + encodeURIComponent(file));
+    const name = W.name;
+    try {
+      const { text } = await ask("GET", url);
+      if (!W || W.name !== name) return;
+      open.set(file, text);
+    } catch {
+      return look();
+    }
+    render();
   }
 
   async function ask(method, url, body) {
@@ -138,17 +164,23 @@
   });
   $root.addEventListener("click", (e) => {
     if (e.target.closest("[data-act='tidy']")) return act("POST", "/tidy");
+    const to = e.target.closest("a[data-to]");
+    if (to) {
+      e.preventDefault();
+      const file = to.dataset.to;
+      return (open.has(file) ? Promise.resolve() : unfold(file)).then(() => spot(file)?.scrollIntoView());
+    }
     const page = e.target.closest("[data-page] > summary");
     if (!page) return;
     e.preventDefault(); // 글을 읽은 뒤에 펼친다
     const file = page.parentNode.dataset.page;
     if (open.delete(file)) return render();
-    open.set(file, "");
-    look();
+    unfold(file);
   });
   window.addEventListener("hashchange", () => {
     err = "";
     look();
   });
+  window.WikiDraw.onTheme(render);
   load().then(look);
 })();

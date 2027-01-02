@@ -109,6 +109,15 @@ def wiki_root(monkeypatch, tmp_path):
     return root
 
 
+@pytest.fixture(autouse=True)
+def no_wiki_check(monkeypatch):
+    """Wiki 화면의 점검이 이 컴퓨터의 `agent-cli` 를 부르지 않게 한다 — 점검을 보는 시험은 스스로 바꾼다."""
+    from agent_board import side_run
+
+    found = {"problems": [], "notes": []}
+    monkeypatch.setattr(side_run, "check", lambda cli, name: found)
+
+
 @pytest.fixture
 def agent_cli_config(monkeypatch, tmp_path):
     """교차 저장소 계약용 — agent-cli 의 설정 모듈이 ``tmp_path`` 의 config.json·models.json 을

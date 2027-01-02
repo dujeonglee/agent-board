@@ -806,7 +806,7 @@ def create_app(
         await asyncio.to_thread(flows.to_trash, name)
         return RedirectResponse("/", status_code=303)
 
-    # ── wiki (v1.77.0) — agent-cli 가 쌓는 폴더를 읽어 보이고, 정리는 그 명령을 돌린다(`wikis`, `side_run.tidy`).
+    # ── wiki (v1.77.0) — agent-cli 가 쌓는 폴더를 읽어 보이고, 점검과 정리는 그 명령을 돌린다(`wikis`, `side_run`).
     # 도는 정리와 마지막 한 줄은 이 보드가 돌린 것만, 메모리에만 있다 — 겹치는 정리는 agent-cli 의 잠금이 거절한다.
     tidying: set[str] = set()
     tidied: dict[str, str] = {}
@@ -825,7 +825,10 @@ def create_app(
                 "Wiki",
                 "<a href='/'>Board</a> › Wiki",
                 "<div id='wiki'></div>",
+                "<script src='/static/vendor/marked.umd.js'></script>"
+                "<script src='/static/vendor/purify.min.js'></script>"
                 "<script src='/static/flow-pick.js'></script>"
+                "<script src='/static/wiki-draw.js'></script>"
                 "<script src='/static/wiki.js'></script>",
             ),
             headers={"Cache-Control": _NO_CACHE},
@@ -865,6 +868,7 @@ def create_app(
                 if not p.flow and p.knobs.get(WIKI) == name
             ],
             "tidy_with": wikis.tidy_with(folder),
+            "check": side_run.check(config.agent_cli_bin, name),
             "log": entries,
             "older": older,
             "tidying": name in tidying,

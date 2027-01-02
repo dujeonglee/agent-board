@@ -77,6 +77,7 @@ def test_what_a_wiki_holds(board, bench, shop) -> None:  # noqa: F811
         "flows": ["t"],
         "posts": [{"post_id": mine.post_id, "topic": "Mine"}],
         "tidy_with": None,
+        "check": {"problems": [], "notes": []},
         "log": [f"## 2026-12-27 10:0{n} · m\nn{n}" for n in (2, 1, 0)],
         "older": False,
         "tidying": False,
