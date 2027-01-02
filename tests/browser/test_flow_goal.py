@@ -187,3 +187,21 @@ def test_the_goal_text_folds(browser):
     page.click(".goal summary")
     assert tall() == folded
     page.close()
+
+
+def test_zero_tasks_is_saved_and_an_emptied_number_refused(board, browser):
+    _setup(board)
+    page = _open_modify(board, browser)
+    page.fill(TEXT, GOAL["text"])
+    page.fill(TASKS, "")
+    page.click("button[data-act='review']")
+    said = "The goal's tasks per Start is a whole number from 0."
+    assert _wait(lambda: said in page.inner_text("body"))
+    assert page.locator("button[data-act='save']").count() == 0
+    page.fill(TASKS, "0")
+    page.click("button[data-act='review']")
+    page.wait_for_selector("button[data-act='save']", timeout=8000)
+    page.click("button[data-act='save']")
+    assert _wait(lambda: _flow(board) == {**FLOW, "goal": {**GOAL, "tasks": 0}})
+    page = _open_modify(board, browser)
+    assert page.input_value(TASKS) == "0"

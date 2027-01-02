@@ -54,7 +54,7 @@ AT_ONCE = "at_once"  # 정의의 열쇠 — 서버 이름 → 이 흐름의 방�
 WIKI = "wiki"  # 정의의 열쇠이자 방의 노브 — 이 흐름의 모든 방이 읽고 메모를 남기는 wiki
 TIDY = "tidy"  # 정의의 열쇠 — 건이 닫힐 때 그 wiki 를 정리하는가, 없으면 한다
 GOAL = "goal"  # 정의의 열쇠 — 목표
-GOAL_TASKS = 10  # Start 한 번에 목표가 만드는 일의 수의 기본값
+GOAL_TASKS = 10  # Start 한 번에 목표가 만드는 일의 수의 기본값(0 이면 제한 없음)
 AUDIT_SUFFIX = "-audit"  # 감사가 쓰는 프리셋의 이름 = 흐름의 이름 + 이것
 #: 판정 때 모델 줄에 채우는 서버·모델 — 프리셋에는 없다(컴퓨터마다 다르다). 고르면 초안이 보드 기본값으로 채운다
 _FILLED = {"endpoint": "preset", "model": "preset"}
@@ -176,8 +176,8 @@ def _goal_problem(goal) -> str | None:
         return "The goal needs a text."
     if not _has_model(goal):
         return "The goal needs a server and a model."
-    if type(goal_tasks(goal)) is not int or goal_tasks(goal) < 1:
-        return "The goal's tasks per Start is a whole number from 1."
+    if type(goal_tasks(goal)) is not int or goal_tasks(goal) < 0:
+        return "The goal's tasks per Start is a whole number from 0."
     folder = goal.get("folder", "")
     if not isinstance(folder, str):
         return "The goal's folder is a path."
@@ -255,7 +255,7 @@ def at_once(flow: dict, server: str) -> int:
 
 
 def goal_tasks(goal: dict) -> int:
-    """Start 한 번에 목표가 만드는 일의 수 — 적지 않았으면 :data:`GOAL_TASKS`."""
+    """Start 한 번에 목표가 만드는 일의 수, 0 이면 제한 없음 — 적지 않았으면 :data:`GOAL_TASKS`."""
     return goal.get("tasks", GOAL_TASKS)
 
 

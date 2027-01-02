@@ -329,7 +329,7 @@ window.FlowPick = (function () {
       '<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:6px;font-size:13px">' +
       `<select data-goal-model${off} aria-label="Model that writes the next task" style="width:auto;flex:1 1 200px;min-width:0">${options(F.goal || DEFAULT)}</select>` +
       `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-goal-think${off}${g.thinking === "on" ? " checked" : ""}>Thinking</label>` +
-      `<label style="display:flex;gap:6px;align-items:center">Tasks per Start<input type="number" data-goal="tasks"${off} min="1" value="${esc(goalTasks(g))}" style="width:64px"></label></div>` +
+      `<label style="display:flex;gap:6px;align-items:center">Tasks per Start<input type="number" data-goal="tasks"${off} min="0" value="${esc(goalTasks(g))}" style="width:64px"><span class="mute">0 means no limit</span></label></div>` +
       '<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:end;margin-top:6px;font-size:13px">' +
       `<label style="flex:1 1 240px">Its tasks start from<input type="text" data-goal="folder"${off} placeholder="An empty room" style="width:100%" value="${esc(g.folder || "")}"></label>` +
       '<label hidden>Branch <select data-goal="branch" name="branch" disabled></select></label></div>' +
@@ -431,7 +431,7 @@ window.FlowPick = (function () {
         el.disabled = !F.goal;
       });
     } else if (key === "tasks") {
-      F.goal.tasks = Number(t.value);
+      F.goal.tasks = t.value && Number(t.value); // 비운 칸은 0 이 아니다 — 판정이 거절한다
     } else if (key === "folder") {
       const folder = t.value.trim();
       if (folder) F.goal.folder = folder;

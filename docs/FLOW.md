@@ -82,7 +82,7 @@
 - `wiki`(없어도 된다, v1.77.0)는 이 흐름의 모든 방이 읽고 메모를 남기는 wiki 의 이름(소문자·숫자·`-`, 40자까지). `tidy` 는 건이 닫힐 때 그
   wiki 를 정리하는가 — `false` 면 하지 않고, 없으면 한다. 아래 "wiki".
 - `goal`(없어도 된다, v1.80.0)은 사람이 적은 목표 — `{"text": …, "endpoint": …, "model": …, "thinking": "off", "tasks": 10, "folder": "/my/project", "branch": "develop"}`.
-  열린 건이 없으면 그 모델이 다음 일을 만들고, 목표가 끝나면 흐름이 멈춘다. `tasks` 는 Start 한 번에 만들 일의 수(1 이상의 정수, 없으면 10), `folder` 는 첫 일이 시작할 폴더(없으면
+  열린 건이 없으면 그 모델이 다음 일을 만들고, 목표가 끝나면 흐름이 멈춘다. `tasks` 는 Start 한 번에 만들 일의 수(0 이상의 정수, 0 이면 제한 없음, 없으면 10), `folder` 는 첫 일이 시작할 폴더(없으면
   빈 방), `branch` 는 그 저장소의 어느 브랜치에서 시작하는가(없으면 그때 checkout 한 것)다. 흐름은 그 폴더의 git 사본에서 일한다. 아래 "목표".
 - `to` 는 다른 단계 이름의 목록. 비면 바로 아래 단계 하나, 마지막 단계의 `to` 는 되돌릴 곳이고 비면 없다.
 - **마지막 단계가 건을 닫는다**(v1.79.0). 사람이면 화면의 `Accept`, 모델이면 그 방의 `flow accept FILE` 이다. 건을 닫는 모델은 하나다
@@ -398,12 +398,12 @@ git clone -b flow/t-3-build-A <사본> result # 원본이 git 저장소가 아�
 - 답은 `answer.json` — `{"task", "why"}`(다음 일)이거나 `{"done": true, "why"}`(목표에 닿았거나, 더 할 일이 없다)다.
 - 때: 닫힌 건의 뒤처리(방과 빈 브랜치, wiki 커밋)와 도는 wiki 정리가 끝난 뒤다. 방 하나처럼 그 서버의 자리 하나(`at_once`)를 쓴다. 묻는 동안 사람이 일을 넣었으면 그 답은 버리고, 그 건이 닫힌 뒤
   새 기록으로 다시 묻는다.
-- 끝나는 때는 셋이다: 답이 `done` 이다, 이번 Start 뒤로 `tasks` 건을 만들었다, 다음 일을 얻지 못했다(답의 모양이 틀렸거나, 답이 없거나, 폴더를 쓸 수 없다 — 같은 기록으로
+- 끝나는 때는 셋이다: 답이 `done` 이다, 이번 Start 뒤로 `tasks` 건을 만들었다(0 이면 이 때가 없다), 다음 일을 얻지 못했다(답의 모양이 틀렸거나, 답이 없거나, 폴더를 쓸 수 없다 — 같은 기록으로
   다시 묻지 않는다). 끝났고, 열린 건이 없고, 정리와 감사가 돌지도 밀려 있지도 않으면 바퀴가 배차를 끈다 — 사람의 Stop 과 같은 스위치다. 그사이 사람이 넣은 건은
   마저 돈다. Start 가 센 것과 까닭을 지우고 다시 묻는다. 사람의 Stop 은 도는 물음도 끝내고, 그 물음은 아무것도 적지 않는다.
 - 멈춘 흐름에 사람이 넣은 일은 Start 를 눌러야 돈다. 그 일이 닫히면 목표가 다시 묻는다.
 - `state/goal.json` `{from, done, problem}`: `from` 은 Start 때까지 목표가 만든 건의 수(이번에 만든 수는 장부에서 센다), `done`·`problem` 은 끝난 까닭.
-- 화면: 흐름 화면 맨 위의 한 줄이자 `/api/state` 의 `goal` — `Goal: copying the folder…`, `Goal: writing the next task…`, `Goal: 3 of 10 tasks made since Start.`, `Goal reached: <까닭>`,
+- 화면: 흐름 화면 맨 위의 한 줄이자 `/api/state` 의 `goal` — `Goal: copying the folder…`, `Goal: writing the next task…`, `Goal: 3 of 10 tasks made since Start.`(`tasks` 가 0 이면 `Goal: 3 tasks made since Start.`), `Goal reached: <까닭>`,
   `Goal: 10 tasks made. Press Start to go on.`, `Goal: no next task — <까닭>. Press Start to ask again.` 멈춘 뒤에도 보이고 Start 가 지운다.
   그 아래에 목표의 글이 접혀 있다(`/api/state` 의 `goal_text`) — 처음 세 줄까지, `Show all` 을 누르면 전부. 도는 중에도 있다.
   목표가 만든 건은 흐름 화면의 건 옆에 칩 `AI`(`/api/state` 의 건마다 `ai`), 건 화면의 Task 위에 `Written by AI. <까닭>` 이 있다. 방이 읽는 `flow show` 에는 없다.
