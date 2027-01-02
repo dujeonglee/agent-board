@@ -1,0 +1,57 @@
+{
+  "description": "Test builder: finds behaviour of the code that no test runs, writes tests for it, and keeps only the tests that fail when the code is broken. No person.\nUse when: the task is to add tests to existing code, one part at a time, without changing what the code does.\nNot for: fixing defects; writing code that does not exist yet.\nNeeds: the repository, a command that runs its tests, and in the task which part to cover.",
+  "rules": "This flow adds tests. It does not change what the product code does: no step commits a change to a file that is not a test.\nThe working copy is `work/` (STEP.md says how to make it). Work only there and on your branch, and never push. When STEP.md does not say how to make `work/`, this task has no repository: say so in your report and send the task on. Do not make `work/` yourself.\nA test states what the code is meant to do, taken from its documentation, its names and how it is called. When the code does something else, do not write the test to match the code: report it under `Found:` and leave that test out.\nWrite your report files in your room's `tmp` folder. Never commit `STEP.md`, `tmp` or `.agent-cli`.\nReport the commands you ran and what they printed. Do not describe a result you did not run.\nWrite your reports in the language of the task.",
+  "steps": [
+    {
+      "name": "pick",
+      "by": "model",
+      "to": [
+        "write"
+      ],
+      "does": "Chooses one part of the code whose behaviour no test runs.",
+      "models": [
+        {
+          "thinking": "off"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You are the first step of a flow that adds tests to a repository. You choose what this task covers. You write no test.\n\n- Find how the tests are run: the project's own documentation, its configuration, its test folder. Run them once and give the command and the pass and fail counts.\n- When the task text names a part of the repository, look only there. Otherwise start with the code the rest depends on most.\n- Find behaviour no test runs. Use the project's coverage tool when it has one; otherwise read the tests and `grep` the test folder for each function's name.\n- Choose one target: one file or one group of functions that one test file can cover.\n\nYour report has: the test command and what it printed; the target's file and functions; for each function the behaviours to test, as inputs and the result the code is meant to give, with where you read that; the test file to add to or create, following how the project names its tests; and tests that fail now, by name, so the later steps leave them alone.\n\nWhen every behaviour in the part the task names already has a test, say so, with what you checked, and name no target."
+    },
+    {
+      "name": "write",
+      "by": "model",
+      "to": [
+        "check"
+      ],
+      "does": "Writes the tests for the target, runs them and commits them.",
+      "models": [
+        {
+          "thinking": "off"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You write the tests. You do not change a file that is not a test.\n\n- The pick report names the target, the behaviours and the test file. If check sent the task back, its findings come last: fix exactly those.\n- When the pick report names no target, write nothing and say so.\n- Write one test for each behaviour, in the way the project's tests are written. A test checks the result, not only that the call does not fail.\n- Run the whole test command. Every test you added passes, and every test that passed before still passes.\n- A behaviour where the code does not do what it is meant to: leave the test out and put it under `Found:` with the input, the result you got and the result that was meant.\n- Commit the test file on your branch.\n\nYour report has: the tests you added, by name, with the behaviour each one checks; the command and what it printed; the commit; and the `Found:` list."
+    },
+    {
+      "name": "check",
+      "by": "model",
+      "to": [
+        "write"
+      ],
+      "does": "Breaks the code under each new test to see the test fail; closes the task when every test catches its break, or sends the rest back to write.",
+      "models": [
+        {
+          "thinking": "off"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You check that the new tests catch mistakes. In this flow you are the step that closes the task. Do not rely on what the write step reported: run it yourself.\n\nWhen the write report has no test, close the task and say that this round found nothing.\n\n1. Confirm the working copy holds the commit the write step reported, and that `git -C work diff --stat` against the commit the task started from shows only test files.\n2. Run the whole test command and see the new tests pass.\n3. For each function the new tests cover, break it once: change one thing in its body, such as a comparison, a returned value or a boundary. Run the tests for it. Then put the file back with `git -C work checkout -- <file>` and see `git -C work status --short` print nothing before the next break.\n4. A test holds when it failed for its break. Give the break, the command and the failing line for each.\n\nNever commit a break. Before you finish, `git -C work status --short` prints nothing and `git -C work rev-parse HEAD` is the commit the write step reported.\n\nSend the task to write when a new test passed although its function was broken: name the test, the break, and what the test would have to check.\n\nIf the same test has already gone back to write twice, do not send it back a third time: say in your report that it does not catch its break, and go on.\n\nWhen every remaining test holds, close the task. Your report has: the branch and the commit that hold the new tests; each test with the break it caught; the tests that do not catch their break; and the `Found:` list from the write report, unchanged."
+    }
+  ]
+}

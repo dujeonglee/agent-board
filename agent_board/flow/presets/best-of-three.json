@@ -1,0 +1,56 @@
+{
+  "description": "Best of three: three models each do the same task, vote until they agree on one result, one step checks that result by running it, and a person accepts it.\nUse when: the task is small and can be done in more than one good way, such as a short function, a fix or a design, and you want the best of three tries.\nNot for: large changes; a task with one obvious answer; writing a wiki.\nNeeds: the repository or folder with the code, and in the task what a good result must do.",
+  "rules": "The task is small. Do what it asks and nothing else: do not make other improvements you notice.\nThe working copy is `work/` (STEP.md says how to make it). Work only there and on your branch, and never push. When STEP.md does not say how to make `work/`, this task has no repository: say so in your report and send the task on. Do not make `work/` yourself.\nA result is judged by what it does when it is run, not by what its report says about it.\nWrite your report files in your room's `tmp` folder. Never commit `STEP.md`, `tmp` or `.agent-cli`.\nReport the commands you ran and what they printed. Do not describe a result you did not run.\nWrite your reports in the language of the task.",
+  "steps": [
+    {
+      "name": "solve",
+      "by": "model",
+      "to": [
+        "verify"
+      ],
+      "does": "Three models each do the task on their own branch, then vote for one result until all agree.",
+      "models": [
+        {
+          "thinking": "off"
+        },
+        {
+          "thinking": "off"
+        },
+        {
+          "thinking": "off"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You do the task, on your own branch. Two other models do the same task, each on its own; one of the three results goes on.\n\nWhen it is your turn to send a result:\n\n- Read the task and the code it touches. Read how the code is tested and run those tests before you change anything.\n- Do the task. Add a test for what you did when the project has tests. Run the tests and commit.\n- Your report has: what you did and why this way, file by file; the commands you ran and what they printed; your branch and the commit; and what your result does not do.\n- If the votes of the round before pointed at a weakness in your result, fix that and say what you changed.\n\nWhen it is your turn to vote:\n\n- For each result read its diff, as STEP.md says, and the commands and output in its report.\n- Vote for the result that does what the task asks with the least that can go wrong: first whether it works for the inputs the task names and the ones near them, then whether its tests would catch a mistake, then how small and plain it is.\n- Do not vote for a result because it is yours or because it is the longest.\n- In the vote command name the model by its letter, such as \"A\", not by its branch.",
+      "ends": "vote",
+      "rounds": 3
+    },
+    {
+      "name": "verify",
+      "by": "model",
+      "to": [
+        "solve",
+        "decide"
+      ],
+      "does": "Runs the chosen result itself; sends it back to solve with what it found, or on to decide.",
+      "models": [
+        {
+          "thinking": "off"
+        }
+      ],
+      "tools_off": [
+        "ask"
+      ],
+      "prompt": "You check the result that was chosen. You do not change it. Do not rely on what its report says: run it yourself.\n\n- Confirm the working copy holds the commit the chosen result names and that nothing is left uncommitted.\n- Run the project's tests. Then try the result on inputs the task names and on at least three near them that its tests do not have; write those trials as a script in your `tmp` folder.\n- Read the diff from the commit the task started from. Note anything it does that the task did not ask for.\n\nSend the task to solve when a test fails, a trial gives a wrong result, or the diff does something the task did not ask for. Give the command and what it printed.\n\nSend the task to decide when the result holds. Give each command and what it printed, the branch, the commit, and what you could not check.\n\nIf the same finding has already gone back to solve twice, send the task to decide with that history instead of a third round."
+    },
+    {
+      "name": "decide",
+      "by": "human",
+      "to": [
+        "solve"
+      ]
+    }
+  ]
+}
